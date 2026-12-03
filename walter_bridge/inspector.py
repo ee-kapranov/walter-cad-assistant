@@ -65,11 +65,30 @@ def object_summary(obj: Any, *, include_visibility: bool = True) -> dict[str, An
         "Label": obj.Label,
         "TypeId": obj.TypeId,
         "State": [str(state) for state in obj.State],
-        "Parents": [parent.Name for parent in obj.InList],
-        "Children": [child.Name for child in obj.OutList],
+        "Parents": list(dict.fromkeys(parent.Name for parent in obj.InList)),
+        "Children": list(dict.fromkeys(child.Name for child in obj.OutList)),
         "Visibility": visibility,
         "Status": [str(item) for item in status],
     }
+
+
+def relationship_names(obj: Any, attribute: str, depth: int) -> list[str]:
+    """Return relationship names in deterministic breadth-first order."""
+    names: list[str] = []
+    seen = {obj.Name}
+    pending = [(related, 1) for related in getattr(obj, attribute, [])]
+    while pending:
+        related, level = pending.pop(0)
+        if related.Name in seen:
+            continue
+        seen.add(related.Name)
+        names.append(related.Name)
+        if level < depth:
+            pending.extend(
+                (child, level + 1)
+                for child in getattr(related, attribute, [])
+            )
+    return names
 
 
 def parameter_sets(document: Any) -> list[dict[str, Any]]:
@@ -137,6 +156,9 @@ def inspect_document(
         if depth == 0:
             summary.pop("Parents")
             summary.pop("Children")
+        else:
+            summary["Parents"] = relationship_names(obj, "InList", depth)
+            summary["Children"] = relationship_names(obj, "OutList", depth)
         objects.append(summary)
     bodies = [obj for obj in document.Objects if obj.TypeId == "PartDesign::Body"]
     return {

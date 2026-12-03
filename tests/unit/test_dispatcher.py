@@ -7,7 +7,8 @@ from typing import Any
 import pytest
 
 from walter_bridge.dispatcher import BridgeDispatcher
-    assert result["state_revision"] == 1
+from walter_bridge.inspector import object_summary
+from walter_bridge.protocol import WalterRpcError
 
 
 def test_export_is_read_only_and_allowed_during_active_edit(
@@ -263,6 +264,28 @@ def test_revision_mismatch_prevents_transaction() -> None:
 
     assert exc_info.value.error_code == "REVISION_MISMATCH"
     assert document.open_count == 0
+
+
+def test_inspection_depth_bounds_parent_and_child_traversal() -> None:
+    bridge, document, _gui = dispatcher()
+    root = document.addObject("PartDesign::Body", "Root")
+    middle = document.addObject("PartDesign::Body", "Middle")
+    leaf = document.addObject("PartDesign::Body", "Leaf")
+    root.OutList = [middle]
+    middle.InList = [root]
+    middle.OutList = [leaf]
+    leaf.InList = [middle, middle]
+
+    shallow = bridge.execute("inspect_document", {"depth": 1})
+    deep = bridge.execute("inspect_document", {"depth": 2})
+    by_name_shallow = {item["Name"]: item for item in shallow["objects"]}
+    by_name_deep = {item["Name"]: item for item in deep["objects"]}
+
+    assert by_name_shallow["Leaf"]["Parents"] == ["Middle"]
+    assert by_name_deep["Leaf"]["Parents"] == ["Middle", "Root"]
+    assert by_name_shallow["Root"]["Children"] == ["Middle"]
+    assert by_name_deep["Root"]["Children"] == ["Middle", "Leaf"]
+    assert object_summary(leaf)["Parents"] == ["Middle"]
 
 
 def test_busy_editor_prevents_transaction() -> None:

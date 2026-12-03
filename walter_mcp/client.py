@@ -16,6 +16,15 @@ from walter_bridge.protocol import (
     request_message,
 )
 
+_RETRY_SAFE_METHODS = {
+    "walter.hello",
+    "get_workbench_capabilities",
+    "inspect_document",
+    "get_selection",
+    "capture_viewport",
+    "audit_geometry",
+}
+
 
 class WalterClientError(RuntimeError):
     """A clear bridge-client or remote structured failure."""
@@ -89,8 +98,22 @@ class WalterClient:
                     ) from exc
             try:
                 return self._exchange_unlocked(method, params or {})
-            except (ConnectionError, TimeoutError, OSError):
+            except (ConnectionError, TimeoutError, OSError) as exc:
                 self._close_unlocked()
+                if method not in _RETRY_SAFE_METHODS:
+                    if isinstance(exc, TimeoutError):
+                        raise WalterClientError(
+                            "W.A.L.T.E.R. request timed out after it was sent; the "
+                            "operation outcome is uncertain and was not retried.",
+                            error_code="TIMEOUT_EXCEEDED",
+                            data={"method": method, "request_outcome": "unknown"},
+                        ) from exc
+                    raise WalterClientError(
+                        "W.A.L.T.E.R. connection failed after the request was sent; "
+                        "the operation outcome is uncertain and was not retried.",
+                        error_code="BRIDGE_UNAVAILABLE",
+                        data={"method": method, "request_outcome": "unknown"},
+                    ) from exc
                 try:
                     self._connect_unlocked()
                     return self._exchange_unlocked(method, params or {})

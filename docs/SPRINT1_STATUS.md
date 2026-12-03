@@ -1,256 +1,105 @@
-# Sprint 1 Status and Resume Context
+# Implementation Status and Resume Context
 
 Last updated: 2026-12-03
 
-## Current summary
+## Current state
 
-Sprint 1 Phase 1 Live-Bridge MVP is implemented and all available acceptance
-checks pass. No commit has been made.
+Implemented work currently reaches the native FDM audit and live-highlighting
+increment.
 
-Completed:
+Completed increments:
 
-- ADR-0006 for the local JSON-RPC protocol.
-- Local append-only ADR hook configuration.
-- Python packaging and locked development environment.
-- NDJSON/JSON-RPC framing and structured errors.
-- Threaded loopback TCP server and reconnecting client.
-- Main-thread `queue.Queue` + `PySide.QtCore.QTimer` dispatcher.
-- Atomic native transactions and optimistic `state_revision`.
-- `BUSY_IN_EDIT_MODE` protection.
-- Native `PartDesign::AdditiveBox` create/resize methods.
-- Compact DAG inspection.
-- Native selection geometry/provenance inspection.
-- MCP v2 tool registration, including PNG `Image` conversion.
-- Unit and native headless tests.
-- A real live-GUI smoke harness.
-- Exact camera, visibility, display-mode, and animation restoration.
-- MCP viewport metadata preservation and bridge frame-size enforcement.
-- Bridge startup cleanup after bind/thread failures.
-- Main-thread, reconnect, malformed-response, remote-error, and MCP-schema
-  regression coverage.
-- Verified FreeCAD addon/workbench discovery from the user `Mod/` directory.
+- Sprint 1 live loopback JSON-RPC bridge and thin MCP proxy.
+- Qt main-thread queue marshaling with atomic FreeCAD transactions.
+- Optimistic `state_revision` checks and modal edit protection.
+- Compact live DAG inspection, parameter discovery, and selection provenance.
+- Native multi-view viewport capture with exact camera-state restoration.
+- Sprint 2 native PartDesign modeling, VarSet expressions, fully constrained
+  sketches, TNP-aware supports, patterns, dress-ups, and countersunk holes.
+- Capability-gated Assembly component links and supported joint types.
+- Restricted Python escape hatch with transaction and AST policy protection.
+- Read-only world-space geometry and volume-thresholded interference audits.
+- Verified STEP, 3MF, STL, and face-normal DXF exports with round-trip checks.
+- Initial planar FDM wall-thickness and overhang auditing with live `FaceN`
+  highlighting.
 
-Not complete:
+## Explicitly not implemented
 
-- Final staging and commit (not requested).
+The following plan items remain outside the completed scope:
 
-## Repository state
+- Native FEM / CalculiX analysis and structural benchmark E2E-3.
+- TechDraw page and dimension automation.
+- Deterministic semantic `.fcstd.snapshot.json` export.
+- SheetMetal modeling operations, SheetMetal/CNC DFM, and arbitrary curved B-Rep
+  DFM.
+- Cross-section viewport capture.
+- Phase 4 reusable-tool registry, promotion, hot reload, AST registry gate, seed
+  tools, fifth skill, and E2E-4.
+- Automatic structural-feature insertion before an existing dress-up.
 
-- Branch: `master`, tracking `origin/master`.
-- `core.hooksPath=.githooks`.
-- Existing tracked baseline only contained `README.md`.
-- Pre-existing specification inputs remain untracked: `AGENTS.md`, `CLAUDE.md`,
-  `GEMINI.md`, and the original `docs/` files.
-- `README.md` has 40 new lines documenting Sprint 1 checks.
-- New files/directories are all untracked because no commit/staging has occurred.
-- Generated ignored directories exist: `.venv/` and `.freecad-test-deps/`.
-- `uv.lock` is new and should be retained.
-- `__pycache__/`, pytest, Ruff, and egg-info artifacts are ignored by `.gitignore`.
-- No `.github/workflows/` was created.
+SheetMetal MCP tools currently expose the intended future API shape but return a
+structured `WORKBENCH_UNAVAILABLE` result. They must not be treated as an
+implemented SheetMetal workflow.
 
-## Binding implementation decisions
+## Automated verification
 
-The decision record is
-`docs/adr/0006-local-json-rpc-bridge-protocol.md`:
-
-- Loopback TCP only at `127.0.0.1`.
-- Default port `43871`, override with `WALTER_BRIDGE_PORT`.
-- UTF-8 NDJSON JSON-RPC 2.0, 16 MiB frame limit, no batches.
-- `walter.hello` is the discovery/readiness handshake.
-- Every write requires `expected_revision`.
-- Structured application errors:
-  `BRIDGE_UNAVAILABLE`, `NO_ACTIVE_DOCUMENT`, `BUSY_IN_EDIT_MODE`,
-  `REVISION_MISMATCH`, `RECOMPUTE_FAILED`, `INVALID_REQUEST`, and
-  `TIMEOUT_EXCEEDED`.
-- Viewport PNGs are base64 in bridge responses and converted to MCP image
-  content by the external server.
-- Every FreeCAD/Qt operation is queued and executed from the QTimer callback.
-
-Existing ADR-0001 through ADR-0005 remain untouched. ADR-0006 and the README
-ADR index row are new.
-
-## Files implemented
-
-### Enforcement and packaging
-
-- `.gitignore`
-- `pyproject.toml`
-- `uv.lock`
-- `.githooks/pre-commit`
-- `scripts/check_adr_append_only.py`
-
-The checker enforces that the committed byte sequence of a numbered ADR is an
-exact prefix of the staged/current file. New numbered ADR files are permitted.
-
-### FreeCAD bridge
-
-- `walter_bridge/__init__.py`
-- `walter_bridge/Init.py`
-- `walter_bridge/InitGui.py`
-- `walter_bridge/protocol.py`
-- `walter_bridge/server.py`
-- `walter_bridge/dispatcher.py`
-- `walter_bridge/observer.py`
-- `walter_bridge/inspector.py`
-- `walter_bridge/viewport.py`
-
-Important behavior:
-
-- `BridgeDispatcher.submit()` is the only production path from socket threads.
-- `drain()` rejects calls whose thread ID differs from the thread on which its
-  QTimer was started.
-- A managed write suppresses per-object observer noise, commits one revision on
-  success, and does not advance it after abort.
-- `openTransaction("WALTER: ...")` / recompute / commit or abort is mandatory
-  for both implemented write methods.
-- Recompute object `Error` states produce `RECOMPUTE_FAILED`.
-- FreeCAD 1.1.4's Python console does not expose observer registration, so the
-  diagnostics explicitly report that kernel console capture is unavailable.
-- This is explicit rather than silently claiming console capture.
-- Native geometry uses `PartDesign::AdditiveBox`, not `Part.show()`.
-
-### MCP proxy
-
-- `walter_mcp/__init__.py`
-- `walter_mcp/__main__.py`
-- `walter_mcp/client.py`
-- `walter_mcp/server.py`
-
-MCP v2 is used (`MCPServer`, not v1 `FastMCP`). Six registered tools:
-
-- `bridge_hello`
-- `inspect_document`
-- `get_selection`
-- `capture_viewport`
-- `create_box`
-- `resize_box`
-
-The client has a persistent socket, request-ID correlation, handshake,
-10-second default timeout, one reconnect attempt, and actionable disconnect
-errors.
-
-### Tests
-
-- `tests/unit/test_protocol.py`
-- `tests/unit/test_dispatcher.py`
-- `tests/unit/test_client_server.py`
-- `tests/headless/test_native_bridge.py`
-- `tests/gui/run_phase1_live_smoke.py`
-
-## Environment facts
-
-Canonical headless runtime:
-
-- Flatpak `org.freecad.FreeCAD` 1.1.4.
-- Revision 45039, commit
-  `4fd3bf320d9566a27e60069fc8387448aaa3a094`.
-- Embedded Python 3.13.16.
-- PySide6/Qt 6.11.3 through the `PySide` shim.
-- No PySide2.
-- Flatpak Mod path:
-  `/home/al4evec/.var/app/org.freecad.FreeCAD/data/FreeCAD/v1-1/Mod/`.
-- `App::VarSet` is available.
-- Gmsh 4.15.0-git and CalculiX 2.23 are bundled.
-- Flatpak GUI launch currently fails with a `/snap/core20` `libpthread` /
-  `GLIBC_PRIVATE` symbol error. Its `FreeCADCmd` runtime works.
-
-Live GUI test runtime:
-
-- AppImage:
-  `/home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage`.
-- FreeCAD 1.1.1, Python 3.11 indicated by the package.
-- Xvfb is available and the smoke test runs under it.
-- Native Mod path:
-  `/home/al4evec/.local/share/FreeCAD/v1-1/Mod/`.
-
-## Verification state
-
-### Passing
+Current commands:
 
 ```bash
 .venv/bin/pytest -q tests/unit/
-```
-
-Result: `16 passed`.
-
-```bash
 .venv/bin/ruff check walter_bridge walter_mcp tests scripts
-```
-
-Result: all checks passed.
-
-```bash
 python3 scripts/check_adr_append_only.py
 .githooks/pre-commit
 ```
 
-Result: pass.
+Latest results:
+
+- Unit tests: `56 passed`.
+- Flatpak FreeCAD headless tests: `22 passed`.
+- Ruff: all checks passed.
+- ADR append-only checker: passed.
+- Configured pre-commit hook: passed.
+- All four live GUI smoke harnesses passed.
+
+The headless command is:
 
 ```bash
-uv pip install --target .freecad-test-deps --python 3.13 'pytest>=8,<10'
 printf '%s\n' \
   "import sys; sys.path[:0] = [r'$PWD', r'$PWD/.freecad-test-deps']" \
   "import pytest; raise SystemExit(pytest.main(['-q', 'tests/headless/']))" \
-  | flatpak run --filesystem=host \
-      --command=/app/bin/FreeCADCmd org.freecad.FreeCAD -c
+  | flatpak run --filesystem=host --command=/app/bin/FreeCADCmd org.freecad.FreeCAD -c
 ```
 
-Result: `2 passed`.
+The live GUI commands are documented in
+[README.md](../README.md).
 
-The headless suite has validated native `PartDesign::AdditiveBox`, valid
-geometry, revision progression, and protection of a human-added Body after
-`REVISION_MISMATCH`.
+## Live GUI evidence
 
-### Live GUI: complete
+- Phase 1: 50 rapid native mutations, one-step Undo/Redo, modal edit blocking,
+  selection provenance, and four-view exact camera restoration passed.
+- Phase 2: native Parametric/VarSet flow, fully constrained sketches, revision
+  conflict handling, TNP warning, four-hole countersunk pattern, Assembly
+  capability, and one-step Undo/Redo passed.
+- Phase 3 export: verified STEP publication, temporary-document cleanup, and
+  source camera, revision, and Undo-history preservation passed.
+- Phase 3 DFM: exact face highlighting, thin-wall and overhang findings, and
+  camera, visibility, revision, DAG, and Undo-stack preservation passed.
 
-Command:
+## Environment
 
-```bash
-timeout 180 xvfb-run -a \
-  /home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage \
-  "$PWD/tests/gui/run_phase1_live_smoke.py"
-```
+- Canonical headless runtime: Flatpak `org.freecad.FreeCAD` 1.1.4 with bundled
+  Python 3.13.
+- Live GUI runtime: FreeCAD 1.1.1 AppImage under Xvfb.
+- Bridge transport: loopback-only TCP on `127.0.0.1:43871` by default.
+- Generated `.venv/` and `.freecad-test-deps/` directories remain ignored.
 
-Latest evidence:
+## Operational invariants
 
-- 50 rapid RPC mutations passed.
-- Maximum mutation latency: `34.74 ms`.
-- Single `Std_Undo` removed Body + AdditiveBox together.
-- Single `Std_Redo` restored them.
-- A Sketch in edit mode returned `BUSY_IN_EDIT_MODE`, without closing the edit.
-- Selection resolved `SelectionCylinder/Face4` as native
-  `PartDesign::AdditiveCylinder`.
-- Cylindrical radius was exactly `5.0 mm`, within the `1e-4 mm` tolerance.
-- Provenance correctly included parent `Body`.
-- Four viewport PNGs were generated.
-- The restored serialized camera exactly matched the pre-capture value.
-- Capture completed in `176.52 ms`.
-
-Camera restoration uses copied Coin3D field values and disables view animation
-during capture so pending camera interpolation cannot move the restored view.
-The image response is checked against the 16 MiB transport limit before return.
-
-## Final verification
-
-- Unit tests: `23 passed`.
-- Flatpak FreeCAD headless tests: `2 passed`.
-- Ruff: all checks passed.
-- ADR append-only checker: pass.
-- Configured pre-commit hook: pass.
-- VS Code diagnostics: no errors.
-- Forbidden-dependency scan: no matches.
-- Temporary AppImage `Mod/walter_bridge` install discovered `WalterWorkbench`
-  and `WalterStartBridge`; the temporary symlink was removed.
-
-## Operational notes
-
-- The camera investigation command (`shellId 331`) completed and only found
-  Pivy/SoQt generic `getCamera`/`setCamera` definitions; it did not reveal a
-  FreeCAD-specific restoration example.
-- `/home/al4evec/Apps/squashfs-root` exists and contains the extracted AppImage
-  libraries used during that search.
-- Never edit or reformat ADR-0001 through ADR-0005. Only append at EOF under a
-  dated append-only log if an old decision must be updated.
-- No GitHub Actions may be added.
-- No build123d, CadQuery, Excalidraw, external viewer, or `Part.show()` geometry
+- FreeCAD and Qt operations execute on the main GUI thread.
+- Every document mutation uses a `WALTER:` transaction and optimistic revision
+  check.
+- Primary geometry remains native and parametric; dumb-solid primary modeling
+  is prohibited.
+- Existing numbered ADRs remain append-only.
+- No forbidden build123d, CadQuery, Excalidraw, or external-viewer dependency
   may be introduced.

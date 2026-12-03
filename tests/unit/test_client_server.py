@@ -214,6 +214,49 @@ def test_client_reconnects_once_after_connection_failure(monkeypatch: pytest.Mon
     assert attempts == 2
 
 
+@pytest.mark.parametrize(
+    ("failure", "error_code"),
+    [
+        (TimeoutError("timed out"), "TIMEOUT_EXCEEDED"),
+        (ConnectionError("connection dropped"), "BRIDGE_UNAVAILABLE"),
+    ],
+)
+def test_client_does_not_retry_uncertain_mutation(
+    monkeypatch: pytest.MonkeyPatch,
+    failure: OSError,
+    error_code: str,
+) -> None:
+    client = WalterClient()
+    attempts = 0
+
+    class FakeSocket:
+        def close(self) -> None:
+            return None
+
+    client._socket = FakeSocket()  # type: ignore[assignment]
+
+    def exchange(_method: str, _params: dict[str, Any]) -> dict[str, Any]:
+        nonlocal attempts
+        attempts += 1
+        raise failure
+
+    def reconnect() -> None:
+        client._socket = FakeSocket()  # type: ignore[assignment]
+
+    monkeypatch.setattr(client, "_exchange_unlocked", exchange)
+    monkeypatch.setattr(client, "_connect_unlocked", reconnect)
+
+    with pytest.raises(WalterClientError, match="not retried") as exc_info:
+        client.call("create_box", {"expected_revision": 0})
+
+    assert exc_info.value.error_code == error_code
+    assert exc_info.value.data == {
+        "method": "create_box",
+        "request_outcome": "unknown",
+    }
+    assert attempts == 1
+
+
 def test_mcp_tools_publish_expected_strict_schemas() -> None:
     tools = {tool.name: tool for tool in asyncio.run(mcp_server.list_tools())}
 
