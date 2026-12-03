@@ -16,6 +16,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0010](0010-read-only-geometry-audit-rpc.md)                    | Read-Only Geometry Audit RPC Contract                              | Accepted | 2026-12-03 | `walter_bridge`, `walter_mcp`, `tests`          |
 | [ADR-0011](0011-volume-thresholded-interference-classification.md)  | Volume-Thresholded Interference Classification                    | Accepted | 2026-12-03 | `walter_bridge`, `walter_mcp`, `tests`          |
 | [ADR-0012](0012-world-space-geometry-audits.md)                     | World-Space Geometry Audit Measurements                            | Accepted | 2026-12-03 | `walter_bridge`, `tests`                         |
+| [ADR-0013](0013-verified-manufacturing-export-rpc.md)                | Verified Manufacturing Export RPC                                 | Accepted | 2026-12-03 | `walter_bridge`, `walter_mcp`, `tests`          |
 
 ## Quick Rules
 

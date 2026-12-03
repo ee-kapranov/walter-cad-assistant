@@ -7,10 +7,51 @@ from typing import Any
 import pytest
 
 from walter_bridge.dispatcher import BridgeDispatcher
-from walter_bridge.protocol import WalterRpcError
+    assert result["state_revision"] == 1
 
 
-@dataclass
+def test_export_is_read_only_and_allowed_during_active_edit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = FakeDocument()
+    bridge = BridgeDispatcher(FakeApp(document), FakeGui(editor="Sketch001"))
+    bridge.revisions.attach(bridge.app)
+    received: dict[str, Any] = {}
+
+    def fake_export(
+        app: Any,
+        exported_document: FakeDocument,
+        state_revision: int,
+        params: dict[str, Any],
+    ) -> dict[str, Any]:
+        received.update(
+            {
+                "app": app,
+                "document": exported_document,
+                "state_revision": state_revision,
+                "params": params,
+            }
+        )
+        return {"verified": True, "state_revision": state_revision}
+
+    monkeypatch.setattr("walter_bridge.dispatcher.export_manufacturing", fake_export)
+
+    result = bridge.execute(
+        "export_manufacturing",
+        {
+            "format": "step",
+            "object_names": ["Box"],
+            "output_path": "/tmp/box.step",
+        },
+    )
+
+    assert result == {"verified": True, "state_revision": 0}
+    assert received["document"] is document
+    assert received["params"]["format"] == "step"
+    assert document.open_count == document.commit_count == document.abort_count == 0
+
+
+@pytest.mark.parametrize(
 class FakeQuantity:
     Value: float
 

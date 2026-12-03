@@ -77,7 +77,7 @@ def _bounding_box(shape: Any) -> dict[str, float]:
     }
 
 
-def _world_shape(obj: Any) -> Any:
+def world_shape_copy(obj: Any) -> Any:
     shape = getattr(obj, "Shape", None)
     if shape is None or getattr(shape, "isNull", lambda: True)():
         raise WalterRpcError(
@@ -205,7 +205,7 @@ def audit_geometry(
                 data={"object_name": name},
             )
         objects.append(obj)
-    world_objects = [(obj, _world_shape(obj)) for obj in objects]
+    world_objects = [(obj, world_shape_copy(obj)) for obj in objects]
     object_results = [_shape_result(obj, shape) for obj, shape in world_objects]
     pairs = [
         _pair_result(first, first_shape, second, second_shape, threshold)

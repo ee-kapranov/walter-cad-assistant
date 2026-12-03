@@ -208,6 +208,38 @@ def audit_geometry(
 
 
 @server.tool()
+def export_manufacturing(
+    format: Literal["step", "3mf", "stl", "dxf"],
+    object_names: Annotated[list[str], Field(min_length=1)],
+    output_path: str = Field(min_length=1),
+    face_sub_element: str | None = None,
+    mesh_deviation: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 0.05,
+    dimensional_tolerance: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 0.01,
+    mesh_volume_relative_tolerance: Annotated[
+        float,
+        Field(ge=0, allow_inf_nan=False),
+    ] = 0.01,
+    overwrite: bool = False,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Export STEP, 3MF, STL, or face-normal DXF only after native round-trip verification."""
+    return client.call(
+        "export_manufacturing",
+        _params(
+            doc_name=doc_name,
+            format=format,
+            object_names=object_names,
+            output_path=output_path,
+            face_sub_element=face_sub_element,
+            mesh_deviation=mesh_deviation,
+            dimensional_tolerance=dimensional_tolerance,
+            mesh_volume_relative_tolerance=mesh_volume_relative_tolerance,
+            overwrite=overwrite,
+        ),
+    )
+
+
+@server.tool()
 def get_selection(doc_name: str | None = None) -> dict[str, Any]:
     """Resolve native FreeCAD selection to object geometry and feature provenance."""
     return client.call("get_selection", _params(doc_name=doc_name))

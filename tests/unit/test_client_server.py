@@ -13,6 +13,7 @@ import pytest
 from walter_bridge.server import WalterBridgeServer
 from walter_mcp.client import WalterClient, WalterClientError
 from walter_mcp.server import capture_viewport as capture_viewport_tool
+from walter_mcp.server import export_manufacturing as export_manufacturing_tool
 from walter_mcp.server import server as mcp_server
 
 
@@ -52,6 +53,7 @@ def test_client_handshake_and_persistent_connection(bridge_server: WalterBridgeS
         "get_workbench_capabilities",
         "inspect_document",
         "audit_geometry",
+        "export_manufacturing",
         "get_selection",
     finally:
         client.close()
@@ -64,6 +66,26 @@ def test_client_handshake_and_persistent_connection(bridge_server: WalterBridgeS
     assert tools["audit_geometry"].input_schema["properties"][
         "interference_threshold"
     ]["minimum"] == 0
+    assert tools["export_manufacturing"].input_schema["required"] == [
+        "format",
+        "object_names",
+        "output_path",
+    ]
+    assert tools["export_manufacturing"].input_schema["properties"]["format"]["enum"] == [
+        "step",
+        "3mf",
+        "stl",
+        "dxf",
+    ]
+    assert tools["export_manufacturing"].input_schema["properties"]["object_names"][
+        "minItems"
+    ] == 1
+    assert (
+        tools["export_manufacturing"].input_schema["properties"][
+            "mesh_volume_relative_tolerance"
+        ]["minimum"]
+        == 0
+    )
     assert first["params"] == {"depth": 2}
     assert second["method"] == "get_selection"
 
@@ -268,3 +290,39 @@ def test_mcp_viewport_preserves_image_metadata(monkeypatch: pytest.MonkeyPatch) 
         "sha256": "digest",
     }
     assert getattr(content[1], "data", None) == b"png"
+
+
+def test_mcp_export_forwards_strict_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda method, params: calls.append((method, params)) or {"verified": True},
+    )
+
+    result = export_manufacturing_tool(
+        "dxf",
+        ["Pad"],
+        "/tmp/pad.dxf",
+        face_sub_element="Face6",
+        dimensional_tolerance=0.005,
+        overwrite=True,
+        doc_name="Document",
+    )
+
+    assert result == {"verified": True}
+    assert calls == [
+        (
+            "export_manufacturing",
+            {
+                "doc_name": "Document",
+                "format": "dxf",
+                "object_names": ["Pad"],
+                "output_path": "/tmp/pad.dxf",
+                "face_sub_element": "Face6",
+                "mesh_deviation": 0.05,
+                "dimensional_tolerance": 0.005,
+                "mesh_volume_relative_tolerance": 0.01,
+                "overwrite": True,
+            },
+        )
+    ]
