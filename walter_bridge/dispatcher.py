@@ -9,6 +9,7 @@ from typing import Any
 from typing import Any, Callable
 
 from walter_bridge import __version__
+from walter_bridge.execution import execute_python
 from walter_bridge.inspector import get_selection, inspect_document, resolve_document
 from walter_bridge.modeling import execute_modeling
 from walter_bridge.observer import RevisionObserver, capture_console
@@ -26,8 +27,15 @@ _MODELING_WRITE_METHODS = {
     "add_datum_plane",
     "add_pad",
     "add_pocket",
+    "add_revolution",
+    "add_pattern",
+    "add_dressup",
 }
-_WRITE_METHODS = {"create_box", "resize_box"} | _MODELING_WRITE_METHODS
+_WRITE_METHODS = {
+    "create_box",
+    "resize_box",
+    "execute_freecad_python",
+} | _MODELING_WRITE_METHODS
 
 
 @dataclass(slots=True)
@@ -111,7 +119,17 @@ class BridgeDispatcher:
             "add_datum_plane": "Create native datum plane",
             "add_pad": "Create native pad",
             "add_pocket": "Create native pocket",
+            "add_revolution": "Create native revolution",
+            "add_pattern": "Create native pattern",
+            "add_dressup": "Create native dress-up",
+            "execute_freecad_python": "Execute controlled Python",
         }[method]
+        object_names_before = {obj.Name for obj in document.Objects}
+        body_tips_before = {
+            obj.Name: getattr(obj, "Tip", None)
+            for obj in document.Objects
+            if obj.TypeId == "PartDesign::Body"
+        }
         with self.revisions.managed_write(document), capture_console(self.app) as console:
             document.openTransaction(f"WALTER: {action}")
             try:
@@ -138,8 +156,20 @@ class BridgeDispatcher:
                         },
                     )
                 document.commitTransaction()
-            except Exception:
+            except BaseException:
                 document.abortTransaction()
+                for obj_name in [
+                    obj.Name
+                    for obj in reversed(list(document.Objects))
+                    if obj.Name not in object_names_before
+                ]:
+                    if document.getObject(obj_name) is not None:
+                        document.removeObject(obj_name)
+                for body_name, tip in body_tips_before.items():
+                    body = document.getObject(body_name)
+                    if body is not None and tip is not None:
+                        body.Tip = tip
+                document.recompute()
                 raise
                         "RECOMPUTE_FAILED",
                         "FreeCAD recompute produced object errors",
@@ -230,6 +260,11 @@ class BridgeDispatcher:
     def _mutate(self, method: str, params: dict[str, Any], document: Any) -> dict[str, Any]:
         if method in _MODELING_WRITE_METHODS:
             return execute_modeling(method, params, document)
+        if method == "execute_freecad_python":
+            return execute_python(
+                document=document,
+                params=params,
+            )
         if method == "create_box":
             return self._create_box(params, document)
         if method == "resize_box":

@@ -330,6 +330,8 @@ def create_sketch(
     object_name: str = "Sketch",
     label: str = "WALTER Sketch",
     support_name: str = "XY_Plane",
+    support_sub_element: str | None = None,
+    allow_generated_face: bool = False,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
     """Create a native sketch attached to an Origin plane or existing DatumPlane."""
@@ -341,6 +343,8 @@ def create_sketch(
             object_name=object_name,
             label=label,
             support_name=support_name,
+            support_sub_element=support_sub_element,
+            allow_generated_face=allow_generated_face,
             doc_name=doc_name,
         ),
     )
@@ -374,6 +378,8 @@ def add_datum_plane(
     object_name: str = "DatumPlane",
     label: str = "WALTER Datum Plane",
     support_name: str = "XY_Plane",
+    support_sub_element: str | None = None,
+    allow_generated_face: bool = False,
     offset_z: float | None = None,
     offset_expression: str | None = None,
     doc_name: str | None = None,
@@ -387,6 +393,8 @@ def add_datum_plane(
             object_name=object_name,
             label=label,
             support_name=support_name,
+            support_sub_element=support_sub_element,
+            allow_generated_face=allow_generated_face,
             offset_z=offset_z,
             offset_expression=offset_expression,
             doc_name=doc_name,
@@ -443,6 +451,122 @@ def add_pocket(
             label=label,
             length=length,
             length_expression=length_expression,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def add_revolution(
+    body_name: str,
+    sketch_name: str,
+    expected_revision: Annotated[int, Field(ge=0)],
+    object_name: str = "Revolution",
+    label: str = "WALTER Revolution",
+    axis_name: Literal["H_Axis", "V_Axis", "N_Axis"] = "V_Axis",
+    angle: Annotated[float | None, Field(gt=0, le=360)] = None,
+    angle_expression: str | None = None,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Create a native PartDesign Revolution from one fully constrained sketch."""
+    return client.call(
+        "add_revolution",
+        _params(
+            expected_revision=expected_revision,
+            body_name=body_name,
+            sketch_name=sketch_name,
+            object_name=object_name,
+            label=label,
+            axis_name=axis_name,
+            angle=angle,
+            angle_expression=angle_expression,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def add_pattern(
+    body_name: str,
+    original_name: str,
+    expected_revision: Annotated[int, Field(ge=0)],
+    pattern_type: Literal["linear", "polar"] = "linear",
+    object_name: str = "Pattern",
+    label: str = "WALTER Pattern",
+    occurrences: Annotated[int, Field(ge=2)] = 2,
+    axis_name: Literal["X_Axis", "Y_Axis", "Z_Axis"] = "X_Axis",
+    length: Annotated[float | None, Field(gt=0)] = None,
+    length_expression: str | None = None,
+    angle: Annotated[float | None, Field(gt=0, le=360)] = None,
+    angle_expression: str | None = None,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Create one native linear or polar PartDesign pattern from an existing feature."""
+    return client.call(
+        "add_pattern",
+        _params(
+            expected_revision=expected_revision,
+            body_name=body_name,
+            original_name=original_name,
+            pattern_type=pattern_type,
+            object_name=object_name,
+            label=label,
+            occurrences=occurrences,
+            axis_name=axis_name,
+            length=length,
+            length_expression=length_expression,
+            angle=angle,
+            angle_expression=angle_expression,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def add_dressup(
+    body_name: str,
+    base_name: str,
+    sub_elements: Annotated[list[str], Field(min_length=1)],
+    expected_revision: Annotated[int, Field(ge=0)],
+    dressup_type: Literal["fillet", "chamfer"] = "fillet",
+    object_name: str = "Dressup",
+    label: str = "WALTER Dressup",
+    size: Annotated[float, Field(gt=0)] = 1.0,
+    size_expression: str | None = None,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Add a native Fillet or Chamfer after the current PartDesign Body tip."""
+    return client.call(
+        "add_dressup",
+        _params(
+            expected_revision=expected_revision,
+            body_name=body_name,
+            base_name=base_name,
+            dressup_type=dressup_type,
+            sub_elements=sub_elements,
+            object_name=object_name,
+            label=label,
+            size=size,
+            size_expression=size_expression,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def execute_freecad_python(
+    code: Annotated[str, Field(min_length=1, max_length=65536)],
+    reason: Annotated[str, Field(min_length=1)],
+    expected_revision: Annotated[int, Field(ge=0)],
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Run restricted Python for a missing native primitive inside one atomic transaction."""
+    return client.call(
+        "execute_freecad_python",
+        _params(
+            expected_revision=expected_revision,
+            code=code,
+            reason=reason,
             doc_name=doc_name,
         ),
     )

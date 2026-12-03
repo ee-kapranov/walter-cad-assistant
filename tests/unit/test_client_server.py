@@ -190,6 +190,10 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "add_datum_plane",
         "add_pad",
         "add_pocket",
+        "add_revolution",
+        "add_pattern",
+        "add_dressup",
+        "execute_freecad_python",
     }
     assert tools["create_box"].input_schema["required"] == ["expected_revision"]
     assert tools["resize_box"].input_schema["required"] == ["object_name", "expected_revision"]
@@ -208,6 +212,17 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         },
         "propertyName": "type",
     }
+    assert tools["create_sketch"].input_schema["properties"]["allow_generated_face"] == {
+        "default": False,
+        "title": "Allow Generated Face",
+        "type": "boolean",
+    }
+    assert tools["add_pattern"].input_schema["properties"]["occurrences"]["minimum"] == 2
+    assert tools["execute_freecad_python"].input_schema["required"] == [
+        "code",
+        "reason",
+        "expected_revision",
+    ]
 
 
 def test_mcp_viewport_preserves_image_metadata(monkeypatch: pytest.MonkeyPatch) -> None:

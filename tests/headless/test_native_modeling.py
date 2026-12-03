@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import tempfile
 from collections.abc import Iterator
 from typing import Any
 
@@ -355,3 +356,297 @@ def test_unsupported_support_aborts_without_revision(
         )
     assert type_error.value.error_code == "INVALID_REQUEST"
     assert document.getObject("Sketch") is None
+
+
+def test_native_revolution_from_fully_constrained_sketch(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    model = Model(bridge)
+    model.call("create_body", {"body_name": "Body", "label": "Revolved Body"})
+    model.call(
+        "create_sketch",
+        {
+            "body_name": "Body",
+            "object_name": "Profile",
+            "support_name": "XZ_Plane",
+        },
+    )
+    model.call(
+        "add_sketch_geometry_and_constraints",
+        {
+            "object_name": "Profile",
+            "geometry": rectangle_geometry(6, 6),
+            "constraints": [
+                {
+                    "type": "coincident",
+                    "first_geometry": 0,
+                    "first_position": 2,
+                    "second_geometry": 1,
+                    "second_position": 1,
+                },
+                {
+                    "type": "coincident",
+                    "first_geometry": 1,
+                    "first_position": 2,
+                    "second_geometry": 2,
+                    "second_position": 1,
+                },
+                {
+                    "type": "coincident",
+                    "first_geometry": 2,
+                    "first_position": 2,
+                    "second_geometry": 3,
+                    "second_position": 1,
+                },
+                {
+                    "type": "coincident",
+                    "first_geometry": 3,
+                    "first_position": 2,
+                    "second_geometry": 0,
+                    "second_position": 1,
+                },
+                {"type": "horizontal", "geometry": 0},
+                {"type": "horizontal", "geometry": 2},
+                {"type": "vertical", "geometry": 1},
+                {"type": "vertical", "geometry": 3},
+                {"type": "distance_x", "geometry": 0, "position": 1, "value": 2},
+                {"type": "distance_y", "geometry": 0, "position": 1, "value": 0},
+                {"type": "length", "geometry": 0, "value": 6},
+                {"type": "length", "geometry": 1, "value": 6},
+            ],
+        },
+    )
+    result = model.call(
+        "add_revolution",
+        {
+            "body_name": "Body",
+            "sketch_name": "Profile",
+            "object_name": "Revolution",
+            "axis_name": "V_Axis",
+            "angle": 360,
+        },
+    )
+
+    assert result["object"]["TypeId"] == "PartDesign::Revolution"
+    assert document.Revolution.State == ["Up-to-date"]
+    assert document.Body.Tip is document.Revolution
+    assert len(document.Body.Shape.Solids) == 1
+    assert document.Body.Shape.isValid()
+    assert document.Body.Shape.Volume == pytest.approx(6 * 6 * 10 * 3.141592653589793)
+
+
+@pytest.mark.parametrize(
+    ("dressup_type", "expected_type"),
+    [("fillet", "PartDesign::Fillet"), ("chamfer", "PartDesign::Chamfer")],
+)
+@pytest.mark.parametrize(
+    ("pattern_type", "pattern_options", "expected_pattern_type"),
+    [
+        (
+            "linear",
+            {"axis_name": "X_Axis", "occurrences": 2, "length": 10},
+            "PartDesign::LinearPattern",
+        ),
+        (
+            "polar",
+            {"axis_name": "Z_Axis", "occurrences": 2, "angle": 10},
+            "PartDesign::PolarPattern",
+        ),
+    ],
+)
+def test_native_pattern_and_dressup_preserve_one_solid(
+    modeling_session: tuple[BridgeDispatcher, Any],
+    dressup_type: str,
+    expected_type: str,
+    pattern_type: str,
+    pattern_options: dict[str, Any],
+    expected_pattern_type: str,
+) -> None:
+    bridge, document = modeling_session
+    model = Model(bridge)
+    build_bracket(model)
+    pattern = model.call(
+        "add_pattern",
+        {
+            "body_name": "Body",
+            "original_name": "BasePad",
+            "object_name": "Pattern",
+            "pattern_type": pattern_type,
+            **pattern_options,
+        },
+    )
+    assert pattern["object"]["TypeId"] == expected_pattern_type
+    assert document.Body.Tip is document.Pattern
+    assert len(document.Body.Shape.Solids) == 1
+
+    edge = next(
+        f"Edge{index}"
+        for index, candidate in enumerate(document.Pattern.Shape.Edges, start=1)
+        if candidate.Length > 0
+    )
+    dressup = model.call(
+        "add_dressup",
+        {
+            "body_name": "Body",
+            "base_name": "Pattern",
+            "object_name": "EdgeDressup",
+            "dressup_type": dressup_type,
+            "sub_elements": [edge],
+            "size": 0.5,
+        },
+    )
+
+    assert dressup["object"]["TypeId"] == expected_type
+    assert document.Body.Tip is document.EdgeDressup
+    assert len(document.Body.Shape.Solids) == 1
+    assert document.Body.Shape.isValid()
+
+
+def test_generated_face_datum_plane_requires_explicit_tnp_override(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    model = Model(bridge)
+    build_bracket(model)
+    top_face = next(
+        f"Face{index}"
+        for index, face in enumerate(document.BasePad.Shape.Faces, start=1)
+        if abs(face.CenterOfMass.z - 5.0) < 1e-7
+        and face.Area == pytest.approx(200.0)
+    )
+
+    revision = model.revision
+    with pytest.raises(WalterRpcError) as rejected:
+        bridge.execute(
+            "add_datum_plane",
+            {
+                "expected_revision": revision,
+                "body_name": "Body",
+                "object_name": "RejectedPlane",
+                "support_name": "BasePad",
+                "support_sub_element": top_face,
+            },
+        )
+    assert rejected.value.error_code == "INVALID_REQUEST"
+    assert bridge.revisions.revision(document) == revision
+
+    result = model.call(
+        "add_datum_plane",
+        {
+            "body_name": "Body",
+            "object_name": "FacePlane",
+            "support_name": "BasePad",
+            "support_sub_element": top_face,
+            "allow_generated_face": True,
+        },
+    )
+    assert result["support"]["SubElement"] == top_face
+    assert "TNP_WARNING" in result["support"]
+    assert document.FacePlane.TypeId == "PartDesign::Plane"
+    assert document.FacePlane.State == ["Up-to-date"]
+
+
+def test_controlled_python_updates_live_document_atomically(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    model = Model(bridge)
+    build_bracket(model)
+    result = model.call(
+        "execute_freecad_python",
+        {
+            "reason": "Apply a one-off native VarSet calculation",
+            "code": (
+                "document.getObject('Parameters').Depth = 7\n"
+                "result['depth'] = document.getObject('Parameters').Depth.Value\n"
+            ),
+        },
+    )
+
+    assert result["result"] == {"depth": 7.0}
+    assert document.Parameters.Depth.Value == 7.0
+    assert document.BasePad.Shape.BoundBox.ZLength == 7.0
+
+
+def test_invalid_dressup_and_unsafe_python_abort_without_revision(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    model = Model(bridge)
+    build_bracket(model)
+    revision = model.revision
+    original_volume = document.Body.Shape.Volume
+
+    with pytest.raises(WalterRpcError):
+        bridge.execute(
+            "add_dressup",
+            {
+                "expected_revision": revision,
+                "body_name": "Body",
+                "base_name": "BasePad",
+                "object_name": "InvalidFillet",
+                "dressup_type": "fillet",
+                "sub_elements": ["Edge1"],
+                "size": 100,
+            },
+        )
+    assert bridge.revisions.revision(document) == revision
+    assert document.getObject("InvalidFillet") is None
+    assert document.Body.Tip is document.BasePad
+    assert document.Body.Shape.Volume == pytest.approx(original_volume)
+
+    with pytest.raises(WalterRpcError) as rejected:
+        bridge.execute(
+            "execute_freecad_python",
+            {
+                "expected_revision": revision,
+                "reason": "Unsafe import probe",
+                "code": "import os\n",
+            },
+        )
+    assert rejected.value.error_code == "INVALID_REQUEST"
+    assert bridge.revisions.revision(document) == revision
+    assert document.Body.Shape.Volume == pytest.approx(original_volume)
+
+
+def test_controlled_python_proxy_rejects_cross_document_links(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    external_name = "WalterExternalDocument"
+    if external_name in App.listDocuments():
+        App.closeDocument(external_name)
+    external = App.newDocument(external_name)
+    try:
+        external_object = external.addObject("PartDesign::Feature", "ExternalFeature")
+        external_object.Label = "External Label"
+        with tempfile.TemporaryDirectory(prefix="walter-cross-doc-") as directory:
+            document.saveAs(f"{directory}/managed.FCStd")
+            external.saveAs(f"{directory}/external.FCStd")
+            link = document.addObject("App::Link", "ExternalLink")
+            link.LinkedObject = external_object
+            document.recompute()
+            revision = bridge.revisions.revision(document)
+
+            with pytest.raises(WalterRpcError) as rejected:
+                bridge.execute(
+                    "execute_freecad_python",
+                    {
+                        "expected_revision": revision,
+                        "doc_name": document.Name,
+                        "reason": "Cross-document mutation probe",
+                        "code": (
+                            "document.getObject('ExternalLink').LinkedObject."
+                            "Label = 'Mutated Label'\n"
+                        ),
+                    },
+                )
+
+            assert rejected.value.error_code == "INVALID_REQUEST"
+            assert "another document" in rejected.value.message
+            assert bridge.revisions.revision(document) == revision
+            assert external_object.Label == "External Label"
+    finally:
+        if external_name in App.listDocuments():
+            App.closeDocument(external_name)

@@ -250,3 +250,71 @@ def test_recompute_failure_aborts_without_advancing_revision() -> None:
     assert exc_info.value.error_code == "RECOMPUTE_FAILED"
     assert document.abort_count == 1
     assert bridge.revisions.revision(document) == 1
+
+
+def test_controlled_python_executes_inside_atomic_transaction() -> None:
+    bridge, document, gui = dispatcher()
+
+    result = bridge.execute(
+        "execute_freecad_python",
+        {
+            "expected_revision": 0,
+            "reason": "Calculate a live model summary",
+            "code": "result['object_count'] = len(document.Objects)\n",
+        },
+    )
+
+    assert result["result"] == {"object_count": 0}
+    assert result["reason"] == "Calculate a live model summary"
+    assert document.open_count == document.commit_count == 1
+    assert document.abort_count == 0
+    assert gui.update_count == 1
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        ("import os\n", "rejects Import"),
+        ("document.removeObject('Body')\n", "Attribute 'removeObject'"),
+        ("document.saveAs('/tmp/model.FCStd')\n", "Attribute 'saveAs'"),
+        ("document.openTransaction('bypass')\n", "Attribute 'openTransaction'"),
+        ("App.getDocument('Other')\n", "Name 'App'"),
+        ("Gui.doCommand('import os')\n", "Attribute 'doCommand'"),
+        ("items = [item for item in range(10)]\n", "rejects ListComp"),
+        ("while True:\n    pass\n", "rejects While"),
+    ],
+)
+def test_controlled_python_policy_rejects_unsafe_code(code: str, message: str) -> None:
+    bridge, document, _gui = dispatcher()
+
+    with pytest.raises(WalterRpcError, match=message) as exc_info:
+        bridge.execute(
+            "execute_freecad_python",
+            {
+                "expected_revision": 0,
+                "reason": "Unsafe operation probe",
+                "code": code,
+            },
+        )
+
+    assert exc_info.value.error_code == "INVALID_REQUEST"
+    assert document.open_count == document.abort_count == 1
+    assert document.commit_count == 0
+
+
+def test_controlled_python_runtime_failure_aborts_transaction() -> None:
+    bridge, document, _gui = dispatcher()
+
+    with pytest.raises(WalterRpcError, match="ValueError") as exc_info:
+        bridge.execute(
+            "execute_freecad_python",
+            {
+                "expected_revision": 0,
+                "reason": "Exercise failure rollback",
+                "code": "int('not-an-integer')\n",
+            },
+        )
+
+    assert exc_info.value.error_code == "RECOMPUTE_FAILED"
+    assert document.open_count == document.abort_count == 1
+    assert document.commit_count == 0

@@ -253,10 +253,13 @@ def run_smoke() -> None:
             {
                 "body_name": "Body",
                 "object_name": "HolePlane",
-                "support_name": "XY_Plane",
-                "offset_expression": "Parameters.Depth",
+                "support_name": "BasePad",
+                "support_sub_element": selected_face,
+                "allow_generated_face": True,
             },
         )
+        if "TNP_WARNING" not in _result["support"]:
+            raise AssertionError("Explicit generated-face mapping did not return a TNP warning")
         _result, revision = write(
             client,
             revision,
@@ -327,6 +330,7 @@ def run_smoke() -> None:
                 "selection_provenance": True,
                 "revision_conflict": True,
                 "native_parametric_tree": True,
+                "explicit_face_mapping": True,
                 "single_step_undo_redo": True,
                 "fully_constrained_hole": True,
                 "one_solid": len(document.Body.Shape.Solids) == 1,

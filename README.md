@@ -4,9 +4,11 @@
 
 The current milestone provides a loopback-only, newline-delimited JSON-RPC 2.0 bridge
 inside FreeCAD, a thin MCP proxy, and native PartDesign modeling operations backed
-by `App::VarSet`, fully constrained sketches, DatumPlanes, Pads, and Pockets. Read
-the binding architecture and acceptance specifications in [AGENTS.md](AGENTS.md)
-and [docs/PLAN.md](docs/PLAN.md) before changing it.
+by `App::VarSet`, fully constrained sketches, DatumPlanes, Pads, Pockets,
+Revolutions, Patterns, and dress-ups. A restricted Python escape hatch covers
+one-off gaps without bypassing transactions or revision checks. Read the binding
+architecture and acceptance specifications in [AGENTS.md](AGENTS.md) and
+[docs/PLAN.md](docs/PLAN.md) before changing it.
 
 ### Development checks
 
@@ -45,5 +47,5 @@ timeout 180 xvfb-run -a \
 The Phase 1 harness verifies 50 rapid native mutations, one-step Undo/Redo, modal
 edit protection, native selection provenance, and exact camera restoration. The
 Phase 2 harness verifies VarSet-driven native modeling, fully constrained
-sketches, human co-edit conflict detection, a native Pocket, and one-step
-Undo/Redo.
+sketches, human co-edit conflict detection, explicit selected-face mapping with a
+TNP warning, a native Pocket, and one-step Undo/Redo.

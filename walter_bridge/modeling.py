@@ -17,7 +17,11 @@ _PROPERTY_TYPES = {
     "string": "App::PropertyString",
 }
 _ORIGIN_PLANES = {"XY_Plane", "XZ_Plane", "YZ_Plane"}
+_ORIGIN_AXES = {"X_Axis", "Y_Axis", "Z_Axis"}
+_DRESSUP_TYPES = {"PartDesign::Fillet", "PartDesign::Chamfer", "PartDesign::Draft"}
 _PARAMETER_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_FACE_NAME = re.compile(r"^Face([1-9][0-9]*)$")
+_EDGE_NAME = re.compile(r"^Edge([1-9][0-9]*)$")
 
 
 def _name(params: dict[str, Any], key: str, default: str | None = None) -> str:
@@ -103,6 +107,25 @@ def _assert_single_solid(document: Any, body: Any) -> None:
             "RECOMPUTE_FAILED",
             f"Body {body.Name!r} must contain exactly one solid after the feature",
             data={"body_name": body.Name, "solid_count": len(solids)},
+        )
+    if shape is None or not shape.isValid():
+        raise WalterRpcError(
+            "RECOMPUTE_FAILED",
+            f"Body {body.Name!r} has invalid geometry after the feature",
+            data={"body_name": body.Name},
+        )
+    tip = getattr(body, "Tip", None)
+    tip_shape = getattr(tip, "Shape", None)
+    tip_solids = list(getattr(tip_shape, "Solids", [])) if tip_shape is not None else []
+    if len(tip_solids) != 1 or tip_shape is None or not tip_shape.isValid():
+        raise WalterRpcError(
+            "RECOMPUTE_FAILED",
+            f"Body tip {getattr(tip, 'Name', None)!r} has invalid or non-solid geometry",
+            data={
+                "body_name": body.Name,
+                "tip_name": getattr(tip, "Name", None),
+                "tip_solid_count": len(tip_solids),
+            },
         )
 
 
@@ -247,21 +270,112 @@ def set_parameter(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     return _result(container, parameter=parameter_name, value=compact_value(value))
 
 
-def _resolve_support(document: Any, body: Any, support_name: str) -> Any:
+def _require_no_dressup_tip(body: Any) -> None:
+    tip = getattr(body, "Tip", None)
+    if tip is not None and tip.TypeId in _DRESSUP_TYPES:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Body {body.Name!r} ends in dress-up {tip.Name!r}; "
+            "structural features cannot be appended silently",
+            data={"body_name": body.Name, "dressup_name": tip.Name, "dressup_type": tip.TypeId},
+        )
+
+
+def _resolve_axis(document: Any, axis_name: str) -> Any:
+    if axis_name not in _ORIGIN_AXES:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Axis {axis_name!r} is unsupported",
+            data={"supported_axes": sorted(_ORIGIN_AXES)},
+        )
+    axis = document.getObject(axis_name)
+    if axis is None:
+        raise WalterRpcError("INVALID_REQUEST", f"Origin axis {axis_name!r} was not found")
+    return axis
+
+
+def _support_result(
+    support: Any,
+    sub_element: str | None,
+    generated_face: bool,
+) -> dict[str, Any]:
+    result = {
+        "Name": support.Name,
+        "Label": support.Label,
+        "TypeId": support.TypeId,
+        "SubElement": sub_element,
+    }
+    if generated_face:
+        result["TNP_WARNING"] = (
+            "Generated-face attachment is explicitly enabled; upstream topology changes "
+            "may invalidate this reference."
+        )
+    return result
+
+
+def _resolve_support(
+    document: Any,
+    body: Any,
+    support_name: str,
+    *,
+    support_sub_element: str | None = None,
+    allow_generated_face: bool = False,
+) -> tuple[Any, list[str], bool]:
     if support_name in _ORIGIN_PLANES:
+        if support_sub_element is not None:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "support_sub_element cannot be used with an Origin plane",
+            )
         support = document.getObject(support_name)
         if support is None:
             raise WalterRpcError(
                 "INVALID_REQUEST", f"Origin plane {support_name!r} was not found"
             )
-        return support
-    support = _object(document, support_name, {"PartDesign::Plane"})
+        return support, [""], False
+    support = _object(document, support_name)
+    if support.TypeId == "PartDesign::Plane":
+        if support_sub_element is not None:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "support_sub_element cannot be used with a DatumPlane",
+            )
+        if body not in support.InList:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Datum plane {support_name!r} does not belong to body {body.Name!r}",
+            )
+        return support, [""], False
+    if not allow_generated_face:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Support {support_name!r} is not an Origin plane or DatumPlane",
+            data={
+                "tnp_warning": "Generated-face attachment requires allow_generated_face",
+                "support_name": support.Name,
+                "support_type": support.TypeId,
+            },
+        )
+    match = _FACE_NAME.fullmatch(support_sub_element or "")
+    if match is None:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "allow_generated_face requires support_sub_element matching FaceN",
+        )
     if body not in support.InList:
         raise WalterRpcError(
             "INVALID_REQUEST",
-            f"Datum plane {support_name!r} does not belong to body {body.Name!r}",
+            f"Generated face support {support_name!r} does not belong to body {body.Name!r}",
         )
-    return support
+    face_index = int(match.group(1))
+    face_count = len(getattr(getattr(support, "Shape", None), "Faces", []))
+    if face_index > face_count:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"{support_sub_element!r} does not exist on {support.Name!r}",
+            data={"face_count": face_count},
+        )
+    return support, [support_sub_element], True
 
 
 def create_sketch(document: Any, params: dict[str, Any]) -> dict[str, Any]:
@@ -269,12 +383,28 @@ def create_sketch(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     sketch_name = _name(params, "object_name", "Sketch")
     if document.getObject(sketch_name) is not None:
         raise WalterRpcError("INVALID_REQUEST", f"Object {sketch_name!r} already exists")
-    support = _resolve_support(document, body, _name(params, "support_name", "XY_Plane"))
+    support_sub_element = params.get("support_sub_element")
+    if support_sub_element is not None and (
+        not isinstance(support_sub_element, str) or not support_sub_element.strip()
+    ):
+        raise WalterRpcError(
+            "INVALID_REQUEST", "support_sub_element must be a non-empty string"
+        )
+    support, sub_elements, generated_face = _resolve_support(
+        document,
+        body,
+        _name(params, "support_name", "XY_Plane"),
+        support_sub_element=support_sub_element,
+        allow_generated_face=bool(params.get("allow_generated_face", False)),
+    )
     sketch = body.newObject("Sketcher::SketchObject", sketch_name)
     sketch.Label = _label(params, sketch_name)
-    sketch.AttachmentSupport = (support, [""])
+    sketch.AttachmentSupport = (support, sub_elements)
     sketch.MapMode = "FlatFace"
-    return _result(sketch, support={"Name": support.Name, "TypeId": support.TypeId})
+    return _result(
+        sketch,
+        support=_support_result(support, support_sub_element, generated_face),
+    )
 
 
 def _add_geometry(sketch: Any, items: Any) -> list[int]:
@@ -437,20 +567,37 @@ def add_datum_plane(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     object_name = _name(params, "object_name", "DatumPlane")
     if document.getObject(object_name) is not None:
         raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} already exists")
-    support = _resolve_support(document, body, _name(params, "support_name", "XY_Plane"))
+    support_sub_element = params.get("support_sub_element")
+    if support_sub_element is not None and (
+        not isinstance(support_sub_element, str) or not support_sub_element.strip()
+    ):
+        raise WalterRpcError(
+            "INVALID_REQUEST", "support_sub_element must be a non-empty string"
+        )
+    support, sub_elements, generated_face = _resolve_support(
+        document,
+        body,
+        _name(params, "support_name", "XY_Plane"),
+        support_sub_element=support_sub_element,
+        allow_generated_face=bool(params.get("allow_generated_face", False)),
+    )
     datum = body.newObject("PartDesign::Plane", object_name)
     datum.Label = _label(params, object_name)
-    datum.AttachmentSupport = (support, [""])
+    datum.AttachmentSupport = (support, sub_elements)
     datum.MapMode = "FlatFace"
     if "offset_z" in params:
         datum.AttachmentOffset.Base.z = _number(params, "offset_z")
     if "offset_expression" in params:
         _set_expression(datum, "AttachmentOffset.Base.z", params["offset_expression"])
-    return _result(datum, support={"Name": support.Name, "TypeId": support.TypeId})
+    return _result(
+        datum,
+        support=_support_result(support, support_sub_element, generated_face),
+    )
 
 
 def _add_feature(document: Any, params: dict[str, Any], type_id: str) -> dict[str, Any]:
     body = _body(document, params)
+    _require_no_dressup_tip(body)
     sketch = _object(document, _name(params, "sketch_name"), {"Sketcher::SketchObject"})
     if body not in sketch.InList:
         raise WalterRpcError(
@@ -477,9 +624,9 @@ def _add_feature(document: Any, params: dict[str, Any], type_id: str) -> dict[st
         feature.Length = 1.0
     if "length_expression" in params:
         _set_expression(feature, "Length", params["length_expression"])
+    body.Tip = feature
     document.recompute()
     _assert_single_solid(document, body)
-    body.Tip = feature
     return _result(feature, body={"Name": body.Name, "Label": body.Label}, sketch=diagnostics)
 
 
@@ -491,6 +638,186 @@ def add_pocket(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     return _add_feature(document, params, "PartDesign::Pocket")
 
 
+def _constrained_sketch(document: Any, name: str) -> Any:
+    sketch = _object(document, name, {"Sketcher::SketchObject"})
+    diagnostics = _sketch_diagnostics(sketch)
+    if not diagnostics["fully_constrained"]:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Sketch {sketch.Name!r} must be fully constrained before feature creation",
+            data={"sketch": diagnostics},
+        )
+    return sketch
+
+
+def add_revolution(document: Any, params: dict[str, Any]) -> dict[str, Any]:
+    body = _body(document, params)
+    _require_no_dressup_tip(body)
+    sketch = _constrained_sketch(document, _name(params, "sketch_name"))
+    if body not in sketch.InList:
+        raise WalterRpcError(
+            "INVALID_REQUEST", f"Sketch {sketch.Name!r} is not inside body {body.Name!r}"
+        )
+    object_name = _name(params, "object_name", "Revolution")
+    if document.getObject(object_name) is not None:
+        raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} already exists")
+    axis_name = _name(params, "axis_name", "V_Axis")
+    if axis_name not in {"H_Axis", "V_Axis", "N_Axis"}:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "axis_name must be H_Axis, V_Axis, or N_Axis",
+        )
+    revolution = body.newObject("PartDesign::Revolution", object_name)
+    revolution.Label = _label(params, object_name)
+    revolution.Profile = sketch
+    revolution.ReferenceAxis = (sketch, [axis_name])
+    if "angle" in params:
+        angle = _number(params, "angle", positive=True)
+        if angle > 360:
+            raise WalterRpcError("INVALID_REQUEST", "angle must not exceed 360 degrees")
+        revolution.Angle = angle
+    elif "angle_expression" not in params:
+        revolution.Angle = 360.0
+    else:
+        revolution.Angle = 360.0
+    if "angle_expression" in params:
+        _set_expression(revolution, "Angle", params["angle_expression"])
+    body.Tip = revolution
+    document.recompute()
+    _assert_single_solid(document, body)
+    return _result(
+        revolution,
+        body={"Name": body.Name, "Label": body.Label},
+        sketch=_sketch_diagnostics(sketch),
+        axis=axis_name,
+    )
+
+
+def add_pattern(document: Any, params: dict[str, Any]) -> dict[str, Any]:
+    body = _body(document, params)
+    _require_no_dressup_tip(body)
+    original = _object(document, _name(params, "original_name"))
+    if body not in original.InList:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Feature {original.Name!r} is not inside body {body.Name!r}",
+        )
+    pattern_type = _name(params, "pattern_type", "linear")
+    if pattern_type not in {"linear", "polar"}:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "pattern_type must be linear or polar",
+        )
+    object_name = _name(params, "object_name", "Pattern")
+    if document.getObject(object_name) is not None:
+        raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} already exists")
+    occurrences = _index(params.get("occurrences", 2), "occurrences", minimum=2)
+    axis = _resolve_axis(document, _name(params, "axis_name", "X_Axis"))
+    type_id = (
+        "PartDesign::LinearPattern" if pattern_type == "linear" else "PartDesign::PolarPattern"
+    )
+    pattern = body.newObject(type_id, object_name)
+    pattern.Label = _label(params, object_name)
+    pattern.Originals = [original]
+    pattern.Occurrences = occurrences
+    if pattern_type == "linear":
+        pattern.Direction = (axis, [""])
+        if "length" in params:
+            pattern.Length = _number(params, "length", positive=True)
+        elif "length_expression" not in params:
+            raise WalterRpcError("INVALID_REQUEST", "length or length_expression is required")
+        else:
+            pattern.Length = 1.0
+        if "length_expression" in params:
+            _set_expression(pattern, "Length", params["length_expression"])
+    else:
+        pattern.Axis = (axis, [""])
+        if "angle" in params:
+            angle = _number(params, "angle", positive=True)
+            if angle > 360:
+                raise WalterRpcError("INVALID_REQUEST", "angle must not exceed 360 degrees")
+            pattern.Angle = angle
+        elif "angle_expression" not in params:
+            pattern.Angle = 360.0
+        else:
+            pattern.Angle = 360.0
+        if "angle_expression" in params:
+            _set_expression(pattern, "Angle", params["angle_expression"])
+    body.Tip = pattern
+    document.recompute()
+    _assert_single_solid(document, body)
+    return _result(
+        pattern,
+        body={"Name": body.Name, "Label": body.Label},
+        original={"Name": original.Name, "Label": original.Label},
+        pattern_type=pattern_type,
+        axis={"Name": axis.Name, "TypeId": axis.TypeId},
+    )
+
+
+def add_dressup(document: Any, params: dict[str, Any]) -> dict[str, Any]:
+    body = _body(document, params)
+    base = _object(document, _name(params, "base_name"))
+    if body not in base.InList:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Feature {base.Name!r} is not inside body {body.Name!r}",
+        )
+    if getattr(body, "Tip", base) is not base:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Dress-up base {base.Name!r} is not the current body tip",
+            data={"body_tip": getattr(body.Tip, "Name", None)},
+        )
+    dressup_type = _name(params, "dressup_type")
+    if dressup_type not in {"fillet", "chamfer"}:
+        raise WalterRpcError("INVALID_REQUEST", "dressup_type must be fillet or chamfer")
+    sub_elements = params.get("sub_elements", [])
+    if (
+        not isinstance(sub_elements, list)
+        or not sub_elements
+        or any(
+            not isinstance(item, str) or _EDGE_NAME.fullmatch(item) is None
+            for item in sub_elements
+        )
+    ):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "sub_elements must be a non-empty list of EdgeN names",
+        )
+    edge_count = len(getattr(getattr(base, "Shape", None), "Edges", []))
+    for sub_element in sub_elements:
+        edge_index = int(_EDGE_NAME.fullmatch(sub_element).group(1))
+        if edge_index > edge_count:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"{sub_element!r} does not exist on {base.Name!r}",
+                data={"edge_count": edge_count},
+            )
+    object_name = _name(params, "object_name", dressup_type.title())
+    if document.getObject(object_name) is not None:
+        raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} already exists")
+    type_id = "PartDesign::Fillet" if dressup_type == "fillet" else "PartDesign::Chamfer"
+    dressup = body.newObject(type_id, object_name)
+    dressup.Label = _label(params, object_name)
+    dressup.Base = (base, sub_elements)
+    size_property = "Radius" if dressup_type == "fillet" else "Size"
+    size = _number(params, "size", positive=True)
+    setattr(dressup, size_property, size)
+    if "size_expression" in params:
+        _set_expression(dressup, size_property, params["size_expression"])
+    body.Tip = dressup
+    document.recompute()
+    _assert_single_solid(document, body)
+    return _result(
+        dressup,
+        body={"Name": body.Name, "Label": body.Label},
+        base={"Name": base.Name, "Label": base.Label},
+        sub_elements=sub_elements,
+        dressup_type=dressup_type,
+    )
+
+
 _METHODS = {
     "create_body": create_body,
     "create_varset": create_varset,
@@ -500,11 +827,14 @@ _METHODS = {
     "add_datum_plane": add_datum_plane,
     "add_pad": add_pad,
     "add_pocket": add_pocket,
+    "add_revolution": add_revolution,
+    "add_pattern": add_pattern,
+    "add_dressup": add_dressup,
 }
 
 
 def execute_modeling(method: str, params: dict[str, Any], document: Any) -> dict[str, Any]:
-    """Execute one registered Sprint 2A modeling method."""
+    """Execute one registered native modeling method."""
     try:
         handler = _METHODS[method]
     except KeyError as exc:
