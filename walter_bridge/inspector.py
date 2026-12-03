@@ -57,6 +57,9 @@ def object_summary(obj: Any, *, include_visibility: bool = True) -> dict[str, An
     view_object = getattr(obj, "ViewObject", None)
     if include_visibility and view_object is not None:
         visibility = bool(view_object.Visibility)
+    status = obj.getStatusString() if hasattr(obj, "getStatusString") else []
+    if isinstance(status, str):
+        status = [status] if status else []
     return {
         "Name": obj.Name,
         "Label": obj.Label,
@@ -65,7 +68,7 @@ def object_summary(obj: Any, *, include_visibility: bool = True) -> dict[str, An
         "Parents": [parent.Name for parent in obj.InList],
         "Children": [child.Name for child in obj.OutList],
         "Visibility": visibility,
-        "Status": list(obj.getStatusString()) if hasattr(obj, "getStatusString") else [],
+        "Status": [str(item) for item in status],
     }
 
 

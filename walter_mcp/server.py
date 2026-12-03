@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import base64
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Image, MCPServer
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from walter_mcp.client import WalterClient
 
@@ -21,8 +21,139 @@ server = MCPServer(
 client = WalterClient()
 
 
+class _StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ParameterInput(_StrictModel):
+    name: str = Field(min_length=1, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    type: Literal["length", "angle", "float", "integer", "boolean", "string"]
+    value: str | int | float | bool
+    expression: str | None = Field(default=None, min_length=1)
+
+
+class LineGeometry(_StrictModel):
+    type: Literal["line"]
+    start: tuple[float, float] | tuple[float, float, float]
+    end: tuple[float, float] | tuple[float, float, float]
+    construction: bool = False
+
+
+class CircleGeometry(_StrictModel):
+    type: Literal["circle"]
+    center: tuple[float, float] | tuple[float, float, float]
+    radius: Annotated[float, Field(gt=0)]
+    construction: bool = False
+
+
+class PointGeometry(_StrictModel):
+    type: Literal["point"]
+    position: tuple[float, float] | tuple[float, float, float]
+    construction: bool = False
+
+
+GeometryInput = Annotated[
+    LineGeometry | CircleGeometry | PointGeometry,
+    Field(discriminator="type"),
+]
+
+
+class _NamedConstraint(_StrictModel):
+    name: str | None = Field(default=None, min_length=1)
+    expression: str | None = Field(default=None, min_length=1)
+
+
+class CoincidentConstraint(_NamedConstraint):
+    type: Literal["coincident"]
+    first_geometry: Annotated[int, Field(ge=0)]
+    first_position: Annotated[int, Field(ge=1, le=3)]
+    second_geometry: Annotated[int, Field(ge=0)]
+    second_position: Annotated[int, Field(ge=1, le=3)]
+
+
+class HorizontalConstraint(_NamedConstraint):
+    type: Literal["horizontal"]
+    geometry: Annotated[int, Field(ge=0)]
+
+
+class VerticalConstraint(_NamedConstraint):
+    type: Literal["vertical"]
+    geometry: Annotated[int, Field(ge=0)]
+
+
+class DistanceXConstraint(_NamedConstraint):
+    type: Literal["distance_x"]
+    geometry: Annotated[int, Field(ge=0)]
+    position: Annotated[int, Field(ge=1, le=3)] = 1
+    value: float = 1.0
+
+
+class DistanceYConstraint(_NamedConstraint):
+    type: Literal["distance_y"]
+    geometry: Annotated[int, Field(ge=0)]
+    position: Annotated[int, Field(ge=1, le=3)] = 1
+    value: float = 1.0
+
+
+class LengthConstraint(_NamedConstraint):
+    type: Literal["length"]
+    geometry: Annotated[int, Field(ge=0)]
+    value: float
+
+
+class RadiusConstraint(_NamedConstraint):
+    type: Literal["radius"]
+    geometry: Annotated[int, Field(ge=0)]
+    value: Annotated[float, Field(gt=0)]
+
+
+class DiameterConstraint(_NamedConstraint):
+    type: Literal["diameter"]
+    geometry: Annotated[int, Field(ge=0)]
+    value: Annotated[float, Field(gt=0)]
+
+
+class AngleConstraint(_NamedConstraint):
+    type: Literal["angle"]
+    geometry: Annotated[int, Field(ge=0)]
+    value: float
+
+
+class FixConstraint(_NamedConstraint):
+    type: Literal["fix"]
+    geometry: Annotated[int, Field(ge=0)]
+
+
+ConstraintInput = Annotated[
+    CoincidentConstraint
+    | HorizontalConstraint
+    | VerticalConstraint
+    | DistanceXConstraint
+    | DistanceYConstraint
+    | LengthConstraint
+    | RadiusConstraint
+    | DiameterConstraint
+    | AngleConstraint
+    | FixConstraint,
+    Field(discriminator="type"),
+]
+
+
 def _params(**kwargs: Any) -> dict[str, Any]:
-    return {key: value for key, value in kwargs.items() if value is not None}
+    result: dict[str, Any] = {}
+    for key, value in kwargs.items():
+        if value is None:
+            continue
+        if isinstance(value, list):
+            result[key] = [
+                item.model_dump(exclude_none=True) if isinstance(item, BaseModel) else item
+                for item in value
+            ]
+        elif isinstance(value, BaseModel):
+            result[key] = value.model_dump(exclude_none=True)
+        else:
+            result[key] = value
+    return result
 
 
 @server.tool()
@@ -124,6 +255,194 @@ def resize_box(
             width=width,
             height=height,
             object_name=object_name,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def create_body(
+    expected_revision: Annotated[int, Field(ge=0)],
+    body_name: str = "Body",
+    label: str = "WALTER Body",
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Create or resolve one native PartDesign Body without creating dumb geometry."""
+    return client.call(
+        "create_body",
+        _params(
+            expected_revision=expected_revision,
+            body_name=body_name,
+            label=label,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def create_varset(
+    expected_revision: Annotated[int, Field(ge=0)],
+    parameters: list[ParameterInput],
+    varset_name: str = "Parameters",
+    label: str = "WALTER Parameters",
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Create one native App::VarSet containing typed, optionally expression-driven values."""
+    return client.call(
+        "create_varset",
+        _params(
+            expected_revision=expected_revision,
+            parameters=parameters,
+            varset_name=varset_name,
+            label=label,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def set_parameter(
+    container_name: str,
+    parameter_name: str,
+    expected_revision: Annotated[int, Field(ge=0)],
+    value: str | int | float | bool | None = None,
+    expression: str | None = None,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Update a VarSet property or an existing Spreadsheet alias in one transaction."""
+    return client.call(
+        "set_parameter",
+        _params(
+            expected_revision=expected_revision,
+            container_name=container_name,
+            parameter_name=parameter_name,
+            value=value,
+            expression=expression,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def create_sketch(
+    body_name: str,
+    expected_revision: Annotated[int, Field(ge=0)],
+    object_name: str = "Sketch",
+    label: str = "WALTER Sketch",
+    support_name: str = "XY_Plane",
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Create a native sketch attached to an Origin plane or existing DatumPlane."""
+    return client.call(
+        "create_sketch",
+        _params(
+            expected_revision=expected_revision,
+            body_name=body_name,
+            object_name=object_name,
+            label=label,
+            support_name=support_name,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def add_sketch_geometry_and_constraints(
+    object_name: str,
+    expected_revision: Annotated[int, Field(ge=0)],
+    geometry: list[GeometryInput],
+    constraints: list[ConstraintInput],
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Add strict native sketch geometry and require a fully constrained solver result."""
+    return client.call(
+        "add_sketch_geometry_and_constraints",
+        _params(
+            expected_revision=expected_revision,
+            object_name=object_name,
+            geometry=geometry,
+            constraints=constraints,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def add_datum_plane(
+    body_name: str,
+    expected_revision: Annotated[int, Field(ge=0)],
+    object_name: str = "DatumPlane",
+    label: str = "WALTER Datum Plane",
+    support_name: str = "XY_Plane",
+    offset_z: float | None = None,
+    offset_expression: str | None = None,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Create a native PartDesign DatumPlane from a TNP-safe support."""
+    return client.call(
+        "add_datum_plane",
+        _params(
+            expected_revision=expected_revision,
+            body_name=body_name,
+            object_name=object_name,
+            label=label,
+            support_name=support_name,
+            offset_z=offset_z,
+            offset_expression=offset_expression,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def add_pad(
+    body_name: str,
+    sketch_name: str,
+    expected_revision: Annotated[int, Field(ge=0)],
+    object_name: str = "Pad",
+    label: str = "WALTER Pad",
+    length: Annotated[float | None, Field(gt=0)] = None,
+    length_expression: str | None = None,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Create a native PartDesign Pad from a fully constrained sketch."""
+    return client.call(
+        "add_pad",
+        _params(
+            expected_revision=expected_revision,
+            body_name=body_name,
+            sketch_name=sketch_name,
+            object_name=object_name,
+            label=label,
+            length=length,
+            length_expression=length_expression,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def add_pocket(
+    body_name: str,
+    sketch_name: str,
+    expected_revision: Annotated[int, Field(ge=0)],
+    object_name: str = "Pocket",
+    label: str = "WALTER Pocket",
+    length: Annotated[float | None, Field(gt=0)] = None,
+    length_expression: str | None = None,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Create a native PartDesign Pocket from a fully constrained sketch."""
+    return client.call(
+        "add_pocket",
+        _params(
+            expected_revision=expected_revision,
+            body_name=body_name,
+            sketch_name=sketch_name,
+            object_name=object_name,
+            label=label,
+            length=length,
+            length_expression=length_expression,
             doc_name=doc_name,
         ),
     )

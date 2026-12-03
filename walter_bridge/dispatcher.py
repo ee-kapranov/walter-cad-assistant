@@ -10,13 +10,24 @@ from typing import Any, Callable
 
 from walter_bridge import __version__
 from walter_bridge.inspector import get_selection, inspect_document, resolve_document
+from walter_bridge.modeling import execute_modeling
 from walter_bridge.observer import RevisionObserver, capture_console
 from walter_bridge.protocol import WalterRpcError
 from walter_bridge.viewport import capture_viewport
 
 _TIMER_INTERVAL_MS = 25
 _READ_METHODS = {"walter.hello", "inspect_document", "get_selection", "capture_viewport"}
-_WRITE_METHODS = {"create_box", "resize_box"}
+_MODELING_WRITE_METHODS = {
+    "create_body",
+    "create_varset",
+    "set_parameter",
+    "create_sketch",
+    "add_sketch_geometry_and_constraints",
+    "add_datum_plane",
+    "add_pad",
+    "add_pocket",
+}
+_WRITE_METHODS = {"create_box", "resize_box"} | _MODELING_WRITE_METHODS
 
 
 @dataclass(slots=True)
@@ -89,7 +100,18 @@ class BridgeDispatcher:
         processed = 0
         for _ in range(limit):
             try:
-        action = {"create_box": "Create native box", "resize_box": "Resize native box"}[method]
+        action = {
+            "create_box": "Create native box",
+            "resize_box": "Resize native box",
+            "create_body": "Create native body",
+            "create_varset": "Create parameter set",
+            "set_parameter": "Set parameter",
+            "create_sketch": "Create native sketch",
+            "add_sketch_geometry_and_constraints": "Constrain native sketch",
+            "add_datum_plane": "Create native datum plane",
+            "add_pad": "Create native pad",
+            "add_pocket": "Create native pocket",
+        }[method]
         with self.revisions.managed_write(document), capture_console(self.app) as console:
             document.openTransaction(f"WALTER: {action}")
             try:
@@ -206,6 +228,8 @@ class BridgeDispatcher:
         }
 
     def _mutate(self, method: str, params: dict[str, Any], document: Any) -> dict[str, Any]:
+        if method in _MODELING_WRITE_METHODS:
+            return execute_modeling(method, params, document)
         if method == "create_box":
             return self._create_box(params, document)
         if method == "resize_box":

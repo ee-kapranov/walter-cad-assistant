@@ -1,11 +1,12 @@
 # W.A.L.T.E.R.
 
-## Sprint 1 live bridge
+## Live bridge and native modeling
 
 The current milestone provides a loopback-only, newline-delimited JSON-RPC 2.0 bridge
-inside FreeCAD and a thin MCP proxy. Read the binding architecture and acceptance
-specifications in [AGENTS.md](AGENTS.md) and [docs/PLAN.md](docs/PLAN.md) before
-changing it.
+inside FreeCAD, a thin MCP proxy, and native PartDesign modeling operations backed
+by `App::VarSet`, fully constrained sketches, DatumPlanes, Pads, and Pockets. Read
+the binding architecture and acceptance specifications in [AGENTS.md](AGENTS.md)
+and [docs/PLAN.md](docs/PLAN.md) before changing it.
 
 ### Development checks
 
@@ -35,7 +36,14 @@ virtual display:
 timeout 180 xvfb-run -a \
   /home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage \
   "$PWD/tests/gui/run_phase1_live_smoke.py"
+
+timeout 180 xvfb-run -a \
+  /home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage \
+  "$PWD/tests/gui/run_phase2_modeling_smoke.py"
 ```
 
-The harness verifies 50 rapid native mutations, one-step Undo/Redo, modal edit
-protection, native selection provenance, and exact camera restoration.
+The Phase 1 harness verifies 50 rapid native mutations, one-step Undo/Redo, modal
+edit protection, native selection provenance, and exact camera restoration. The
+Phase 2 harness verifies VarSet-driven native modeling, fully constrained
+sketches, human co-edit conflict detection, a native Pocket, and one-step
+Undo/Redo.

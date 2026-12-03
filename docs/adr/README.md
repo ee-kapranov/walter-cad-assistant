@@ -10,6 +10,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0004](0004-verified-roundtrip-exports-and-native-fem.md) | Automated Round-Trip Export Verification & Native FEM Pipeline     | Accepted | 2026-12-02 | `walter_bridge`, `skills`              |
 | [ADR-0005](0005-hot-reloading-python-tool-registry.md)        | Self-Evolving `walter_tools/` Registry with Hot-Reload & AST Gate  | Accepted | 2026-12-02 | `walter_tools`, `walter_mcp`, `skills` |
 | [ADR-0006](0006-local-json-rpc-bridge-protocol.md)             | Local JSON-RPC Bridge Protocol                                    | Accepted | 2026-12-02 | `walter_bridge`, `walter_mcp`, `tests` |
+| [ADR-0007](0007-native-modeling-rpc-and-object-contracts.md)   | Native Modeling RPC and Object Contracts                          | Accepted | 2026-12-03 | `walter_bridge`, `walter_mcp`, `skills`, `tests` |
 
 ## Quick Rules
 

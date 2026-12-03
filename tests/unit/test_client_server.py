@@ -182,6 +182,14 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "capture_viewport",
         "create_box",
         "resize_box",
+        "create_body",
+        "create_varset",
+        "set_parameter",
+        "create_sketch",
+        "add_sketch_geometry_and_constraints",
+        "add_datum_plane",
+        "add_pad",
+        "add_pocket",
     }
     assert tools["create_box"].input_schema["required"] == ["expected_revision"]
     assert tools["resize_box"].input_schema["required"] == ["object_name", "expected_revision"]
@@ -189,6 +197,16 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert tools["capture_viewport"].input_schema["properties"]["views"]["anyOf"][0] == {
         "items": {"type": "string"},
         "type": "array",
+    }
+    modeling = tools["add_sketch_geometry_and_constraints"].input_schema
+    assert modeling["required"] == ["object_name", "expected_revision", "geometry", "constraints"]
+    assert modeling["properties"]["geometry"]["items"]["discriminator"] == {
+        "mapping": {
+            "circle": "#/$defs/CircleGeometry",
+            "line": "#/$defs/LineGeometry",
+            "point": "#/$defs/PointGeometry",
+        },
+        "propertyName": "type",
     }
 
 
