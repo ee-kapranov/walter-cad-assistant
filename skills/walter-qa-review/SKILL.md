@@ -1,0 +1,15 @@
+---
+name: walter-qa-review
+description: Verify live FreeCAD models with native geometry audits and multi-view visual inspection.
+---
+
+# Native QA review
+
+1. After a structural edit, inspect the live document again and run `audit_geometry` on the affected internal object `Name` values.
+2. Treat invalid BOP state, non-manifold solids, multi-solid Bodies, or thresholded collisions as stop conditions until corrected.
+3. Capture Isometric plus the required orthographic views with `capture_viewport` for visual intent checks. Add a clipping section only when the caller needs internal geometry evidence.
+4. Compare visual and dimensional findings to the stated requirements; never infer dimensional correctness from a screenshot alone.
+5. Preserve the engineer's camera and selection unless an explicit DFM highlighting operation is requested.
+6. Hand process-specific fabrication checks to the analysis/DFM workflow and export verification to the export workflow; do not duplicate their rules here.
+
+This skill does not define geometry creation, process-specific DFM thresholds, FEM behavior, or reusable-tool promotion.

@@ -208,6 +208,37 @@ def audit_geometry(
 
 
 @server.tool()
+def audit_dfm(
+    object_names: Annotated[list[str], Field(min_length=1)],
+    process: Literal["fdm"] = "fdm",
+    min_wall_thickness: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 0.8,
+    max_overhang_angle: Annotated[
+        float,
+        Field(ge=0, le=90, allow_inf_nan=False),
+    ] = 45.0,
+    interference_threshold: Annotated[
+        float,
+        Field(ge=0, allow_inf_nan=False),
+    ] = 0.05,
+    highlight: bool = False,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Audit native FDM walls, planar overhangs, and collisions; optionally highlight faces."""
+    return client.call(
+        "audit_dfm",
+        _params(
+            doc_name=doc_name,
+            object_names=object_names,
+            process=process,
+            min_wall_thickness=min_wall_thickness,
+            max_overhang_angle=max_overhang_angle,
+            interference_threshold=interference_threshold,
+            highlight=highlight,
+        ),
+    )
+
+
+@server.tool()
 def export_manufacturing(
     format: Literal["step", "3mf", "stl", "dxf"],
     object_names: Annotated[list[str], Field(min_length=1)],

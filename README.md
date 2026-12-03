@@ -15,6 +15,9 @@ mass properties, and classify pairwise interference with a configurable volume
 threshold without changing the document revision. Manufacturing exports publish
 verified STEP, 3MF, STL, and face-normal DXF files only after native round-trip
 validation, without changing source geometry, revision, camera, or Undo history.
+Native FDM audits now report planar minimum-wall and downward-overhang violations,
+reuse thresholded interference findings, and can add exact `FaceN` selections to
+the live FreeCAD viewport without opening a document transaction.
 Read the binding architecture and acceptance specifications in [AGENTS.md](AGENTS.md) and
 [docs/PLAN.md](docs/PLAN.md) before changing it.
 
@@ -54,6 +57,10 @@ timeout 180 xvfb-run -a \
 timeout 180 xvfb-run -a \
   /home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage \
   "$PWD/tests/gui/run_phase3_export_smoke.py"
+
+timeout 180 xvfb-run -a \
+  /home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage \
+  "$PWD/tests/gui/run_phase3_dfm_smoke.py"
 ```
 
 The Phase 1 harness verifies 50 rapid native mutations, one-step Undo/Redo, modal
@@ -63,6 +70,8 @@ sketches, human co-edit conflict detection, explicit selected-face mapping with 
 TNP warning, a four-hole native countersunk pattern, one-step Undo/Redo, Assembly
 component links, and all four supported joint types without an implicit solver
 pass. It also verifies the installed SheetMetal capability result and read-only
-world-space geometry audits. The Phase 3 harness verifies atomic verified STEP
+The Phase 3 harness verifies atomic verified STEP
 publication plus camera, revision, temporary-document, and Undo-stack
-preservation through the live loopback bridge.
+preservation through the live loopback bridge. The DFM harness verifies exact
+native face highlighting with unchanged camera, visibility, revision, DAG, and
+Undo stack.

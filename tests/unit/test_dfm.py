@@ -1,0 +1,251 @@
+from __future__ import annotations
+
+from copy import copy
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from walter_bridge.dfm import audit_dfm
+from walter_bridge.protocol import WalterRpcError
+
+
+class FakeVector:
+    def __init__(self, x: float, y: float, z: float) -> None:
+        self.x = x
+        self.y = y
+        self.z = z
+
+    @property
+    def Length(self) -> float:
+        return (self.x**2 + self.y**2 + self.z**2) ** 0.5
+
+    def __truediv__(self, scalar: float) -> FakeVector:
+        return FakeVector(self.x / scalar, self.y / scalar, self.z / scalar)
+
+    def dot(self, other: FakeVector) -> float:
+        return self.x * other.x + self.y * other.y + self.z * other.z
+
+
+class FakeFace:
+    Surface = SimpleNamespace(TypeId="Part::GeomPlane")
+    ParameterRange = (0.0, 1.0, 0.0, 1.0)
+
+    def __init__(self, normal: FakeVector, distance: float = 0.0) -> None:
+        self.normal = normal
+        self.distance = distance
+
+    def normalAt(self, _u: float, _v: float) -> FakeVector:
+        return self.normal
+
+    def distToShape(self, _other: FakeFace) -> tuple[float]:
+        return (self.distance,)
+
+
+class FakeShape:
+    def __init__(self) -> None:
+        self.BoundBox = SimpleNamespace(
+            XMin=0.0,
+            YMin=0.0,
+            ZMin=0.0,
+            XMax=10.0,
+            YMax=10.0,
+            ZMax=0.5,
+            XLength=10.0,
+            YLength=10.0,
+            ZLength=0.5,
+        )
+        self.CenterOfMass = SimpleNamespace(x=5.0, y=5.0, z=0.25)
+        self.Volume = 50.0
+        self.ShapeType = "Solid"
+        self.Solids = [object()]
+        self.Shells = [object()]
+        self.Faces = [
+            FakeFace(FakeVector(0.0, 0.0, -1.0), distance=0.5),
+            FakeFace(FakeVector(0.0, 0.0, 1.0)),
+        ]
+        self.Edges: list[Any] = []
+        self.Vertexes: list[Any] = []
+
+    def isNull(self) -> bool:
+        return False
+
+    def copy(self) -> FakeShape:
+        return copy(self)
+
+    def check(self, _run_bop_check: bool) -> None:
+        return None
+
+    def isValid(self) -> bool:
+        return True
+
+    def isClosed(self) -> bool:
+        return True
+
+    def common(self, _other: FakeShape) -> SimpleNamespace:
+        return SimpleNamespace(Volume=0.0)
+
+
+class FakeObject:
+    def __init__(self, name: str) -> None:
+        self.Name = name
+        self.Label = f"{name} Label"
+        self.TypeId = "PartDesign::Feature"
+        self.State = ["Up-to-date"]
+        self.InList: list[Any] = []
+        self.OutList: list[Any] = []
+        self.Shape = FakeShape()
+
+    def getStatusString(self) -> str:
+        return ""
+
+
+class FakeDocument:
+    Name = "DfmDocument"
+
+    def __init__(self) -> None:
+        self.obj = FakeObject("ThinBox")
+        self.Objects = [self.obj]
+
+    def getObject(self, name: str) -> FakeObject | None:
+        return self.obj if name == self.obj.Name else None
+
+
+class FakeSelection:
+    def __init__(self) -> None:
+        self.selections: list[tuple[str, str, str]] = []
+
+    def addSelection(self, doc_name: str, object_name: str, sub_element: str) -> None:
+        self.selections.append((doc_name, object_name, sub_element))
+
+
+def test_audit_dfm_reports_planar_wall_overhang_and_highlights_exact_faces() -> None:
+    document = FakeDocument()
+    gui = SimpleNamespace(Selection=FakeSelection())
+
+    result = audit_dfm(
+        gui,
+        document,
+        7,
+        {
+            "object_names": ["ThinBox"],
+            "highlight": True,
+        },
+    )
+
+    assert result["state_revision"] == 7
+    assert result["valid"] is False
+    assert result["scope_limitations"] == []
+    assert [
+        (item["code"], item["sub_elements"], item["measured"])
+        for item in result["violations"]
+    ] == [
+        ("MAX_OVERHANG_ANGLE", ["Face1"], 90.0),
+        ("MIN_WALL_THICKNESS", ["Face1", "Face2"], 0.5),
+    ]
+    assert result["highlighted"] == [
+        {
+            "doc_name": "DfmDocument",
+            "object_name": "ThinBox",
+            "sub_element": "Face1",
+        },
+        {
+            "doc_name": "DfmDocument",
+            "object_name": "ThinBox",
+            "sub_element": "Face2",
+        },
+    ]
+    assert gui.Selection.selections == [
+        ("DfmDocument", "ThinBox", "Face1"),
+        ("DfmDocument", "ThinBox", "Face2"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("params", "message"),
+    [
+        ({"process": "cnc"}, "process"),
+        ({"min_wall_thickness": 0}, "min_wall_thickness"),
+        ({"max_overhang_angle": 91}, "max_overhang_angle"),
+        ({"highlight": "yes"}, "highlight"),
+    ],
+)
+def test_audit_dfm_rejects_invalid_rules(
+    params: dict[str, Any],
+    message: str,
+) -> None:
+    with pytest.raises(WalterRpcError, match=message) as exc_info:
+        audit_dfm(
+            None,
+            FakeDocument(),
+            0,
+            {"object_names": ["ThinBox"], **params},
+        )
+
+    assert exc_info.value.error_code == "INVALID_REQUEST"
+
+
+def test_audit_dfm_requires_gui_only_for_highlighting() -> None:
+    result = audit_dfm(None, FakeDocument(), 0, {"object_names": ["ThinBox"]})
+
+    assert result["violation_count"] == 2
+    assert result["highlighted"] == []
+    with pytest.raises(WalterRpcError, match="GUI"):
+        audit_dfm(
+            None,
+            FakeDocument(),
+            0,
+            {"object_names": ["ThinBox"], "highlight": True},
+        )
+
+
+def test_audit_dfm_allows_vertical_only_overhang_limit() -> None:
+    result = audit_dfm(
+        None,
+        FakeDocument(),
+        0,
+        {"object_names": ["ThinBox"], "max_overhang_angle": 0},
+    )
+
+    overhang = next(
+        item for item in result["violations"] if item["code"] == "MAX_OVERHANG_ANGLE"
+    )
+    assert overhang["threshold"] == 0
+
+
+def test_audit_dfm_propagates_collision_findings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def collision_audit(
+        _document: Any,
+        state_revision: int,
+        _params: dict[str, Any],
+    ) -> dict[str, Any]:
+        return {
+            "interference_threshold": 0.05,
+            "objects": [],
+            "pairs": [
+                {
+                    "first": "ThinBox",
+                    "second": "Other",
+                    "common_volume": 0.5,
+                    "interference_threshold": 0.05,
+                    "classification": "collision",
+                    "interference": True,
+                }
+            ],
+            "valid_geometry": True,
+            "interference": True,
+            "state_revision": state_revision,
+        }
+
+    monkeypatch.setattr("walter_bridge.dfm.audit_geometry", collision_audit)
+
+    result = audit_dfm(None, FakeDocument(), 4, {"object_names": ["ThinBox"]})
+
+    collision = next(
+        item for item in result["violations"] if item["code"] == "ASSEMBLY_INTERFERENCE"
+    )
+    assert collision["related_object_name"] == "Other"
+    assert collision["measured"] == 0.5
+    assert result["state_revision"] == 4

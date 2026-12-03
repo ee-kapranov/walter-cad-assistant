@@ -12,6 +12,7 @@ import pytest
 
 from walter_bridge.server import WalterBridgeServer
 from walter_mcp.client import WalterClient, WalterClientError
+from walter_mcp.server import audit_dfm as audit_dfm_tool
 from walter_mcp.server import capture_viewport as capture_viewport_tool
 from walter_mcp.server import export_manufacturing as export_manufacturing_tool
 from walter_mcp.server import server as mcp_server
@@ -53,6 +54,7 @@ def test_client_handshake_and_persistent_connection(bridge_server: WalterBridgeS
         "get_workbench_capabilities",
         "inspect_document",
         "audit_geometry",
+        "audit_dfm",
         "export_manufacturing",
         "get_selection",
     finally:
@@ -66,6 +68,16 @@ def test_client_handshake_and_persistent_connection(bridge_server: WalterBridgeS
     assert tools["audit_geometry"].input_schema["properties"][
         "interference_threshold"
     ]["minimum"] == 0
+    assert tools["audit_dfm"].input_schema["required"] == ["object_names"]
+    assert tools["audit_dfm"].input_schema["properties"]["process"]["const"] == "fdm"
+    assert (
+        tools["audit_dfm"].input_schema["properties"]["max_overhang_angle"]["maximum"]
+        == 90
+    )
+    assert (
+        tools["audit_dfm"].input_schema["properties"]["max_overhang_angle"]["minimum"]
+        == 0
+    )
     assert tools["export_manufacturing"].input_schema["required"] == [
         "format",
         "object_names",
@@ -323,6 +335,38 @@ def test_mcp_export_forwards_strict_options(monkeypatch: pytest.MonkeyPatch) -> 
                 "dimensional_tolerance": 0.005,
                 "mesh_volume_relative_tolerance": 0.01,
                 "overwrite": True,
+            },
+        )
+    ]
+
+
+def test_mcp_dfm_forwards_strict_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda method, params: calls.append((method, params)) or {"valid": False},
+    )
+
+    result = audit_dfm_tool(
+        ["ThinBox"],
+        min_wall_thickness=0.6,
+        max_overhang_angle=40.0,
+        highlight=True,
+        doc_name="Document",
+    )
+
+    assert result == {"valid": False}
+    assert calls == [
+        (
+            "audit_dfm",
+            {
+                "doc_name": "Document",
+                "object_names": ["ThinBox"],
+                "process": "fdm",
+                "min_wall_thickness": 0.6,
+                "max_overhang_angle": 40.0,
+                "interference_threshold": 0.05,
+                "highlight": True,
             },
         )
     ]

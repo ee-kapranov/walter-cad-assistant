@@ -4,6 +4,7 @@ from typing import Any
 
 from walter_bridge import __version__
 from walter_bridge.analysis import audit_geometry
+from walter_bridge.dfm import audit_dfm
 from walter_bridge.execution import execute_python
 from walter_bridge.exporter import export_manufacturing
 from threading import get_ident
@@ -30,6 +31,7 @@ _READ_METHODS = {
     "get_selection",
     "capture_viewport",
     "audit_geometry",
+    "audit_dfm",
     "export_manufacturing",
     "get_workbench_capabilities",
 }
@@ -158,6 +160,13 @@ class BridgeDispatcher:
         document = resolve_document(self.app, params.get("doc_name"))
         if method == "audit_geometry":
             return audit_geometry(
+                document,
+                self.revisions.revision(document),
+                params,
+            )
+        if method == "audit_dfm":
+            return audit_dfm(
+                self.gui,
                 document,
                 self.revisions.revision(document),
                 params,
