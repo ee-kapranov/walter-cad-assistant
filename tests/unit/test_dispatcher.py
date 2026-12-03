@@ -1,0 +1,252 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from threading import get_ident
+from typing import Any
+
+import pytest
+
+from walter_bridge.dispatcher import BridgeDispatcher
+from walter_bridge.protocol import WalterRpcError
+
+
+@dataclass
+class FakeQuantity:
+    Value: float
+
+
+class FakeViewObject:
+    Visibility = True
+
+
+class FakeBox:
+    def __init__(self, document: "FakeDocument", name: str) -> None:
+        self.Document = document
+        self.Name = name
+        self.Label = name
+        self.TypeId = "PartDesign::AdditiveBox"
+        self.State: list[str] = []
+        self.Length = FakeQuantity(10.0)
+        self.Width = FakeQuantity(10.0)
+        self.Height = FakeQuantity(10.0)
+        self.ViewObject = FakeViewObject()
+        self.InList: list[Any] = []
+        self.OutList: list[Any] = []
+
+    def getStatusString(self) -> str:
+        return ""
+
+
+class FakeBody:
+    def __init__(self, document: "FakeDocument", name: str) -> None:
+        self.Document = document
+        self.document = document
+        self.Name = name
+        self.Label = name
+        self.TypeId = "PartDesign::Body"
+        self.State: list[str] = []
+        self.ViewObject = FakeViewObject()
+        self.InList: list[Any] = []
+        self.OutList: list[Any] = []
+        self.Tip: FakeBox | None = None
+
+    def newObject(self, type_id: str, name: str) -> FakeBox:
+        assert type_id == "PartDesign::AdditiveBox"
+        box = FakeBox(self.document, name)
+        self.document.objects[name] = box
+        self.document.Objects.append(box)
+        self.document.observer_event(box)
+        return box
+
+    def getStatusString(self) -> str:
+        return ""
+
+
+@dataclass
+class FakeConsole:
+    observer: Any | None = None
+
+    def addObserver(self, observer: Any) -> None:
+        self.observer = observer
+
+    def removeObserver(self, observer: Any) -> None:
+        assert observer is self.observer
+        self.observer = None
+
+
+@dataclass
+class FakeDocument:
+    Name: str = "Document"
+    Label: str = "Document"
+    FileName: str = ""
+    Objects: list[Any] = field(default_factory=list)
+    objects: dict[str, Any] = field(default_factory=dict)
+    open_count: int = 0
+    commit_count: int = 0
+    abort_count: int = 0
+    force_recompute_error: bool = False
+    observer: Any = None
+
+    def isSaved(self) -> bool:
+        return False
+
+    def getObject(self, name: str) -> Any | None:
+        return self.objects.get(name)
+
+    def addObject(self, type_id: str, name: str) -> FakeBody:
+        assert type_id == "PartDesign::Body"
+        body = FakeBody(self, name)
+        self.objects[name] = body
+        self.Objects.append(body)
+        self.observer_event(body)
+        return body
+
+    def openTransaction(self, _name: str) -> None:
+        self.open_count += 1
+
+    def commitTransaction(self) -> None:
+        self.commit_count += 1
+
+    def abortTransaction(self) -> None:
+        self.abort_count += 1
+
+    def recompute(self) -> None:
+        if self.force_recompute_error:
+            box = self.getObject("Box")
+            if box is not None:
+                box.State = ["Error"]
+
+    def observer_event(self, obj: Any) -> None:
+        if self.observer is not None:
+            self.observer.slotCreatedObject(obj)
+
+
+class FakeGui:
+    def __init__(self, editor: Any = None) -> None:
+        self.ActiveDocument = FakeGuiDocument(editor)
+        self.update_count = 0
+
+    def updateGui(self) -> None:
+        self.update_count += 1
+
+
+class FakeGuiDocument:
+    def __init__(self, editor: Any) -> None:
+        self.editor = editor
+
+    def getInEdit(self) -> Any:
+        return self.editor
+
+
+class FakeApp:
+    def __init__(self, document: FakeDocument | None) -> None:
+        self.ActiveDocument = document
+        self.Console = FakeConsole()
+        self._document = document
+        self._observer: Any = None
+
+    def listDocuments(self) -> dict[str, FakeDocument]:
+        return {self._document.Name: self._document} if self._document else {}
+
+    def getDocument(self, _name: str) -> FakeDocument:
+        assert self._document is not None
+        return self._document
+
+    def addDocumentObserver(self, observer: Any) -> None:
+        self._observer = observer
+        if self._document is not None:
+            self._document.observer = observer
+
+    def removeDocumentObserver(self, _observer: Any) -> None:
+        self._observer = None
+        if self._document is not None:
+            self._document.observer = None
+
+    def Version(self) -> list[str]:
+        return ["1", "1", "4"]
+
+
+def dispatcher() -> tuple[BridgeDispatcher, FakeDocument, FakeGui]:
+    document = FakeDocument()
+    gui = FakeGui()
+    value = BridgeDispatcher(FakeApp(document), gui)
+    value.revisions.attach(value.app)
+    return value, document, gui
+
+
+def test_queued_calls_wait_for_main_thread_drain() -> None:
+    bridge, _document, _gui = dispatcher()
+    future = bridge.submit("walter.hello", {})
+
+    assert not future.done()
+    assert bridge.drain() == 1
+    assert future.result()["bridge_version"] == "0.1.0"
+
+
+def test_drain_rejects_execution_from_non_main_thread() -> None:
+    bridge, _document, _gui = dispatcher()
+    bridge._main_thread_id = get_ident() + 1
+
+    with pytest.raises(RuntimeError, match="outside FreeCAD's main thread"):
+        bridge.drain()
+
+
+def test_create_box_is_one_native_atomic_transaction() -> None:
+    bridge, document, gui = dispatcher()
+
+    result = bridge.execute(
+        "create_box",
+        {
+            "expected_revision": 0,
+            "body_name": "Body",
+            "object_name": "Box",
+            "length": 20,
+            "width": 15,
+            "height": 8,
+        },
+    )
+
+    assert result["object"]["TypeId"] == "PartDesign::AdditiveBox"
+    assert document.open_count == document.commit_count == 1
+    assert document.abort_count == 0
+    assert gui.update_count == 1
+    assert result["state_revision"] == 1
+
+
+def test_revision_mismatch_prevents_transaction() -> None:
+    bridge, document, _gui = dispatcher()
+    document.addObject("PartDesign::Body", "HumanEdit")
+
+    with pytest.raises(WalterRpcError, match="changed") as exc_info:
+        bridge.execute("create_box", {"expected_revision": 0})
+
+    assert exc_info.value.error_code == "REVISION_MISMATCH"
+    assert document.open_count == 0
+
+
+def test_busy_editor_prevents_transaction() -> None:
+    document = FakeDocument()
+    bridge = BridgeDispatcher(FakeApp(document), FakeGui(editor="Sketch001"))
+    bridge.revisions.attach(bridge.app)
+
+    with pytest.raises(WalterRpcError) as exc_info:
+        bridge.execute("create_box", {"expected_revision": 0})
+
+    assert exc_info.value.error_code == "BUSY_IN_EDIT_MODE"
+    assert document.open_count == 0
+
+
+def test_recompute_failure_aborts_without_advancing_revision() -> None:
+    bridge, document, _gui = dispatcher()
+    bridge.execute("create_box", {"expected_revision": 0})
+    document.force_recompute_error = True
+
+    with pytest.raises(WalterRpcError) as exc_info:
+        bridge.execute(
+            "resize_box",
+            {"expected_revision": 1, "object_name": "Box", "length": 25},
+        )
+
+    assert exc_info.value.error_code == "RECOMPUTE_FAILED"
+    assert document.abort_count == 1
+    assert bridge.revisions.revision(document) == 1

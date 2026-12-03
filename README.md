@@ -1,1 +1,41 @@
 # W.A.L.T.E.R.
+
+## Sprint 1 live bridge
+
+The current milestone provides a loopback-only, newline-delimited JSON-RPC 2.0 bridge
+inside FreeCAD and a thin MCP proxy. Read the binding architecture and acceptance
+specifications in [AGENTS.md](AGENTS.md) and [docs/PLAN.md](docs/PLAN.md) before
+changing it.
+
+### Development checks
+
+```bash
+uv sync --extra dev
+.venv/bin/pytest -q tests/unit/
+.venv/bin/ruff check walter_bridge walter_mcp tests scripts
+python3 scripts/check_adr_append_only.py
+.githooks/pre-commit
+```
+
+The installed Flatpak FreeCAD does not embed pytest. Provision ignored pure-Python
+test dependencies and run native headless tests with:
+
+```bash
+uv pip install --target .freecad-test-deps --python 3.13 'pytest>=8,<10'
+printf '%s\n' \
+  "import sys; sys.path[:0] = [r'$PWD', r'$PWD/.freecad-test-deps']" \
+  "import pytest; raise SystemExit(pytest.main(['-q', 'tests/headless/']))" \
+  | flatpak run --filesystem=host --command=/app/bin/FreeCADCmd org.freecad.FreeCAD -c
+```
+
+For the automated live-GUI smoke test, the installed AppImage is run under a
+virtual display:
+
+```bash
+timeout 180 xvfb-run -a \
+  /home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage \
+  "$PWD/tests/gui/run_phase1_live_smoke.py"
+```
+
+The harness verifies 50 rapid native mutations, one-step Undo/Redo, modal edit
+protection, native selection provenance, and exact camera restoration.

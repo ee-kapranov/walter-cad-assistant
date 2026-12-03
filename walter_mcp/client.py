@@ -1,0 +1,164 @@
+"""Synchronous reconnecting JSON-RPC client for the live bridge."""
+
+from __future__ import annotations
+
+import itertools
+import os
+import socket
+import threading
+from typing import Any
+
+from walter_bridge.protocol import (
+    MAX_FRAME_BYTES,
+    WalterRpcError,
+    ProtocolViolation,
+    decode_message,
+    request_message,
+)
+
+
+class WalterClientError(RuntimeError):
+    """A clear bridge-client or remote structured failure."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        error_code: str = "BRIDGE_UNAVAILABLE",
+        data: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.error_code = error_code
+        self.data = dict(data or {})
+
+
+class WalterClient:
+    """One persistent loopback connection with a single-request lock."""
+
+    def __init__(
+        self,
+        *,
+        host: str = "127.0.0.1",
+        port: int | None = None,
+        timeout: float = 10.0,
+    ) -> None:
+        if host != "127.0.0.1":
+            raise ValueError("WalterClient connects only to 127.0.0.1")
+        raw_port = port if port is not None else int(os.environ.get("WALTER_BRIDGE_PORT", "43871"))
+        if not 1 <= raw_port <= 65535:
+            raise ValueError(f"Invalid Walter bridge port: {raw_port}")
+        if timeout <= 0 or timeout > 60:
+            raise ValueError("timeout must be greater than zero and at most 60 seconds")
+        self.host = host
+        self.port = raw_port
+        self.timeout = timeout
+        self._socket: socket.socket | None = None
+        self._ids = itertools.count(1)
+        self._lock = threading.Lock()
+        self._buffer = b""
+
+    def close(self) -> None:
+        with self._lock:
+            self._close_unlocked()
+
+    def _close_unlocked(self) -> None:
+        if self._socket is not None:
+            try:
+                self._socket.close()
+            finally:
+                self._socket = None
+                self._buffer = b""
+
+    def _connect_unlocked(self) -> None:
+        sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
+        sock.settimeout(self.timeout)
+        self._socket = sock
+        self._buffer = b""
+        self._exchange_unlocked("walter.hello", {})
+
+    def call(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        with self._lock:
+            if self._socket is None:
+                try:
+                    self._connect_unlocked()
+                except OSError as exc:
+                    self._close_unlocked()
+                    raise WalterClientError(
+                        f"Cannot connect to W.A.L.T.E.R. bridge at {self.host}:{self.port}. "
+                        "Start WalterBridge in FreeCAD."
+                    ) from exc
+            try:
+                return self._exchange_unlocked(method, params or {})
+            except (ConnectionError, TimeoutError, OSError):
+                self._close_unlocked()
+                try:
+                    self._connect_unlocked()
+                    return self._exchange_unlocked(method, params or {})
+                except (ConnectionError, TimeoutError, OSError) as reconnect_exc:
+                    self._close_unlocked()
+                    raise WalterClientError(
+                        "W.A.L.T.E.R. bridge disconnected and could not reconnect. "
+                        "Start WalterBridge in FreeCAD and retry.",
+                    ) from reconnect_exc
+
+    def _exchange_unlocked(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        if self._socket is None:
+            raise ConnectionError("Walter client has no socket")
+        request_id = next(self._ids)
+        try:
+            self._socket.sendall(request_message(request_id, method, params))
+        except socket.timeout as exc:
+            raise TimeoutError("Walter bridge request timed out while sending") from exc
+        response = self._read_unlocked()
+        if response.get("id") != request_id:
+            raise WalterClientError(
+                "Walter bridge response id did not match the request",
+                error_code="INVALID_REQUEST",
+                data={"expected_id": request_id, "actual_id": response.get("id")},
+            )
+        error = response.get("error")
+        if isinstance(error, dict):
+            data = error.get("data") if isinstance(error.get("data"), dict) else {}
+            raise WalterClientError(
+                str(error.get("message") or "Walter bridge request failed"),
+                error_code=str(data.get("error_code") or "INVALID_REQUEST"),
+                data=data,
+            )
+        result = response.get("result")
+        if not isinstance(result, dict):
+            raise WalterClientError(
+                "Walter bridge result must be a JSON object",
+                error_code="INVALID_REQUEST",
+            )
+        return result
+
+    def _read_unlocked(self) -> dict[str, Any]:
+        if self._socket is None:
+            raise ConnectionError("Walter client has no socket")
+        while b"\n" not in self._buffer:
+            try:
+                chunk = self._socket.recv(65536)
+            except socket.timeout as exc:
+                raise TimeoutError("Walter bridge request timed out") from exc
+            if not chunk:
+                raise ConnectionError("Walter bridge closed the connection")
+            self._buffer += chunk
+            if len(self._buffer) > MAX_FRAME_BYTES:
+                raise WalterClientError(
+                    f"Walter bridge response exceeded {MAX_FRAME_BYTES} bytes",
+                    error_code="INVALID_REQUEST",
+                )
+        line, self._buffer = self._buffer.split(b"\n", 1)
+        try:
+            response = decode_message(line)
+        except ProtocolViolation as exc:
+            raise WalterClientError(
+                f"Malformed Walter bridge response: {exc}",
+                error_code="INVALID_REQUEST",
+            ) from exc
+        if response.get("jsonrpc") != "2.0":
+            raise WalterClientError(
+                "Malformed Walter bridge response version",
+                error_code="INVALID_REQUEST",
+            )
+        return response

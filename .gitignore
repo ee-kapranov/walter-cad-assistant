@@ -1,0 +1,14 @@
+.venv/
+.freecad-test-deps/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist/
+*.FCStd1
+*.fcbak
+*.log
+tests/gui/artifacts/

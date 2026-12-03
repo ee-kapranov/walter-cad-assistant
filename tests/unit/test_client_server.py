@@ -1,0 +1,224 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import socket
+import threading
+from concurrent.futures import Future
+from typing import Any
+
+import pytest
+
+from walter_bridge.server import WalterBridgeServer
+from walter_mcp.client import WalterClient, WalterClientError
+from walter_mcp.server import capture_viewport as capture_viewport_tool
+from walter_mcp.server import server as mcp_server
+
+
+class EchoDispatcher:
+    def __init__(self) -> None:
+        self.started = False
+
+    def start(self) -> None:
+        self.started = True
+
+    def stop(self) -> None:
+        self.started = False
+
+    def submit(self, method: str, params: dict[str, object]) -> Future[dict[str, object]]:
+        future: Future[dict[str, object]] = Future()
+        future.set_result(
+            {
+                "method": method,
+                "params": params,
+                "protocol_version": "1",
+                "bridge_version": "test",
+            }
+        )
+        return future
+
+
+@pytest.fixture
+def bridge_server():
+    server = WalterBridgeServer(EchoDispatcher(), port=0)  # type: ignore[arg-type]
+    server.start()
+    yield server
+    server.stop()
+
+
+def test_client_handshake_and_persistent_connection(bridge_server: WalterBridgeServer) -> None:
+    client = WalterClient(port=bridge_server.bound_port)
+    try:
+        first = client.call("inspect_document", {"depth": 2})
+        second = client.call("get_selection", {})
+    finally:
+        client.close()
+
+    assert first["method"] == "inspect_document"
+    assert first["params"] == {"depth": 2}
+    assert second["method"] == "get_selection"
+
+
+def test_client_reports_actionable_connection_failure(bridge_server: WalterBridgeServer) -> None:
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    unavailable_port = int(probe.getsockname()[1])
+    probe.close()
+
+    client = WalterClient(port=unavailable_port, timeout=0.1)
+    with pytest.raises(WalterClientError, match="Start WalterBridge") as exc_info:
+        client.call("walter.hello")
+
+    assert exc_info.value.error_code == "BRIDGE_UNAVAILABLE"
+
+
+def test_bridge_start_failure_stops_dispatcher() -> None:
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    probe.listen()
+    dispatcher = EchoDispatcher()
+    server = WalterBridgeServer(dispatcher, port=int(probe.getsockname()[1]))  # type: ignore[arg-type]
+    try:
+        with pytest.raises(OSError):
+            server.start()
+    finally:
+        probe.close()
+
+    assert dispatcher.started is False
+    assert server.running is False
+
+
+def _socket_response(response: dict[str, Any] | bytes) -> WalterClient:
+    client_socket, server_socket = socket.socketpair()
+    client = WalterClient()
+    client._socket = client_socket
+
+    def respond() -> None:
+        with server_socket:
+            request = json.loads(server_socket.makefile("rb").readline())
+            if isinstance(response, bytes):
+                payload = response
+            else:
+                payload = (
+                    json.dumps({**response, "id": request["id"]}, separators=(",", ":")).encode()
+                    + b"\n"
+                )
+            server_socket.sendall(payload)
+
+    threading.Thread(target=respond, daemon=True).start()
+    return client
+
+
+def test_client_rejects_malformed_bridge_response() -> None:
+    client = _socket_response(b"{\n")
+    try:
+        with pytest.raises(WalterClientError, match="Malformed") as exc_info:
+            client.call("inspect_document")
+    finally:
+        client.close()
+
+    assert exc_info.value.error_code == "INVALID_REQUEST"
+
+
+def test_client_preserves_remote_structured_error() -> None:
+    client = _socket_response(
+        {
+            "jsonrpc": "2.0",
+            "error": {
+                "code": -32000,
+                "message": "FreeCAD is editing a Sketch",
+                "data": {
+                    "error_code": "BUSY_IN_EDIT_MODE",
+                    "state_revision": 7,
+                },
+            },
+        }
+    )
+    try:
+        with pytest.raises(WalterClientError, match="editing a Sketch") as exc_info:
+            client.call("resize_box")
+    finally:
+        client.close()
+
+    assert exc_info.value.error_code == "BUSY_IN_EDIT_MODE"
+    assert exc_info.value.data["state_revision"] == 7
+
+
+def test_client_reconnects_once_after_connection_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = WalterClient()
+    attempts = 0
+
+    class FakeSocket:
+        def close(self) -> None:
+            return None
+
+    client._socket = FakeSocket()  # type: ignore[assignment]
+
+    def exchange(_method: str, _params: dict[str, Any]) -> dict[str, Any]:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise ConnectionError("connection dropped")
+        return {"reconnected": True}
+
+    def connect() -> None:
+        client._socket = FakeSocket()  # type: ignore[assignment]
+
+    monkeypatch.setattr(client, "_exchange_unlocked", exchange)
+    monkeypatch.setattr(client, "_connect_unlocked", connect)
+
+    assert client.call("inspect_document") == {"reconnected": True}
+    assert attempts == 2
+
+
+def test_mcp_tools_publish_expected_strict_schemas() -> None:
+    tools = {tool.name: tool for tool in asyncio.run(mcp_server.list_tools())}
+
+    assert set(tools) == {
+        "bridge_hello",
+        "inspect_document",
+        "get_selection",
+        "capture_viewport",
+        "create_box",
+        "resize_box",
+    }
+    assert tools["create_box"].input_schema["required"] == ["expected_revision"]
+    assert tools["resize_box"].input_schema["required"] == ["object_name", "expected_revision"]
+    assert tools["create_box"].input_schema["properties"]["expected_revision"]["minimum"] == 0
+    assert tools["capture_viewport"].input_schema["properties"]["views"]["anyOf"][0] == {
+        "items": {"type": "string"},
+        "type": "array",
+    }
+
+
+def test_mcp_viewport_preserves_image_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
+    response = {
+        "doc_name": "Document",
+        "display_mode": "rendered",
+        "images": [
+            {
+                "view": "iso",
+                "mime_type": "image/png",
+                "width": 1,
+                "height": 1,
+                "data_base64": base64.b64encode(b"png").decode("ascii"),
+                "sha256": "digest",
+            }
+        ],
+    }
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda _method, _params: response,
+    )
+
+    content = capture_viewport_tool()
+
+    assert content[0]["images"][0] == {
+        "view": "iso",
+        "mime_type": "image/png",
+        "width": 1,
+        "height": 1,
+        "sha256": "digest",
+    }
+    assert getattr(content[1], "data", None) == b"png"

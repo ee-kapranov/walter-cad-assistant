@@ -1,0 +1,274 @@
+"""QTimer queue and atomic FreeCAD execution for all bridge methods."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from queue import Empty, Queue
+from threading import get_ident
+from typing import Any
+from typing import Any, Callable
+
+from walter_bridge import __version__
+from walter_bridge.inspector import get_selection, inspect_document, resolve_document
+from walter_bridge.observer import RevisionObserver, capture_console
+from walter_bridge.protocol import WalterRpcError
+from walter_bridge.viewport import capture_viewport
+
+_TIMER_INTERVAL_MS = 25
+_READ_METHODS = {"walter.hello", "inspect_document", "get_selection", "capture_viewport"}
+_WRITE_METHODS = {"create_box", "resize_box"}
+
+
+@dataclass(slots=True)
+class QueuedCall:
+    method: str
+    params: dict[str, Any]
+    future: Future[dict[str, Any]]
+
+
+def _number(params: dict[str, Any], name: str, default: float) -> float:
+    value = params.get(name, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        raise WalterRpcError("INVALID_REQUEST", f"{name} must be a positive number")
+    return float(value)
+
+
+def _status_strings(obj: Any) -> list[str]:
+    status = obj.getStatusString() if hasattr(obj, "getStatusString") else ""
+    if isinstance(status, str):
+        return [status] if status else []
+    return [str(item) for item in status]
+
+
+def _object_name(params: dict[str, Any], name: str, default: str) -> str:
+    value = params.get(name, default)
+    if not isinstance(value, str) or not value.strip():
+        raise WalterRpcError("INVALID_REQUEST", f"{name} must be a non-empty string")
+    return value.strip()
+
+
+class BridgeDispatcher:
+    """Marshal calls from a network thread onto FreeCAD's Qt GUI thread."""
+
+    def __init__(self, app: Any, gui: Any | None = None) -> None:
+        self.app = app
+        self.gui = gui
+        self.revisions = RevisionObserver()
+        self._queue: Queue[QueuedCall] = Queue()
+        self._timer: Any | None = None
+        self._main_thread_id: int | None = None
+
+    def start(self) -> None:
+        self.revisions.attach(self.app)
+        if self._timer is not None:
+            return
+        from PySide import QtCore
+
+        self._timer = QtCore.QTimer()
+        self._main_thread_id = get_ident()
+        self._timer.setInterval(_TIMER_INTERVAL_MS)
+        self._timer.timeout.connect(self.drain)
+        self._timer.start()
+
+    def stop(self) -> None:
+        if self._timer is not None:
+            self._timer.stop()
+            self._timer = None
+        self._main_thread_id = None
+        self.revisions.detach(self.app)
+
+    def submit(self, method: str, params: dict[str, Any]) -> Future[dict[str, Any]]:
+        future: Future[dict[str, Any]] = Future()
+        self._queue.put(QueuedCall(method, params, future))
+        return future
+
+    def drain(self, limit: int = 256) -> int:
+        """Drain queued calls. Connected only to QTimer in production."""
+        if self._main_thread_id is not None and get_ident() != self._main_thread_id:
+            raise RuntimeError("QTimer dispatcher was invoked outside FreeCAD's main thread")
+        processed = 0
+        for _ in range(limit):
+            try:
+        action = {"create_box": "Create native box", "resize_box": "Resize native box"}[method]
+        with self.revisions.managed_write(document), capture_console(self.app) as console:
+            document.openTransaction(f"WALTER: {action}")
+            try:
+                result = self._mutate(method, params, document)
+                document.recompute()
+                failures = [
+                    {
+                        "Name": obj.Name,
+                        "Label": obj.Label,
+                        "TypeId": obj.TypeId,
+                        "State": [str(state) for state in obj.State],
+                        "Status": _status_strings(obj),
+                    }
+                    for obj in document.Objects
+                    if any(str(state).lower() == "error" for state in obj.State)
+                ]
+                if failures:
+                    raise WalterRpcError(
+                        "RECOMPUTE_FAILED",
+                        "FreeCAD recompute produced object errors",
+                        data={
+                            "failing_objects": failures,
+                            "console": console.entries,
+                        },
+                    )
+                document.commitTransaction()
+            except Exception:
+                document.abortTransaction()
+                raise
+                        "RECOMPUTE_FAILED",
+                        "FreeCAD recompute produced object errors",
+                        data={
+                            "failing_objects": failures,
+                            "console": console.entries,
+                        },
+                    )
+                document.commitTransaction()
+            except Exception:
+                document.abortTransaction()
+                raise
+            self._require_gui()
+            return capture_viewport(
+                self.gui,
+                doc_name=params.get("doc_name"),
+                views=params.get("views"),
+                display_mode=params.get("display_mode", "rendered"),
+                clip_plane=params.get("clip_plane"),
+                resolution=params.get("resolution"),
+            )
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Unsupported bridge method {method!r}",
+            jsonrpc_code=-32601,
+        )
+
+    def _require_gui(self) -> Any:
+        if self.gui is None:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "This method requires a running FreeCAD GUI",
+            )
+        return self.gui
+
+    def _execute_write(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        document = resolve_document(self.app, params.get("doc_name"))
+        if self.gui is not None:
+            active_gui_document = self.gui.ActiveDocument
+            if active_gui_document is not None:
+                editor = active_gui_document.getInEdit()
+                if editor is not None:
+                    raise WalterRpcError(
+                        "BUSY_IN_EDIT_MODE",
+                        "FreeCAD has an active Task Panel or Sketch edit mode",
+                        data={"state_revision": self.revisions.revision(document)},
+                    )
+        self.revisions.check(document, params.get("expected_revision"))
+        action = {"create_box": "Create native box", "resize_box": "Resize native box"}[method]
+        with self.revisions.managed_write(document):
+            with capture_console(self.app) as console:
+                document.openTransaction(f"WALTER: {action}")
+                try:
+                    result = self._mutate(method, params, document)
+                    document.recompute()
+                    failures = [
+                        {
+                            "Name": obj.Name,
+                            "Label": obj.Label,
+                            "TypeId": obj.TypeId,
+                            "State": [str(state) for state in obj.State],
+                            "Status": list(obj.getStatusString()),
+                        }
+                        for obj in document.Objects
+                        if any(str(state).lower() == "error" for state in obj.State)
+                    ]
+                    if failures:
+                        raise WalterRpcError(
+                            "RECOMPUTE_FAILED",
+                            "FreeCAD recompute produced object errors",
+                            data={
+                                "failing_objects": failures,
+                                "console": console.entries,
+                            },
+                        )
+                    document.commitTransaction()
+                except BaseException:
+                    document.abortTransaction()
+                    raise
+        if self.gui is not None:
+            self.gui.updateGui()
+        return {
+            **result,
+            "doc_name": document.Name,
+            "state_revision": self.revisions.revision(document),
+        }
+
+    def _mutate(self, method: str, params: dict[str, Any], document: Any) -> dict[str, Any]:
+        if method == "create_box":
+            return self._create_box(params, document)
+        if method == "resize_box":
+            return self._resize_box(params, document)
+        raise AssertionError(f"Unhandled write method {method}")
+
+    @staticmethod
+    def _create_box(params: dict[str, Any], document: Any) -> dict[str, Any]:
+        body_name = _object_name(params, "body_name", "Body")
+        box_name = _object_name(params, "object_name", "Box")
+        length = _number(params, "length", 10.0)
+        width = _number(params, "width", 10.0)
+        height = _number(params, "height", 10.0)
+        body = document.getObject(body_name)
+        if body is None:
+            body = document.addObject("PartDesign::Body", body_name)
+        if body.TypeId != "PartDesign::Body":
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Object {body_name!r} is not a PartDesign Body",
+                data={"object_type": body.TypeId},
+            )
+        if document.getObject(box_name) is not None:
+            raise WalterRpcError("INVALID_REQUEST", f"Object {box_name!r} already exists")
+        box = body.newObject("PartDesign::AdditiveBox", box_name)
+        box.Label = str(params.get("label", "WALTER Box"))
+        box.Length = length
+        box.Width = width
+        box.Height = height
+        body.Tip = box
+        return {
+            "body": {"Name": body.Name, "Label": body.Label, "TypeId": body.TypeId},
+            "object": {"Name": box.Name, "Label": box.Label, "TypeId": box.TypeId},
+        }
+
+    @staticmethod
+    def _resize_box(params: dict[str, Any], document: Any) -> dict[str, Any]:
+        object_name = _object_name(params, "object_name", "")
+        box = document.getObject(object_name)
+        if box is None:
+            raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} was not found")
+        if box.TypeId != "PartDesign::AdditiveBox":
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Object {object_name!r} is not a PartDesign AdditiveBox",
+                data={"object_type": box.TypeId},
+            )
+        current_length = getattr(box.Length, "Value", box.Length)
+        current_width = getattr(box.Width, "Value", box.Width)
+        current_height = getattr(box.Height, "Value", box.Height)
+        box.Length = _number(params, "length", float(current_length))
+        box.Width = _number(params, "width", float(current_width))
+        box.Height = _number(params, "height", float(current_height))
+        result_length = getattr(box.Length, "Value", box.Length)
+        result_width = getattr(box.Width, "Value", box.Width)
+        result_height = getattr(box.Height, "Value", box.Height)
+        return {
+            "object": {
+                "Name": box.Name,
+                "Label": box.Label,
+                "TypeId": box.TypeId,
+                "length": float(result_length),
+                "width": float(result_width),
+                "height": float(result_height),
+            }
+        }

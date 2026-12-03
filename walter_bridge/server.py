@@ -1,0 +1,205 @@
+"""Loopback NDJSON TCP server running outside the FreeCAD GUI thread."""
+
+from __future__ import annotations
+
+import logging
+import socket
+import socketserver
+import threading
+from concurrent.futures import TimeoutError
+from typing import Any
+
+from walter_bridge.dispatcher import BridgeDispatcher
+from walter_bridge.protocol import (
+    INTERNAL_ERROR,
+    MAX_FRAME_BYTES,
+    WalterRpcError,
+    ProtocolViolation,
+    decode_request,
+    encode_message,
+    error_message,
+    result_message,
+)
+
+LOGGER = logging.getLogger(__name__)
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 43871
+DISPATCH_TIMEOUT_SECONDS = 60.0
+
+
+class WalterRequestHandler(socketserver.StreamRequestHandler):
+    """Validate and enqueue one or more requests on a client connection."""
+
+    server: "WalterTCPServer"
+
+    def handle(self) -> None:
+        while True:
+            frame = self.rfile.readline(MAX_FRAME_BYTES + 2)
+            if not frame:
+                return
+            if len(frame) > MAX_FRAME_BYTES:
+                self._write(
+                    error_message(
+                        None,
+                        {
+                            "code": -32000,
+                            "message": f"JSON-RPC frame exceeds {MAX_FRAME_BYTES} bytes",
+                            "data": {"error_code": "INVALID_REQUEST"},
+                        },
+                    )
+                )
+                return
+            request_id = None
+            try:
+                request = decode_request(frame)
+                request_id = request.request_id
+                future = self.server.dispatcher.submit(request.method, request.params)
+                try:
+                    result = future.result(timeout=DISPATCH_TIMEOUT_SECONDS)
+                except TimeoutError as exc:
+                    raise WalterRpcError(
+                        "TIMEOUT_EXCEEDED",
+                        f"Main-thread dispatch exceeded {DISPATCH_TIMEOUT_SECONDS:g} seconds",
+                    ) from exc
+                self._write(result_message(request.request_id, result))
+            except ProtocolViolation as exc:
+                self._write(
+                    error_message(
+                        exc.request_id,
+                        {
+                            "code": exc.jsonrpc_code,
+                            "message": str(exc),
+                            "data": {"error_code": exc.error_code},
+                        },
+                    )
+                )
+            except WalterRpcError as exc:
+                self._write(error_message(request_id, exc.to_error()))
+            except Exception:
+                LOGGER.exception("Unhandled bridge request failure")
+                self._write(
+                    error_message(
+                        request_id,
+                        {
+                            "code": INTERNAL_ERROR,
+                            "message": "Internal bridge failure",
+                            "data": {"error_code": "INVALID_REQUEST"},
+                        },
+                    )
+                )
+
+    def _write(self, payload: bytes) -> None:
+        try:
+            self.wfile.write(payload)
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            return
+
+
+class WalterTCPServer(socketserver.ThreadingTCPServer):
+    """Threaded socket server carrying a single main-thread dispatcher."""
+
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(
+        self,
+        address: tuple[str, int],
+        dispatcher: BridgeDispatcher,
+    ) -> None:
+        self.dispatcher = dispatcher
+        super().__init__(address, WalterRequestHandler)
+
+
+class WalterBridgeServer:
+    """Own the dispatcher timer and the daemon network server."""
+
+    def __init__(
+        self,
+        dispatcher: BridgeDispatcher,
+        *,
+        host: str = DEFAULT_HOST,
+        port: int = DEFAULT_PORT,
+    ) -> None:
+        if host != DEFAULT_HOST:
+            raise ValueError("WalterBridge may bind only to 127.0.0.1")
+        self.dispatcher = dispatcher
+        self.host = host
+        self.port = port
+        self._tcp_server: WalterTCPServer | None = None
+        self._thread: threading.Thread | None = None
+
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    @property
+    def bound_port(self) -> int:
+        if self._tcp_server is None:
+            return self.port
+        return int(self._tcp_server.server_address[1])
+
+    def start(self) -> None:
+        if self.running:
+            return
+        self.dispatcher.start()
+        try:
+            self._tcp_server = WalterTCPServer((self.host, self.port), self.dispatcher)
+            self._thread = threading.Thread(
+                target=self._tcp_server.serve_forever,
+                name="walter-rpc-server",
+                daemon=True,
+            )
+            self._thread.start()
+        except Exception:
+            if self._tcp_server is not None:
+                self._tcp_server.server_close()
+            self._tcp_server = None
+            self._thread = None
+            self.dispatcher.stop()
+            raise
+
+    def stop(self) -> None:
+        if self._tcp_server is not None:
+            self._tcp_server.shutdown()
+            self._tcp_server.server_close()
+        self._tcp_server = None
+        self._thread = None
+        self.dispatcher.stop()
+
+
+def environment_port() -> int:
+    import os
+
+    raw = os.environ.get("WALTER_BRIDGE_PORT", str(DEFAULT_PORT))
+    try:
+        port = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"WALTER_BRIDGE_PORT must be an integer, got {raw!r}") from exc
+    if not 1 <= port <= 65535:
+        raise ValueError(f"WALTER_BRIDGE_PORT must be from 1 to 65535, got {port}")
+    return port
+
+
+_active_server: WalterBridgeServer | None = None
+
+
+def start_bridge(app: Any, gui: Any | None = None) -> WalterBridgeServer:
+    """Start the process singleton from FreeCAD's Qt main thread."""
+    global _active_server
+    if _active_server is not None and _active_server.running:
+        return _active_server
+    _active_server = WalterBridgeServer(
+        BridgeDispatcher(app, gui),
+        port=environment_port(),
+    )
+    _active_server.start()
+    return _active_server
+
+
+def stop_bridge() -> None:
+    """Stop the process singleton if it is running."""
+    global _active_server
+    if _active_server is not None:
+        _active_server.stop()
+        _active_server = None

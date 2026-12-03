@@ -1,0 +1,262 @@
+"""Live FreeCAD GUI smoke test for the Sprint 1 bridge."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import threading
+import time
+import traceback
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT)]
+
+import FreeCAD as App  # noqa: E402
+import FreeCADGui as Gui  # noqa: E402
+import Part  # noqa: E402, F401
+import Sketcher  # noqa: E402, F401
+from PySide import QtCore, QtWidgets  # noqa: E402
+
+from walter_bridge.dispatcher import BridgeDispatcher  # noqa: E402
+from walter_bridge.server import WalterBridgeServer  # noqa: E402
+from walter_mcp.client import WalterClient, WalterClientError  # noqa: E402
+
+DOCUMENT_NAME = "WalterPhase1LiveSmoke"
+
+
+def pump_until(thread: threading.Thread, timeout: float = 30.0) -> None:
+    deadline = time.monotonic() + timeout
+    application = QtCore.QCoreApplication.instance()
+    while thread.is_alive() and time.monotonic() < deadline:
+        if application is not None:
+            application.processEvents()
+        Gui.updateGui()
+        time.sleep(0.001)
+    if thread.is_alive():
+        raise TimeoutError(f"GUI-thread pump exceeded {timeout:g} seconds")
+    thread.join()
+
+
+def rpc(
+    client: WalterClient,
+    method: str,
+    params: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], float]:
+    result: list[dict[str, Any]] = []
+    errors: list[BaseException] = []
+    started = time.perf_counter()
+
+    def request() -> None:
+        try:
+            result.append(client.call(method, params or {}))
+        except BaseException as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=request, name="walter-smoke-client", daemon=True)
+    thread.start()
+    pump_until(thread)
+    elapsed = time.perf_counter() - started
+    if errors:
+        raise errors[0]
+    return result[0], elapsed
+
+
+def current_revision(client: WalterClient, doc_name: str) -> int:
+    result, _elapsed = rpc(client, "inspect_document", {"doc_name": doc_name})
+    return int(result["state_revision"])
+
+
+def verify_busy_edit_mode(
+    client: WalterClient,
+    document: Any,
+    object_name: str,
+) -> int:
+    sketch = document.addObject("Sketcher::SketchObject", "BusyEditSketch")
+    document.recompute()
+    Gui.ActiveDocument.setEdit(sketch.Name)
+    try:
+        revision = current_revision(client, document.Name)
+        try:
+            rpc(
+                client,
+                "resize_box",
+                {
+                    "doc_name": document.Name,
+                    "expected_revision": revision,
+                    "object_name": object_name,
+                    "length": 99.0,
+                },
+            )
+        except WalterClientError as exc:
+            if exc.error_code != "BUSY_IN_EDIT_MODE":
+                raise AssertionError(f"Expected BUSY_IN_EDIT_MODE, got {exc.error_code}") from exc
+        else:
+            raise AssertionError("Write succeeded while a Sketch edit mode was active")
+        if Gui.ActiveDocument.getInEdit() is None:
+            raise AssertionError("WALTER closed the engineer's active edit mode")
+    finally:
+        Gui.ActiveDocument.resetEdit()
+    return current_revision(client, document.Name)
+
+
+def create_cylinder_and_select_face(document: Any) -> tuple[str, float]:
+    cylinder = document.Body.newObject("PartDesign::AdditiveCylinder", "SelectionCylinder")
+    cylinder.Radius = 5.0
+    cylinder.Height = 12.0
+    cylinder.Placement.Base.z = 9.0
+    document.recompute()
+    if not cylinder.Shape.isValid():
+        raise AssertionError("Native selection cylinder is invalid")
+    for index, face in enumerate(cylinder.Shape.Faces, start=1):
+        surface = getattr(face, "Surface", None)
+        if surface is not None and hasattr(surface, "Radius"):
+            subelement = f"Face{index}"
+            Gui.Selection.clearSelection()
+            Gui.Selection.addSelection(document.Name, cylinder.Name, subelement)
+            return subelement, float(surface.Radius)
+    raise AssertionError("No cylindrical face was found on the native AdditiveCylinder")
+
+
+def run_smoke() -> None:
+    report: dict[str, Any] = {
+        "mutations": 50,
+        "checks": {},
+    }
+    dispatcher = BridgeDispatcher(App, Gui)
+    bridge = WalterBridgeServer(dispatcher, port=0)
+    client: WalterClient | None = None
+    exit_code = 0
+    document = None
+    try:
+        if DOCUMENT_NAME in App.listDocuments():
+            App.closeDocument(DOCUMENT_NAME)
+        document = App.newDocument(DOCUMENT_NAME)
+        Gui.updateGui()
+        bridge.start()
+        client = WalterClient(port=bridge.bound_port)
+
+        created, _elapsed = rpc(
+            client,
+            "create_box",
+            {
+                "doc_name": document.Name,
+                "expected_revision": 0,
+                "body_name": "Body",
+                "object_name": "Box",
+                "length": 20.0,
+                "width": 10.0,
+                "height": 10.0,
+                "label": "Phase 1 Smoke Box",
+            },
+        )
+        if document.Box.TypeId != "PartDesign::AdditiveBox":
+            raise AssertionError("Bridge did not create native PartDesign geometry")
+
+        object_names_before_undo = sorted(obj.Name for obj in document.Objects)
+        Gui.runCommand("Std_Undo")
+        Gui.updateGui()
+        if document.getObject("Box") is not None or document.getObject("Body") is not None:
+            raise AssertionError("Single Std_Undo did not roll back the complete AI transaction")
+        Gui.runCommand("Std_Redo")
+        Gui.updateGui()
+        if sorted(obj.Name for obj in document.Objects) != object_names_before_undo:
+            raise AssertionError("Std_Redo did not restore the complete AI transaction")
+        report["checks"]["single_step_undo_redo"] = True
+
+        revision = current_revision(client, document.Name)
+        latencies = []
+        for index in range(50):
+            resized, elapsed = rpc(
+                client,
+                "resize_box",
+                {
+                    "doc_name": document.Name,
+                    "expected_revision": revision,
+                    "object_name": "Box",
+                    "length": 20.0 + index + 1.0,
+                },
+            )
+            revision = int(resized["state_revision"])
+            latencies.append(elapsed)
+            if not 20.0 < document.Box.Length.Value < 71.0:
+                raise AssertionError("Rapid mutation did not reach the live document")
+        if max(latencies) >= 0.5:
+            raise AssertionError(
+                f"Standard mutation latency exceeded 500 ms: {max(latencies):.3f} s"
+            )
+        report["checks"]["rapid_mutations"] = {
+            "count": 50,
+            "max_latency_ms": round(max(latencies) * 1000, 2),
+        }
+
+        revision = verify_busy_edit_mode(client, document, "Box")
+        report["checks"]["busy_in_edit_mode"] = True
+
+        subelement, expected_radius = create_cylinder_and_select_face(document)
+        Gui.updateGui()
+        selection, _elapsed = rpc(client, "get_selection", {"doc_name": document.Name})
+        selected = selection["selection"][0]
+        if selected["Name"] != "SelectionCylinder" or selected["SubElement"] != subelement:
+            raise AssertionError("Selection provenance did not preserve native object identity")
+        if abs(float(selected["geometry"]["radius"]) - expected_radius) > 1e-4:
+            raise AssertionError("Selection cylindrical radius is outside the 1e-4 mm tolerance")
+        report["checks"]["selection_provenance"] = selected
+
+        view = Gui.ActiveDocument.ActiveView
+        animation_enabled = bool(view.isAnimationEnabled())
+        view.stopAnimating()
+        view.setAnimationEnabled(False)
+        view.viewAxonometric()
+        view.fitAll()
+        Gui.updateGui()
+        application = QtCore.QCoreApplication.instance()
+        if application is not None:
+            application.processEvents()
+        camera_before = view.getCamera()
+        captured, capture_elapsed = rpc(
+            client,
+            "capture_viewport",
+            {
+                "doc_name": document.Name,
+                "views": ["iso", "front", "top", "right"],
+                "display_mode": "wireframe",
+                "resolution": [320, 240],
+            },
+        )
+        camera_after = view.getCamera()
+        if camera_after != camera_before:
+            raise AssertionError("capture_viewport did not restore the exact camera")
+        if len(captured["images"]) != 4:
+            raise AssertionError("capture_viewport did not return four standard views")
+        if view.isAnimationEnabled():
+            raise AssertionError("capture_viewport did not restore animation state")
+        view.setAnimationEnabled(animation_enabled)
+        report["checks"]["camera_restore"] = {
+            "views": 4,
+            "capture_ms": round(capture_elapsed * 1000, 2),
+        }
+        report["state_revision"] = current_revision(client, document.Name)
+    except BaseException as exc:
+        exit_code = 1
+        report["error"] = f"{type(exc).__name__}: {exc}"
+        report["traceback"] = traceback.format_exc()
+    finally:
+        if client is not None:
+            client.close()
+        bridge.stop()
+        if document is not None and document.Name in App.listDocuments():
+            App.closeDocument(document.Name)
+    print(json.dumps(report, indent=2, sort_keys=True), flush=True)
+    application = QtWidgets.QApplication.instance()
+    if application is not None:
+        application.exit(exit_code)
+    main_window = Gui.getMainWindow()
+    if main_window is not None:
+        main_window.close()
+    QtCore.QTimer.singleShot(100, lambda: os._exit(exit_code))
+
+
+QtCore.QTimer.singleShot(0, run_smoke)

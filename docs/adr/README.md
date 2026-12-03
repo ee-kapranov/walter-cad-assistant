@@ -1,0 +1,18 @@
+# Architecture Decision Records — W.A.L.T.E.R.
+
+This log tracks all architectural decisions for `walter-cad-assistant`. Before proposing structural changes, read all `Accepted` ADRs below.
+
+| ID                                                            | Title                                                              | Status   | Date       | Affected Modules                       |
+| :------------------------------------------------------------ | :----------------------------------------------------------------- | :------- | :--------- | :------------------------------------- |
+| [ADR-0001](0001-live-freecad-dag-source-of-truth.md)          | Live FreeCAD Document DAG as Single Source of Truth                | Accepted | 2026-12-02 | All                                    |
+| [ADR-0002](0002-in-process-qtimer-bridge-and-thin-mcp.md)     | In-Process QTimer Bridge + Thin MCP Proxy with Atomic Transactions | Accepted | 2026-12-02 | `walter_bridge`, `walter_mcp`          |
+| [ADR-0003](0003-native-parametric-hygiene-and-varset.md)      | Native-First PartDesign, DoF=0 Sketches, VarSet & TNP Avoidance    | Accepted | 2026-12-02 | `walter_bridge`, `skills`              |
+| [ADR-0004](0004-verified-roundtrip-exports-and-native-fem.md) | Automated Round-Trip Export Verification & Native FEM Pipeline     | Accepted | 2026-12-02 | `walter_bridge`, `skills`              |
+| [ADR-0005](0005-hot-reloading-python-tool-registry.md)        | Self-Evolving `walter_tools/` Registry with Hot-Reload & AST Gate  | Accepted | 2026-12-02 | `walter_tools`, `walter_mcp`, `skills` |
+| [ADR-0006](0006-local-json-rpc-bridge-protocol.md)             | Local JSON-RPC Bridge Protocol                                    | Accepted | 2026-12-02 | `walter_bridge`, `walter_mcp`, `tests` |
+
+## Quick Rules
+
+1. Copy `0000-template.md` to `NNNN-short-kebab-title.md`.
+2. Add a row to the table above in the same commit.
+3. Never delete or silently rewrite an `Accepted` ADR — supersede it instead.
