@@ -175,7 +175,8 @@ def run_smoke() -> None:
                     {"name": "Width", "type": "length", "value": 20},
                     {"name": "Height", "type": "length", "value": 10},
                     {"name": "Depth", "type": "length", "value": 5},
-                    {"name": "HoleRadius", "type": "length", "value": 2},
+                    {"name": "HoleDiameter", "type": "length", "value": 4},
+                    {"name": "CountersinkDiameter", "type": "length", "value": 8},
                 ],
             },
         )
@@ -246,85 +247,109 @@ def run_smoke() -> None:
             and document.BasePad.Shape.BoundBox.ZLength == 7.0
         )
 
-        _result, revision = write(
+        holes, revision = write(
             client,
             revision,
-            "add_datum_plane",
+            "add_countersunk_hole_pattern",
             {
                 "body_name": "Body",
-                "object_name": "HolePlane",
+                "object_name": "Mounting",
                 "support_name": "BasePad",
                 "support_sub_element": selected_face,
                 "allow_generated_face": True,
+                "centers": [[3, 3], [17, 3], [3, 7], [17, 7]],
+                "hole_diameter": 4,
+                "hole_diameter_expression": "Parameters.HoleDiameter",
+                "countersink_diameter": 8,
+                "countersink_diameter_expression": "Parameters.CountersinkDiameter",
+                "hole_depth": 7,
+                "hole_depth_expression": "Parameters.Depth",
+                "countersink_depth": 2,
             },
         )
-        if "TNP_WARNING" not in _result["support"]:
+        if "TNP_WARNING" not in holes["support"]:
             raise AssertionError("Explicit generated-face mapping did not return a TNP warning")
-        _result, revision = write(
-            client,
-            revision,
-            "create_sketch",
-            {
-                "body_name": "Body",
-                "object_name": "HoleSketch",
-                "support_name": "HolePlane",
-            },
-        )
-        hole_sketch, revision = write(
-            client,
-            revision,
-            "add_sketch_geometry_and_constraints",
-            {
-                "object_name": "HoleSketch",
-                "geometry": [{"type": "circle", "center": [5, 5], "radius": 2}],
-                "constraints": [
-                    {
-                        "type": "distance_x",
-                        "geometry": 0,
-                        "position": 3,
-                        "value": 5,
-                        "name": "CenterX",
-                    },
-                    {
-                        "type": "distance_y",
-                        "geometry": 0,
-                        "position": 3,
-                        "value": 5,
-                        "name": "CenterY",
-                    },
-                    {
-                        "type": "radius",
-                        "geometry": 0,
-                        "value": 2,
-                        "name": "Radius",
-                        "expression": "Parameters.HoleRadius",
-                    },
-                ],
-            },
-        )
-        if not hole_sketch["sketch"]["fully_constrained"]:
-            raise AssertionError("Hole sketch is not fully constrained")
-        pocket, revision = write(
-            client,
-            revision,
-            "add_pocket",
-            {
-                "body_name": "Body",
-                "sketch_name": "HoleSketch",
-                "object_name": "MountingHole",
-                "length": 7.0,
-            },
-        )
-        if document.MountingHole.TypeId != "PartDesign::Pocket":
-            raise AssertionError("Mounting hole is not native PartDesign Pocket")
+        if not all(sketch["fully_constrained"] for sketch in holes["sketches"]):
+            raise AssertionError("Hole sketches are not fully constrained")
+        if (
+            document.MountingHoles.TypeId != "PartDesign::Pocket"
+            or document.MountingCountersinks.TypeId != "PartDesign::Pocket"
+        ):
+            raise AssertionError("Countersunk pattern is not built from native pockets")
         Gui.runCommand("Std_Undo")
         Gui.updateGui()
-        if document.getObject("MountingHole") is not None:
-            raise AssertionError("One Undo did not roll back the complete pocket transaction")
+        if document.getObject("MountingHoles") is not None:
+            raise AssertionError("One Undo did not roll back the complete pattern transaction")
         Gui.runCommand("Std_Redo")
         Gui.updateGui()
-        if document.getObject("MountingHole") is None:
-            raise AssertionError("Redo did not restore the native pocket")
+        if document.getObject("MountingHoles") is None:
+            raise AssertionError("Redo did not restore the native hole pattern")
+        post_redo = rpc(client, "inspect_document", {"doc_name": document.Name})
+        revision = int(post_redo["state_revision"])
+        capabilities = rpc(client, "get_workbench_capabilities", {})
+        if capabilities["workbenches"]["assembly"]["status"] == "available":
+            _second, revision = write(
+                client,
+                revision,
+                "create_box",
+                {
+                    "body_name": "SecondBody",
+                    "object_name": "SecondBox",
+                    "length": 10,
+                    "width": 5,
+                    "height": 5,
+                },
+            )
+            _assembly, revision = write(
+                client,
+                revision,
+                "create_assembly",
+                {"object_name": "Assembly", "joint_group_name": "Joints"},
+            )
+            _first_link, revision = write(
+                client,
+                revision,
+                "add_assembly_component",
+                {
+                    "assembly_name": "Assembly",
+                    "component_name": "Body",
+                    "object_name": "BracketLink",
+                },
+            )
+            _second_link, revision = write(
+                client,
+                revision,
+                "add_assembly_component",
+                {
+                    "assembly_name": "Assembly",
+                    "component_name": "SecondBody",
+                    "object_name": "SecondLink",
+                },
+            )
+            joint_types = ("Fixed", "Revolute", "Cylindrical", "Slider")
+            for joint_type in joint_types:
+                object_name = f"{joint_type}Joint"
+                joint, revision = write(
+                    client,
+                    revision,
+                    "add_assembly_joint",
+                    {
+                        "assembly_name": "Assembly",
+                        "object_name": object_name,
+                        "joint_type": joint_type,
+                        "references": [
+                            {"object_name": "BracketLink"},
+                            {"object_name": "SecondLink"},
+                        ],
+                    },
+                )
+                if (
+                    document.getObject(object_name).JointType != joint_type
+                    or joint["solver_invoked"]
+                ):
+                    raise AssertionError(
+                        "Assembly joint was not created natively without solving"
+                    )
         report["checks"].update(
             {
                 "selection_provenance": True,
@@ -332,13 +357,20 @@ def run_smoke() -> None:
                 "native_parametric_tree": True,
                 "explicit_face_mapping": True,
                 "single_step_undo_redo": True,
-                "fully_constrained_hole": True,
+                "fully_constrained_holes": True,
+                "four_hole_pattern": holes["center_count"] == 4,
+                "assembly_capability": capabilities["workbenches"]["assembly"]["status"],
+                "sheetmetal_capability": capabilities["workbenches"]["sheetmetal"]["status"],
                 "one_solid": len(document.Body.Shape.Solids) == 1,
                 "valid_bop": document.Body.Shape.isValid(),
             }
         )
         report["state_revision"] = revision
-        report["pocket"] = pocket["object"]
+        report["pattern"] = {
+            "center_count": holes["center_count"],
+            "through_pocket": holes["through_pocket"],
+            "countersink_pocket": holes["countersink_pocket"],
+        }
     except BaseException as exc:
         exit_code = 1
         report["error"] = f"{type(exc).__name__}: {exc}"

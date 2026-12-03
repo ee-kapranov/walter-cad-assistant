@@ -15,9 +15,20 @@ from walter_bridge.modeling import execute_modeling
 from walter_bridge.observer import RevisionObserver, capture_console
 from walter_bridge.protocol import WalterRpcError
 from walter_bridge.viewport import capture_viewport
+from walter_bridge.workbenches import (
+    WORKBENCH_WRITE_METHODS,
+    execute_workbench,
+    get_workbench_capabilities,
+)
 
 _TIMER_INTERVAL_MS = 25
-_READ_METHODS = {"walter.hello", "inspect_document", "get_selection", "capture_viewport"}
+_READ_METHODS = {
+        if method == "walter.hello":
+    "inspect_document",
+    "get_selection",
+    "capture_viewport",
+    "get_workbench_capabilities",
+}
 _MODELING_WRITE_METHODS = {
     "create_body",
     "create_varset",
@@ -30,12 +41,13 @@ _MODELING_WRITE_METHODS = {
     "add_revolution",
     "add_pattern",
     "add_dressup",
+    "add_countersunk_hole_pattern",
 }
 _WRITE_METHODS = {
     "create_box",
     "resize_box",
     "execute_freecad_python",
-} | _MODELING_WRITE_METHODS
+} | _MODELING_WRITE_METHODS | set(WORKBENCH_WRITE_METHODS)
 
 
 @dataclass(slots=True)
@@ -122,15 +134,24 @@ class BridgeDispatcher:
             "add_revolution": "Create native revolution",
             "add_pattern": "Create native pattern",
             "add_dressup": "Create native dress-up",
+            "add_countersunk_hole_pattern": "Create native countersunk hole pattern",
+            "create_assembly": "Create native assembly",
+            "add_assembly_component": "Add native assembly component link",
+            "add_assembly_joint": "Create native assembly joint",
+            "add_sheetmetal_base_wall": "Create native SheetMetal base wall",
+            "add_sheetmetal_bend": "Create native SheetMetal bend",
+            "unfold_sheetmetal": "Unfold native SheetMetal model",
             "execute_freecad_python": "Execute controlled Python",
         }[method]
         object_names_before = {obj.Name for obj in document.Objects}
         body_tips_before = {
             obj.Name: getattr(obj, "Tip", None)
             for obj in document.Objects
-            if obj.TypeId == "PartDesign::Body"
-        }
-        with self.revisions.managed_write(document), capture_console(self.app) as console:
+                "state_revision": self.revisions.revision(document) if document else 0,
+            }
+        if method == "get_workbench_capabilities":
+            return get_workbench_capabilities()
+        document = resolve_document(self.app, params.get("doc_name"))
             document.openTransaction(f"WALTER: {action}")
             try:
                 result = self._mutate(method, params, document)
@@ -260,6 +281,8 @@ class BridgeDispatcher:
     def _mutate(self, method: str, params: dict[str, Any], document: Any) -> dict[str, Any]:
         if method in _MODELING_WRITE_METHODS:
             return execute_modeling(method, params, document)
+        if method in WORKBENCH_WRITE_METHODS:
+            return execute_workbench(method, params, document)
         if method == "execute_freecad_python":
             return execute_python(
                 document=document,

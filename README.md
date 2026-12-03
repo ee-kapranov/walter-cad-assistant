@@ -5,10 +5,13 @@
 The current milestone provides a loopback-only, newline-delimited JSON-RPC 2.0 bridge
 inside FreeCAD, a thin MCP proxy, and native PartDesign modeling operations backed
 by `App::VarSet`, fully constrained sketches, DatumPlanes, Pads, Pockets,
-Revolutions, Patterns, and dress-ups. A restricted Python escape hatch covers
-one-off gaps without bypassing transactions or revision checks. Read the binding
-architecture and acceptance specifications in [AGENTS.md](AGENTS.md) and
-[docs/PLAN.md](docs/PLAN.md) before changing it.
+Revolutions, Patterns, dress-ups, and expression-driven countersunk patterns.
+Native Assembly component links and Fixed/Revolute/Cylindrical/Slider joints are
+capability-gated; SheetMetal operations return an actionable structured error
+when the optional workbench is not installed. A restricted Python escape hatch
+covers one-off gaps without bypassing transactions or revision checks. Read the
+binding architecture and acceptance specifications in [AGENTS.md](AGENTS.md)
+and [docs/PLAN.md](docs/PLAN.md) before changing it.
 
 ### Development checks
 
@@ -48,4 +51,6 @@ The Phase 1 harness verifies 50 rapid native mutations, one-step Undo/Redo, moda
 edit protection, native selection provenance, and exact camera restoration. The
 Phase 2 harness verifies VarSet-driven native modeling, fully constrained
 sketches, human co-edit conflict detection, explicit selected-face mapping with a
-TNP warning, a native Pocket, and one-step Undo/Redo.
+TNP warning, a four-hole native countersunk pattern, one-step Undo/Redo, Assembly
+component links, and all four supported joint types without an implicit solver
+pass. It also verifies the installed SheetMetal capability result.

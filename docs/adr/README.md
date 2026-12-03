@@ -12,6 +12,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0006](0006-local-json-rpc-bridge-protocol.md)             | Local JSON-RPC Bridge Protocol                                    | Accepted | 2026-12-02 | `walter_bridge`, `walter_mcp`, `tests` |
 | [ADR-0007](0007-native-modeling-rpc-and-object-contracts.md)   | Native Modeling RPC and Object Contracts                          | Accepted | 2026-12-03 | `walter_bridge`, `walter_mcp`, `skills`, `tests` |
 | [ADR-0008](0008-advanced-native-modeling-and-controlled-python.md) | Advanced Native Modeling and Controlled Python RPC              | Accepted | 2026-12-03 | `walter_bridge`, `walter_mcp`, `skills`, `tests` |
+| [ADR-0009](0009-phase-2c-workbench-capabilities-and-e2e.md)        | Phase 2C Workbench Capabilities and Collaborative E2E Contract    | Accepted | 2026-12-03 | `walter_bridge`, `walter_mcp`, `skills`, `tests` |
 
 ## Quick Rules
 

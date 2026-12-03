@@ -562,23 +562,23 @@ def test_controlled_python_updates_live_document_atomically(
                 "result['depth'] = document.getObject('Parameters').Depth.Value\n"
             ),
         },
-    )
-
-    assert result["result"] == {"depth": 7.0}
-    assert document.Parameters.Depth.Value == 7.0
-    assert document.BasePad.Shape.BoundBox.ZLength == 7.0
-
-
-def test_invalid_dressup_and_unsafe_python_abort_without_revision(
-    modeling_session: tuple[BridgeDispatcher, Any],
-) -> None:
-    bridge, document = modeling_session
-    model = Model(bridge)
-    build_bracket(model)
     revision = model.revision
-    original_volume = document.Body.Shape.Volume
+    with pytest.raises(WalterRpcError) as rejected:
+        bridge.execute(
+            "add_sheetmetal_base_wall",
+            {
+                "expected_revision": revision,
+                "body_name": "Body",
+                "sketch_name": "BaseSketch",
+                "thickness": 1,
+            },
+        )
+    assert rejected.value.error_code == "WORKBENCH_UNAVAILABLE"
+    assert rejected.value.data["capability"]["status"] == "unavailable"
+    assert bridge.revisions.revision(document) == revision
 
-    with pytest.raises(WalterRpcError):
+
+def test_countersunk_pattern_and_capability_contract(
         bridge.execute(
             "add_dressup",
             {
@@ -650,3 +650,84 @@ def test_controlled_python_proxy_rejects_cross_document_links(
     finally:
         if external_name in App.listDocuments():
             App.closeDocument(external_name)
+
+
+def test_countersunk_pattern_and_capability_contract(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    model = Model(bridge)
+    build_bracket(model)
+    capabilities = bridge.execute("get_workbench_capabilities", {})
+
+    assert capabilities["workbenches"]["sheetmetal"]["status"] == "unavailable"
+
+    model.call(
+        "create_varset",
+        {
+            "varset_name": "Fasteners",
+            "parameters": [
+                {"name": "HoleDiameter", "type": "length", "value": 3.2},
+                {"name": "CountersinkDiameter", "type": "length", "value": 6.4},
+                {"name": "HoleDepth", "type": "length", "value": 6},
+                {"name": "CountersinkDepth", "type": "length", "value": 2},
+            ],
+        },
+    )
+    top_face = next(
+        f"Face{index}"
+        for index, face in enumerate(document.BasePad.Shape.Faces, start=1)
+        if abs(float(face.CenterOfMass.z) - 5.0) < 1e-7
+        and abs(float(face.Area) - 200.0) < 1e-7
+    )
+    before_volume = float(document.Body.Shape.Volume)
+    result = model.call(
+        "add_countersunk_hole_pattern",
+        {
+            "body_name": "Body",
+            "support_name": "BasePad",
+            "support_sub_element": top_face,
+            "allow_generated_face": True,
+            "object_name": "Mounting",
+            "centers": [[5, 2.5], [15, 2.5], [5, 7.5], [15, 7.5]],
+            "hole_diameter": 3.2,
+            "hole_diameter_expression": "Fasteners.HoleDiameter",
+            "countersink_diameter": 6.4,
+            "countersink_diameter_expression": "Fasteners.CountersinkDiameter",
+            "hole_depth": 6,
+            "hole_depth_expression": "Fasteners.HoleDepth",
+            "countersink_depth": 2,
+            "countersink_depth_expression": "Fasteners.CountersinkDepth",
+        },
+    )
+
+    assert result["center_count"] == 4
+    assert "TNP_WARNING" in result["support"]
+    assert all(item["fully_constrained"] for item in result["sketches"])
+    assert document.MountingHoleSketch.FullyConstrained
+    assert document.MountingCountersinkSketch.FullyConstrained
+    assert document.MountingHoles.TypeId == "PartDesign::Pocket"
+    assert document.MountingCountersinks.TypeId == "PartDesign::Pocket"
+    assert ("Length", "Fasteners.HoleDepth") in document.MountingHoles.ExpressionEngine
+    assert (
+        "Length",
+        "Fasteners.CountersinkDepth",
+    ) in document.MountingCountersinks.ExpressionEngine
+    assert len(document.Body.Shape.Solids) == 1
+    assert document.Body.Shape.isValid()
+    assert float(document.Body.Shape.Volume) < before_volume
+
+    revision = model.revision
+    with pytest.raises(WalterRpcError) as rejected:
+        bridge.execute(
+            "add_sheetmetal_base_wall",
+            {
+                "expected_revision": revision,
+                "body_name": "Body",
+                "sketch_name": "BaseSketch",
+                "thickness": 1,
+            },
+        )
+    assert rejected.value.error_code == "WORKBENCH_UNAVAILABLE"
+    assert rejected.value.data["capability"]["status"] == "unavailable"
+    assert bridge.revisions.revision(document) == revision

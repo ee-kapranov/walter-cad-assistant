@@ -176,9 +176,10 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     tools = {tool.name: tool for tool in asyncio.run(mcp_server.list_tools())}
 
     assert set(tools) == {
-        "bridge_hello",
-        "inspect_document",
-        "get_selection",
+        "add_countersunk_hole_pattern",
+        "create_assembly",
+        "add_assembly_component",
+        "add_assembly_joint",
         "capture_viewport",
         "create_box",
         "resize_box",
@@ -195,7 +196,11 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "add_dressup",
         "execute_freecad_python",
     }
-    assert tools["create_box"].input_schema["required"] == ["expected_revision"]
+    assert tools["add_assembly_joint"].input_schema["properties"]["references"]["maxItems"] == 2
+    assert tools["add_assembly_component"].input_schema["required"] == [
+        "component_name",
+        "expected_revision",
+    ]
     assert tools["resize_box"].input_schema["required"] == ["object_name", "expected_revision"]
     assert tools["create_box"].input_schema["properties"]["expected_revision"]["minimum"] == 0
     assert tools["capture_viewport"].input_schema["properties"]["views"]["anyOf"][0] == {

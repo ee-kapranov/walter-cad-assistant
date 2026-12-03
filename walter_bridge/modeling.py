@@ -818,6 +818,192 @@ def add_dressup(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _circle_centers(params: dict[str, Any]) -> list[Any]:
+    centers = params.get("centers")
+    if not isinstance(centers, list) or not centers:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "centers must be a non-empty list of 2D or 3D points",
+        )
+    return [_point(center, f"centers[{index}]") for index, center in enumerate(centers)]
+
+
+def _create_circle_sketch(
+    document: Any,
+    body: Any,
+    *,
+    object_name: str,
+    support: Any,
+    sub_elements: list[str],
+    centers: list[Any],
+    diameter: float,
+    diameter_expression: str | None,
+) -> Any:
+    import Part
+    from Sketcher import Constraint
+
+    if document.getObject(object_name) is not None:
+        raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} already exists")
+    sketch = body.newObject("Sketcher::SketchObject", object_name)
+    sketch.Label = object_name
+    sketch.AttachmentSupport = (support, sub_elements)
+    sketch.MapMode = "FlatFace"
+    for index, center in enumerate(centers):
+        geometry_index = int(
+            sketch.addGeometry(Part.Circle(center, __import__("FreeCAD").Vector(0, 0, 1), diameter / 2))
+        )
+        center_x = int(
+            sketch.addConstraint(
+                Constraint(
+                    "DistanceX",
+                    geometry_index,
+                    3,
+                    float(center.x),
+                )
+            )
+        )
+        center_y = int(
+            sketch.addConstraint(
+                Constraint(
+                    "DistanceY",
+                    geometry_index,
+                    3,
+                    float(center.y),
+                )
+            )
+        )
+        diameter_constraint = int(
+            sketch.addConstraint(Constraint("Diameter", geometry_index, diameter))
+        )
+        sketch.renameConstraint(center_x, f"CenterX{index + 1}")
+        sketch.renameConstraint(center_y, f"CenterY{index + 1}")
+        sketch.renameConstraint(diameter_constraint, f"Diameter{index + 1}")
+        if diameter_expression is not None:
+            sketch.setExpression(
+                f"Constraints[{diameter_constraint}]",
+                diameter_expression,
+            )
+    document.recompute()
+    diagnostics = _sketch_diagnostics(sketch)
+    if not diagnostics["solver_ok"] or not diagnostics["fully_constrained"]:
+        raise WalterRpcError(
+            "RECOMPUTE_FAILED",
+            f"Sketch {sketch.Name!r} is not fully constrained",
+            data={"sketch": diagnostics},
+        )
+    return sketch
+
+
+def _countersink_pocket(
+    document: Any,
+    body: Any,
+    *,
+    sketch: Any,
+    object_name: str,
+    length: float,
+    length_expression: str | None,
+) -> Any:
+    if document.getObject(object_name) is not None:
+        raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} already exists")
+    pocket = body.newObject("PartDesign::Pocket", object_name)
+    pocket.Label = object_name
+    pocket.Profile = sketch
+    pocket.Length = length
+    if length_expression is not None:
+        _set_expression(pocket, "Length", length_expression)
+    body.Tip = pocket
+    document.recompute()
+    _assert_single_solid(document, body)
+    return pocket
+
+
+def add_countersunk_hole_pattern(
+    document: Any, params: dict[str, Any]
+) -> dict[str, Any]:
+    body = _body(document, params)
+    _require_no_dressup_tip(body)
+    centers = _circle_centers(params)
+    hole_diameter = _number(params, "hole_diameter", positive=True)
+    countersink_diameter = _number(params, "countersink_diameter", positive=True)
+    hole_depth = _number(params, "hole_depth", positive=True)
+    countersink_depth = _number(params, "countersink_depth", positive=True)
+    if countersink_diameter <= hole_diameter:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "countersink_diameter must be greater than hole_diameter",
+        )
+    if countersink_depth > hole_depth:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "countersink_depth must not exceed hole_depth",
+        )
+    support_sub_element = params.get("support_sub_element")
+    if support_sub_element is not None and (
+        not isinstance(support_sub_element, str) or not support_sub_element.strip()
+    ):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "support_sub_element must be a non-empty string",
+        )
+    support, sub_elements, generated_face = _resolve_support(
+        document,
+        body,
+        _name(params, "support_name"),
+        support_sub_element=support_sub_element,
+        allow_generated_face=bool(params.get("allow_generated_face", False)),
+    )
+    prefix = _name(params, "object_name", "CountersunkHoles")
+    through_sketch = _create_circle_sketch(
+        document,
+        body,
+        object_name=f"{prefix}HoleSketch",
+        support=support,
+        sub_elements=sub_elements,
+        centers=centers,
+        diameter=hole_diameter,
+        diameter_expression=params.get("hole_diameter_expression"),
+    )
+    through_pocket = _countersink_pocket(
+        document,
+        body,
+        sketch=through_sketch,
+        object_name=f"{prefix}Holes",
+        length=hole_depth,
+        length_expression=params.get("hole_depth_expression"),
+    )
+    countersink_sketch = _create_circle_sketch(
+        document,
+        body,
+        object_name=f"{prefix}CountersinkSketch",
+        support=support,
+        sub_elements=sub_elements,
+        centers=centers,
+        diameter=countersink_diameter,
+        diameter_expression=params.get("countersink_diameter_expression"),
+    )
+    countersink_pocket = _countersink_pocket(
+        document,
+        body,
+        sketch=countersink_sketch,
+        object_name=f"{prefix}Countersinks",
+        length=countersink_depth,
+        length_expression=params.get("countersink_depth_expression"),
+    )
+    return {
+        "body": object_summary(body, include_visibility=False),
+        "through_sketch": object_summary(through_sketch, include_visibility=False),
+        "through_pocket": object_summary(through_pocket, include_visibility=False),
+        "countersink_sketch": object_summary(countersink_sketch, include_visibility=False),
+        "countersink_pocket": object_summary(countersink_pocket, include_visibility=False),
+        "center_count": len(centers),
+        "support": _support_result(support, support_sub_element, generated_face),
+        "sketches": [
+            _sketch_diagnostics(through_sketch),
+            _sketch_diagnostics(countersink_sketch),
+        ],
+    }
+
+
 _METHODS = {
     "create_body": create_body,
     "create_varset": create_varset,
@@ -830,6 +1016,7 @@ _METHODS = {
     "add_revolution": add_revolution,
     "add_pattern": add_pattern,
     "add_dressup": add_dressup,
+    "add_countersunk_hole_pattern": add_countersunk_hole_pattern,
 }
 
 

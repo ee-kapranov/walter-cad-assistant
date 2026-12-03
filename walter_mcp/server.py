@@ -52,6 +52,12 @@ class PointGeometry(_StrictModel):
     construction: bool = False
 
 
+class AssemblyReferenceInput(_StrictModel):
+    object_name: str = Field(min_length=1)
+    sub_element: str = ""
+    vertex: str = ""
+
+
 GeometryInput = Annotated[
     LineGeometry | CircleGeometry | PointGeometry,
     Field(discriminator="type"),
@@ -160,6 +166,12 @@ def _params(**kwargs: Any) -> dict[str, Any]:
 def bridge_hello() -> dict[str, Any]:
     """Check W.A.L.T.E.R. connectivity, protocol compatibility, and active document state."""
     return client.call("walter.hello")
+
+
+@server.tool()
+def get_workbench_capabilities() -> dict[str, Any]:
+    """Report native Assembly and SheetMetal capability without mutating FreeCAD."""
+    return client.call("get_workbench_capabilities")
 
 
 @server.tool()
@@ -548,6 +560,189 @@ def add_dressup(
             label=label,
             size=size,
             size_expression=size_expression,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def add_countersunk_hole_pattern(
+    body_name: str,
+    support_name: str,
+    centers: Annotated[
+        list[tuple[float, float] | tuple[float, float, float]],
+        Field(min_length=1),
+    ],
+    hole_diameter: Annotated[float, Field(gt=0)],
+    countersink_diameter: Annotated[float, Field(gt=0)],
+    hole_depth: Annotated[float, Field(gt=0)],
+    countersink_depth: Annotated[float, Field(gt=0)],
+    expected_revision: Annotated[int, Field(ge=0)],
+    object_name: str = "CountersunkHoles",
+    support_sub_element: str | None = None,
+    allow_generated_face: bool = False,
+    hole_diameter_expression: str | None = Field(default=None, min_length=1),
+    countersink_diameter_expression: str | None = Field(default=None, min_length=1),
+    hole_depth_expression: str | None = Field(default=None, min_length=1),
+    countersink_depth_expression: str | None = Field(default=None, min_length=1),
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Create native fully constrained hole and countersink Pocket pairs as one transaction."""
+    return client.call(
+        "add_countersunk_hole_pattern",
+        _params(
+            expected_revision=expected_revision,
+            body_name=body_name,
+            object_name=object_name,
+            support_name=support_name,
+            support_sub_element=support_sub_element,
+            allow_generated_face=allow_generated_face,
+            centers=centers,
+            hole_diameter=hole_diameter,
+            countersink_diameter=countersink_diameter,
+            hole_depth=hole_depth,
+            countersink_depth=countersink_depth,
+            hole_diameter_expression=hole_diameter_expression,
+            countersink_diameter_expression=countersink_diameter_expression,
+            hole_depth_expression=hole_depth_expression,
+            countersink_depth_expression=countersink_depth_expression,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def create_assembly(
+    expected_revision: Annotated[int, Field(ge=0)],
+    object_name: str = "Assembly",
+    label: str = "WALTER Assembly",
+    joint_group_name: str = "Joints",
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Create a native FreeCAD Assembly and its JointGroup."""
+    return client.call(
+        "create_assembly",
+        _params(
+            expected_revision=expected_revision,
+            object_name=object_name,
+            label=label,
+            joint_group_name=joint_group_name,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def add_assembly_component(
+    component_name: str,
+    expected_revision: Annotated[int, Field(ge=0)],
+    assembly_name: str = "Assembly",
+    object_name: str = "ComponentLink",
+    label: str | None = None,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Link one existing native component into a FreeCAD Assembly."""
+    return client.call(
+        "add_assembly_component",
+        _params(
+            expected_revision=expected_revision,
+            assembly_name=assembly_name,
+            component_name=component_name,
+            object_name=object_name,
+            label=label,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def add_assembly_joint(
+    assembly_name: str,
+    joint_type: Literal["Fixed", "Revolute", "Cylindrical", "Slider"],
+    references: Annotated[
+        list[AssemblyReferenceInput],
+        Field(min_length=2, max_length=2),
+    ],
+    expected_revision: Annotated[int, Field(ge=0)],
+    object_name: str = "Joint",
+    label: str = "WALTER Joint",
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Create one native Assembly joint without an automatic solver pass."""
+    return client.call(
+        "add_assembly_joint",
+        _params(
+            expected_revision=expected_revision,
+            assembly_name=assembly_name,
+            joint_type=joint_type,
+            references=references,
+            object_name=object_name,
+            label=label,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def add_sheetmetal_base_wall(
+    body_name: str,
+    sketch_name: str,
+    thickness: Annotated[float, Field(gt=0)],
+    expected_revision: Annotated[int, Field(ge=0)],
+    object_name: str = "BaseWall",
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Create a native SheetMetal base wall when the installed workbench is verified."""
+    return client.call(
+        "add_sheetmetal_base_wall",
+        _params(
+            expected_revision=expected_revision,
+            body_name=body_name,
+            sketch_name=sketch_name,
+            thickness=thickness,
+            object_name=object_name,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def add_sheetmetal_bend(
+    base_name: str,
+    sub_element: str,
+    angle: float,
+    radius: Annotated[float, Field(gt=0)],
+    expected_revision: Annotated[int, Field(ge=0)],
+    object_name: str = "Bend",
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Create a native SheetMetal bend when the installed workbench is verified."""
+    return client.call(
+        "add_sheetmetal_bend",
+        _params(
+            expected_revision=expected_revision,
+            base_name=base_name,
+            sub_element=sub_element,
+            angle=angle,
+            radius=radius,
+            object_name=object_name,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def unfold_sheetmetal(
+    object_name: str,
+    expected_revision: Annotated[int, Field(ge=0)],
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Create a native SheetMetal unfold when the installed workbench is verified."""
+    return client.call(
+        "unfold_sheetmetal",
+        _params(
+            expected_revision=expected_revision,
+            object_name=object_name,
             doc_name=doc_name,
         ),
     )
