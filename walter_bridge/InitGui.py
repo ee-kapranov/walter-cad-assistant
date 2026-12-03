@@ -18,9 +18,6 @@ for addon_parent in addon_parents:
     if addon_parent not in sys.path:
         sys.path.insert(0, addon_parent)
 
-from walter_bridge.server import start_bridge, stop_bridge  # noqa: E402
-
-
 class WalterStartBridgeCommand:
     def GetResources(self) -> dict[str, str]:
         return {
@@ -29,15 +26,24 @@ class WalterStartBridgeCommand:
         }
 
     def Activated(self) -> None:
+        from walter_bridge.server import start_bridge
+
         try:
             server = start_bridge(App, Gui)
-            Gui.StatusBar.showMessage(
-                f"W.A.L.T.E.R. bridge listening on 127.0.0.1:{server.bound_port}",
-                5000,
-            )
+            main_window = Gui.getMainWindow()
+            if main_window is not None:
+                main_window.statusBar().showMessage(
+                    f"W.A.L.T.E.R. bridge listening on 127.0.0.1:{server.bound_port}",
+                    5000,
+                )
         except Exception as exc:
             App.Console.PrintError(f"W.A.L.T.E.R. bridge startup failed: {exc}\n")
-            Gui.StatusBar.showMessage("W.A.L.T.E.R. bridge startup failed; inspect console", 5000)
+            main_window = Gui.getMainWindow()
+            if main_window is not None:
+                main_window.statusBar().showMessage(
+                    "W.A.L.T.E.R. bridge startup failed; inspect console",
+                    5000,
+                )
 
     def IsActive(self) -> bool:
         return True
@@ -51,8 +57,12 @@ class WalterStopBridgeCommand:
         }
 
     def Activated(self) -> None:
+        from walter_bridge.server import stop_bridge
+
         stop_bridge()
-        Gui.StatusBar.showMessage("W.A.L.T.E.R. bridge stopped", 5000)
+        main_window = Gui.getMainWindow()
+        if main_window is not None:
+            main_window.statusBar().showMessage("W.A.L.T.E.R. bridge stopped", 5000)
 
     def IsActive(self) -> bool:
         return True
@@ -71,12 +81,16 @@ class WalterWorkbench(Gui.Workbench):
         self.appendMenu("W.A.L.T.E.R.", ["WalterStartBridge", "WalterStopBridge"])
 
     def Activated(self) -> None:
+        from walter_bridge.server import start_bridge
+
         try:
             server = start_bridge(App, Gui)
-            Gui.StatusBar.showMessage(
-                f"W.A.L.T.E.R. bridge listening on 127.0.0.1:{server.bound_port}",
-                5000,
-            )
+            main_window = Gui.getMainWindow()
+            if main_window is not None:
+                main_window.statusBar().showMessage(
+                    f"W.A.L.T.E.R. bridge listening on 127.0.0.1:{server.bound_port}",
+                    5000,
+                )
         except Exception as exc:
             App.Console.PrintError(f"W.A.L.T.E.R. bridge startup failed: {exc}\n")
 
