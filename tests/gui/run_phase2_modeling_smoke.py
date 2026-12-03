@@ -287,6 +287,8 @@ def run_smoke() -> None:
         post_redo = rpc(client, "inspect_document", {"doc_name": document.Name})
         revision = int(post_redo["state_revision"])
         capabilities = rpc(client, "get_workbench_capabilities", {})
+        geometry_audit = False
+        geometry_audit_read_only = False
         if capabilities["workbenches"]["assembly"]["status"] == "available":
             _second, revision = write(
                 client,
@@ -300,6 +302,37 @@ def run_smoke() -> None:
                     "height": 5,
                 },
             )
+            document.SecondBody.Placement = App.Placement(
+                App.Vector(30.0, 0.0, 0.0),
+                App.Rotation(),
+            )
+            document.recompute()
+            Gui.updateGui()
+            audit_inspection = rpc(
+                client,
+                "inspect_document",
+                {"doc_name": document.Name},
+            )
+            audit_revision = int(audit_inspection["state_revision"])
+            audit = rpc(
+                client,
+                "audit_geometry",
+                {
+                    "doc_name": document.Name,
+                    "object_names": ["BasePad", "SecondBox"],
+                    "interference_threshold": 0.05,
+                },
+            )
+            if (
+                audit["state_revision"] != audit_revision
+                or not audit["valid_geometry"]
+                or audit["interference"]
+                or audit["pairs"][0]["classification"] != "clear"
+            ):
+                raise AssertionError("Live geometry audit contract did not hold")
+            revision = audit_revision
+            geometry_audit = bool(audit["valid_geometry"])
+            geometry_audit_read_only = audit["state_revision"] == audit_revision
             _assembly, revision = write(
                 client,
                 revision,
@@ -363,6 +396,8 @@ def run_smoke() -> None:
                 "sheetmetal_capability": capabilities["workbenches"]["sheetmetal"]["status"],
                 "one_solid": len(document.Body.Shape.Solids) == 1,
                 "valid_bop": document.Body.Shape.isValid(),
+                "geometry_audit": geometry_audit,
+                "geometry_audit_read_only": geometry_audit_read_only,
             }
         )
         report["state_revision"] = revision

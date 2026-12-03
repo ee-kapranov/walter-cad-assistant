@@ -188,6 +188,26 @@ def inspect_document(
 
 
 @server.tool()
+def audit_geometry(
+    object_names: Annotated[list[str], Field(min_length=1)],
+    interference_threshold: Annotated[
+        float,
+        Field(ge=0, allow_inf_nan=False),
+    ] = 0.05,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Audit native geometry validity and thresholded pairwise interference read-only."""
+    return client.call(
+        "audit_geometry",
+        _params(
+            doc_name=doc_name,
+            object_names=object_names,
+            interference_threshold=interference_threshold,
+        ),
+    )
+
+
+@server.tool()
 def get_selection(doc_name: str | None = None) -> dict[str, Any]:
     """Resolve native FreeCAD selection to object geometry and feature provenance."""
     return client.call("get_selection", _params(doc_name=doc_name))

@@ -578,6 +578,85 @@ def test_controlled_python_updates_live_document_atomically(
     assert bridge.revisions.revision(document) == revision
 
 
+def test_geometry_audit_classifies_clear_contact_and_overlap_without_mutation(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    model = Model(bridge)
+    model.call(
+        "create_box",
+        {
+            "body_name": "FirstBody",
+            "object_name": "FirstBox",
+            "length": 10,
+            "width": 10,
+            "height": 10,
+        },
+    )
+    model.call(
+        "create_box",
+        {
+            "body_name": "SecondBody",
+            "object_name": "SecondBox",
+            "length": 10,
+            "width": 10,
+            "height": 10,
+        },
+    )
+
+    expected_classifications = [
+        (10.2, "clear"),
+        (10.0, "clear"),
+        (9.5, "collision"),
+    ]
+    for x_position, expected in expected_classifications:
+        document.SecondBody.Placement = App.Placement(
+            App.Vector(x_position, 0, 0),
+            App.Rotation(),
+        )
+        document.recompute()
+        revision_before = bridge.revisions.revision(document)
+        original_volume = document.SecondBox.Shape.Volume
+        result = bridge.execute(
+            "audit_geometry",
+            {
+                "doc_name": document.Name,
+                "object_names": ["FirstBox", "SecondBox"],
+                "interference_threshold": 0.05,
+            },
+        )
+
+        assert result["state_revision"] == revision_before
+        assert bridge.revisions.revision(document) == revision_before
+        assert document.SecondBox.Shape.Volume == pytest.approx(original_volume)
+        assert result["valid_geometry"] is True
+        assert result["objects"][0]["Name"] == "FirstBox"
+        assert result["objects"][0]["volume"] == pytest.approx(1000.0)
+        assert result["objects"][0]["center_of_mass"] == pytest.approx([5.0, 5.0, 5.0])
+        assert result["objects"][1]["bounding_box"]["x_min"] == pytest.approx(x_position)
+        assert result["objects"][1]["center_of_mass"] == pytest.approx(
+            [x_position + 5.0, 5.0, 5.0]
+        )
+        assert result["pairs"][0]["classification"] == expected
+        assert result["interference"] is (expected == "collision")
+
+    document.SecondBody.Placement = App.Placement(
+        App.Vector(9.5, 0, 0),
+        App.Rotation(),
+    )
+    document.recompute()
+    strict = bridge.execute(
+        "audit_geometry",
+        {
+            "object_names": ["FirstBox", "SecondBox"],
+            "interference_threshold": 100.0,
+        },
+    )
+    assert strict["pairs"][0]["common_volume"] == pytest.approx(50.0)
+    assert strict["pairs"][0]["classification"] == "contact_or_noise"
+    assert strict["interference"] is False
+
+
 def test_countersunk_pattern_and_capability_contract(
         bridge.execute(
             "add_dressup",

@@ -1,0 +1,155 @@
+from __future__ import annotations
+
+from copy import copy
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from walter_bridge.analysis import audit_geometry
+from walter_bridge.protocol import WalterRpcError
+
+
+class FakeShape:
+    def __init__(self, name: str, *, common_volume: float = 0.0) -> None:
+        self.name = name
+        self.common_volume = common_volume
+        self.BoundBox = SimpleNamespace(
+            XMin=0.0,
+            YMin=0.0,
+            ZMin=0.0,
+            XMax=10.0,
+            YMax=10.0,
+            ZMax=10.0,
+            XLength=10.0,
+            YLength=10.0,
+            ZLength=10.0,
+        )
+        self.CenterOfMass = SimpleNamespace(x=5.0, y=5.0, z=5.0)
+        self.Volume = 1000.0
+        self.ShapeType = "Solid"
+        self.Solids = [object()]
+        self.Shells = [object()]
+        self.Faces = [object()] * 6
+        self.Edges = [object()] * 12
+        self.Vertexes = [object()] * 8
+
+    def isNull(self) -> bool:
+        return False
+
+    def copy(self) -> FakeShape:
+        return copy(self)
+
+    def check(self, _run_bop_check: bool) -> None:
+        return None
+
+    def isValid(self) -> bool:
+        return True
+
+    def isClosed(self) -> bool:
+        return True
+
+    def common(self, _other: FakeShape) -> SimpleNamespace:
+        return SimpleNamespace(Volume=self.common_volume)
+
+
+class FakeObject:
+    def __init__(self, name: str, shape: FakeShape | None) -> None:
+        self.Name = name
+        self.Label = f"{name} Label"
+        self.TypeId = "PartDesign::Feature"
+        self.State = ["Up-to-date"]
+        self.InList: list[Any] = []
+        self.OutList: list[Any] = []
+        self.Shape = shape
+
+    def getStatusString(self) -> str:
+        return ""
+
+
+class FakeDocument:
+    Name = "AuditDocument"
+
+    def __init__(self, objects: list[FakeObject]) -> None:
+        self.objects = {obj.Name: obj for obj in objects}
+        self.Objects = objects
+        self.mutation_count = 0
+
+    def getObject(self, name: str) -> FakeObject | None:
+        return self.objects.get(name)
+
+
+@pytest.mark.parametrize(
+    ("common_volume", "classification", "interference"),
+    [
+        (0.0, "clear", False),
+        (0.02, "contact_or_noise", False),
+        (0.5, "collision", True),
+    ],
+)
+def test_audit_geometry_classifies_common_volume(
+    common_volume: float,
+    classification: str,
+    interference: bool,
+) -> None:
+    first = FakeObject("First", FakeShape("First", common_volume=common_volume))
+    second = FakeObject("Second", FakeShape("Second"))
+    document = FakeDocument([first, second])
+
+    result = audit_geometry(
+        document,
+        7,
+        {
+            "object_names": ["First", "Second"],
+            "interference_threshold": 0.05,
+        },
+    )
+
+    assert result["state_revision"] == 7
+    assert result["objects"][0]["Name"] == "First"
+    assert result["objects"][0]["volume"] == 1000.0
+    assert result["objects"][0]["center_of_mass"] == [5.0, 5.0, 5.0]
+    assert result["objects"][0]["bop_check"] == {"valid": True, "messages": []}
+    assert result["pairs"] == [
+        {
+            "first": "First",
+            "second": "Second",
+            "common_volume": common_volume,
+            "interference_threshold": 0.05,
+            "classification": classification,
+            "interference": interference,
+        }
+    ]
+    assert result["valid_geometry"] is True
+    assert result["interference"] is interference
+    assert document.mutation_count == 0
+
+
+@pytest.mark.parametrize("threshold", [-1, True, float("inf"), float("nan"), "0.05"])
+def test_audit_geometry_rejects_invalid_threshold(threshold: Any) -> None:
+    document = FakeDocument([FakeObject("First", FakeShape("First"))])
+
+    with pytest.raises(WalterRpcError, match="threshold") as exc_info:
+        audit_geometry(
+            document,
+            0,
+            {"object_names": ["First"], "interference_threshold": threshold},
+        )
+
+    assert exc_info.value.error_code == "INVALID_REQUEST"
+
+
+def test_audit_geometry_requires_unique_existing_shapes() -> None:
+    document = FakeDocument(
+        [
+            FakeObject("First", FakeShape("First")),
+            FakeObject("Empty", None),
+        ]
+    )
+
+    with pytest.raises(WalterRpcError, match="duplicates"):
+        audit_geometry(document, 0, {"object_names": ["First", "First"]})
+    with pytest.raises(WalterRpcError, match="not found"):
+        audit_geometry(document, 0, {"object_names": ["Missing"]})
+    with pytest.raises(WalterRpcError, match="no auditable shape"):
+        audit_geometry(document, 0, {"object_names": ["Empty"]})

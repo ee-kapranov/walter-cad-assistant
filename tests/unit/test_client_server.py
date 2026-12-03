@@ -49,13 +49,21 @@ def bridge_server():
 
 def test_client_handshake_and_persistent_connection(bridge_server: WalterBridgeServer) -> None:
     client = WalterClient(port=bridge_server.bound_port)
-    try:
-        first = client.call("inspect_document", {"depth": 2})
-        second = client.call("get_selection", {})
+        "get_workbench_capabilities",
+        "inspect_document",
+        "audit_geometry",
+        "get_selection",
     finally:
         client.close()
 
-    assert first["method"] == "inspect_document"
+    assert tools["create_box"].input_schema["required"] == ["expected_revision"]
+    assert tools["audit_geometry"].input_schema["required"] == ["object_names"]
+    assert tools["audit_geometry"].input_schema["properties"]["object_names"][
+        "minItems"
+    ] == 1
+    assert tools["audit_geometry"].input_schema["properties"][
+        "interference_threshold"
+    ]["minimum"] == 0
     assert first["params"] == {"depth": 2}
     assert second["method"] == "get_selection"
 

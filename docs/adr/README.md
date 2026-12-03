@@ -13,6 +13,9 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0007](0007-native-modeling-rpc-and-object-contracts.md)   | Native Modeling RPC and Object Contracts                          | Accepted | 2026-12-03 | `walter_bridge`, `walter_mcp`, `skills`, `tests` |
 | [ADR-0008](0008-advanced-native-modeling-and-controlled-python.md) | Advanced Native Modeling and Controlled Python RPC              | Accepted | 2026-12-03 | `walter_bridge`, `walter_mcp`, `skills`, `tests` |
 | [ADR-0009](0009-phase-2c-workbench-capabilities-and-e2e.md)        | Phase 2C Workbench Capabilities and Collaborative E2E Contract    | Accepted | 2026-12-03 | `walter_bridge`, `walter_mcp`, `skills`, `tests` |
+| [ADR-0010](0010-read-only-geometry-audit-rpc.md)                    | Read-Only Geometry Audit RPC Contract                              | Accepted | 2026-12-03 | `walter_bridge`, `walter_mcp`, `tests`          |
+| [ADR-0011](0011-volume-thresholded-interference-classification.md)  | Volume-Thresholded Interference Classification                    | Accepted | 2026-12-03 | `walter_bridge`, `walter_mcp`, `tests`          |
+| [ADR-0012](0012-world-space-geometry-audits.md)                     | World-Space Geometry Audit Measurements                            | Accepted | 2026-12-03 | `walter_bridge`, `tests`                         |
 
 ## Quick Rules
 

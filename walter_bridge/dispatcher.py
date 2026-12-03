@@ -1,9 +1,10 @@
 """QTimer queue and atomic FreeCAD execution for all bridge methods."""
 
-from __future__ import annotations
+from typing import Any
 
-from dataclasses import dataclass
-from queue import Empty, Queue
+from walter_bridge import __version__
+from walter_bridge.analysis import audit_geometry
+from walter_bridge.execution import execute_python
 from threading import get_ident
 from typing import Any
 from typing import Any, Callable
@@ -27,6 +28,7 @@ _READ_METHODS = {
     "inspect_document",
     "get_selection",
     "capture_viewport",
+    "audit_geometry",
     "get_workbench_capabilities",
 }
 _MODELING_WRITE_METHODS = {
@@ -152,7 +154,13 @@ class BridgeDispatcher:
         if method == "get_workbench_capabilities":
             return get_workbench_capabilities()
         document = resolve_document(self.app, params.get("doc_name"))
-            document.openTransaction(f"WALTER: {action}")
+        if method == "audit_geometry":
+            return audit_geometry(
+                document,
+                self.revisions.revision(document),
+                params,
+            )
+        if method == "inspect_document":
             try:
                 result = self._mutate(method, params, document)
                 document.recompute()
