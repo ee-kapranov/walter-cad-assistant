@@ -10,7 +10,6 @@ from typing import Any
 
 from walter_bridge.protocol import (
     MAX_FRAME_BYTES,
-    WalterRpcError,
     ProtocolViolation,
     decode_message,
     request_message,
@@ -23,6 +22,7 @@ _RETRY_SAFE_METHODS = {
     "get_selection",
     "capture_viewport",
     "audit_geometry",
+    "get_fem_capabilities",
 }
 
 
@@ -85,7 +85,15 @@ class WalterClient:
         self._buffer = b""
         self._exchange_unlocked("walter.hello", {})
 
-    def call(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    def call(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        if timeout is not None and (timeout <= 0 or timeout > 60):
+            raise ValueError("timeout must be greater than zero and at most 60 seconds")
         with self._lock:
             if self._socket is None:
                 try:
@@ -96,6 +104,12 @@ class WalterClient:
                         f"Cannot connect to W.A.L.T.E.R. bridge at {self.host}:{self.port}. "
                         "Start WalterBridge in FreeCAD."
                     ) from exc
+            previous_socket_timeout = None
+            if timeout is not None and self._socket is not None:
+                get_timeout = getattr(self._socket, "gettimeout", None)
+                if callable(get_timeout):
+                    previous_socket_timeout = get_timeout()
+                self._socket.settimeout(timeout)
             try:
                 return self._exchange_unlocked(method, params or {})
             except (ConnectionError, TimeoutError, OSError) as exc:
@@ -116,6 +130,8 @@ class WalterClient:
                     ) from exc
                 try:
                     self._connect_unlocked()
+                    if timeout is not None and self._socket is not None:
+                        self._socket.settimeout(timeout)
                     return self._exchange_unlocked(method, params or {})
                 except (ConnectionError, TimeoutError, OSError) as reconnect_exc:
                     self._close_unlocked()
@@ -123,6 +139,13 @@ class WalterClient:
                         "W.A.L.T.E.R. bridge disconnected and could not reconnect. "
                         "Start WalterBridge in FreeCAD and retry.",
                     ) from reconnect_exc
+            finally:
+                if (
+                    self._socket is not None
+                    and timeout is not None
+                    and previous_socket_timeout is not None
+                ):
+                    self._socket.settimeout(previous_socket_timeout)
 
     def _exchange_unlocked(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         if self._socket is None:
@@ -130,7 +153,7 @@ class WalterClient:
         request_id = next(self._ids)
         try:
             self._socket.sendall(request_message(request_id, method, params))
-        except socket.timeout as exc:
+        except TimeoutError as exc:
             raise TimeoutError("Walter bridge request timed out while sending") from exc
         response = self._read_unlocked()
         if response.get("id") != request_id:
@@ -161,7 +184,7 @@ class WalterClient:
         while b"\n" not in self._buffer:
             try:
                 chunk = self._socket.recv(65536)
-            except socket.timeout as exc:
+            except TimeoutError as exc:
                 raise TimeoutError("Walter bridge request timed out") from exc
             if not chunk:
                 raise ConnectionError("Walter bridge closed the connection")

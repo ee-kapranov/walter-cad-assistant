@@ -58,6 +58,33 @@ class AssemblyReferenceInput(_StrictModel):
     vertex: str = ""
 
 
+class FemForceLoad(_StrictModel):
+    type: Literal["force"]
+    references: Annotated[
+        list[Annotated[str, Field(pattern=r"^Face[1-9][0-9]*$")]],
+        Field(min_length=1),
+    ]
+    force_n: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+    direction_sub_element: str = Field(pattern=r"^Edge[1-9][0-9]*$")
+    reversed: bool = False
+
+
+class FemPressureLoad(_StrictModel):
+    type: Literal["pressure"]
+    references: Annotated[
+        list[Annotated[str, Field(pattern=r"^Face[1-9][0-9]*$")]],
+        Field(min_length=1),
+    ]
+    pressure_mpa: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+    reversed: bool = False
+
+
+FemLoadInput = Annotated[
+    FemForceLoad | FemPressureLoad,
+    Field(discriminator="type"),
+]
+
+
 GeometryInput = Annotated[
     LineGeometry | CircleGeometry | PointGeometry,
     Field(discriminator="type"),
@@ -175,6 +202,12 @@ def get_workbench_capabilities() -> dict[str, Any]:
 
 
 @server.tool()
+def get_fem_capabilities() -> dict[str, Any]:
+    """Report native FEM modules and Gmsh/CalculiX availability without mutation."""
+    return client.call("get_fem_capabilities")
+
+
+@server.tool()
 def inspect_document(
     doc_name: str | None = None,
     depth: Annotated[int, Field(ge=0, le=20)] = 2,
@@ -185,6 +218,92 @@ def inspect_document(
         "inspect_document",
         _params(doc_name=doc_name, depth=depth, filter=filter),
     )
+
+
+@server.tool(structured_output=False)
+def run_fem_analysis(
+    object_name: Annotated[str, Field(min_length=1)],
+    fixed_sub_elements: Annotated[
+        list[Annotated[str, Field(pattern=r"^(Face|Edge)[1-9][0-9]*$")]],
+        Field(min_length=1),
+    ],
+    expected_revision: Annotated[int, Field(ge=0)],
+    analysis_type: Literal["static", "frequency"] = "static",
+    loads: list[FemLoadInput] | None = None,
+    material_name: Annotated[str, Field(min_length=1)] = "WALTER Steel",
+    youngs_modulus_mpa: Annotated[
+        float,
+        Field(gt=0, allow_inf_nan=False),
+    ] = 210_000.0,
+    poisson_ratio: Annotated[
+        float,
+        Field(ge=0, le=0.499999, allow_inf_nan=False),
+    ] = 0.3,
+    density_kg_m3: Annotated[
+        float,
+        Field(gt=0, allow_inf_nan=False),
+    ] = 7_850.0,
+    yield_strength_mpa: Annotated[
+        float | None,
+        Field(gt=0, allow_inf_nan=False),
+    ] = None,
+    mesh_size_mm: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 5.0,
+    eigenmodes_count: Annotated[int, Field(ge=1, le=100)] = 3,
+    eigenmode_low_hz: Annotated[
+        float,
+        Field(ge=0, allow_inf_nan=False),
+    ] = 0.01,
+    eigenmode_high_hz: Annotated[
+        float,
+        Field(gt=0, allow_inf_nan=False),
+    ] = 1_000_000.0,
+    timeout_seconds: Annotated[
+        float,
+        Field(ge=1, le=55, allow_inf_nan=False),
+    ] = 45.0,
+    capture_heatmap: bool = False,
+    analysis_name: str = Field(default="FEMAnalysis", min_length=1),
+    doc_name: str | None = None,
+) -> list[Any]:
+    """Run a bounded native static/modal FEM solve as one undoable transaction."""
+    params = _params(
+        expected_revision=expected_revision,
+        object_name=object_name,
+        fixed_sub_elements=fixed_sub_elements,
+        analysis_type=analysis_type,
+        loads=loads if loads is not None else [],
+        material_name=material_name,
+        youngs_modulus_mpa=youngs_modulus_mpa,
+        poisson_ratio=poisson_ratio,
+        density_kg_m3=density_kg_m3,
+        yield_strength_mpa=yield_strength_mpa,
+        mesh_size_mm=mesh_size_mm,
+        eigenmodes_count=eigenmodes_count,
+        eigenmode_low_hz=eigenmode_low_hz,
+        eigenmode_high_hz=eigenmode_high_hz,
+        timeout_seconds=timeout_seconds,
+        capture_heatmap=capture_heatmap,
+        analysis_name=analysis_name,
+        doc_name=doc_name,
+    )
+    result = client.call(
+        "run_fem_analysis",
+        params,
+        timeout=min(60.0, timeout_seconds + 5.0),
+    )
+    heatmap = result.pop("heatmap", None)
+    content: list[Any] = [result]
+    if heatmap is not None:
+        content.append(
+            Image(
+                data=base64.b64decode(heatmap["data_base64"]),
+                format="png",
+            )
+        )
+        result["heatmap"] = {
+            key: value for key, value in heatmap.items() if key != "data_base64"
+        }
+    return content
 
 
 @server.tool()

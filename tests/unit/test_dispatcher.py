@@ -11,48 +11,7 @@ from walter_bridge.inspector import object_summary
 from walter_bridge.protocol import WalterRpcError
 
 
-def test_export_is_read_only_and_allowed_during_active_edit(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    document = FakeDocument()
-    bridge = BridgeDispatcher(FakeApp(document), FakeGui(editor="Sketch001"))
-    bridge.revisions.attach(bridge.app)
-    received: dict[str, Any] = {}
-
-    def fake_export(
-        app: Any,
-        exported_document: FakeDocument,
-        state_revision: int,
-        params: dict[str, Any],
-    ) -> dict[str, Any]:
-        received.update(
-            {
-                "app": app,
-                "document": exported_document,
-                "state_revision": state_revision,
-                "params": params,
-            }
-        )
-        return {"verified": True, "state_revision": state_revision}
-
-    monkeypatch.setattr("walter_bridge.dispatcher.export_manufacturing", fake_export)
-
-    result = bridge.execute(
-        "export_manufacturing",
-        {
-            "format": "step",
-            "object_names": ["Box"],
-            "output_path": "/tmp/box.step",
-        },
-    )
-
-    assert result == {"verified": True, "state_revision": 0}
-    assert received["document"] is document
-    assert received["params"]["format"] == "step"
-    assert document.open_count == document.commit_count == document.abort_count == 0
-
-
-@pytest.mark.parametrize(
+@dataclass
 class FakeQuantity:
     Value: float
 
@@ -62,7 +21,7 @@ class FakeViewObject:
 
 
 class FakeBox:
-    def __init__(self, document: "FakeDocument", name: str) -> None:
+    def __init__(self, document: FakeDocument, name: str) -> None:
         self.Document = document
         self.Name = name
         self.Label = name
@@ -80,7 +39,7 @@ class FakeBox:
 
 
 class FakeBody:
-    def __init__(self, document: "FakeDocument", name: str) -> None:
+    def __init__(self, document: FakeDocument, name: str) -> None:
         self.Document = document
         self.document = document
         self.Name = name
@@ -333,6 +292,92 @@ def test_controlled_python_executes_inside_atomic_transaction() -> None:
     assert document.open_count == document.commit_count == 1
     assert document.abort_count == 0
     assert gui.update_count == 1
+
+
+def test_fem_analysis_is_one_atomic_transaction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bridge, document, gui = dispatcher()
+    received: dict[str, Any] = {}
+
+    def fake_run(
+        app: Any,
+        analyzed_document: FakeDocument,
+        state_revision: int,
+        params: dict[str, Any],
+        *,
+        gui: Any,
+    ) -> dict[str, Any]:
+        received.update(
+            {
+                "app": app,
+                "document": analyzed_document,
+                "state_revision": state_revision,
+                "params": params,
+                "gui": gui,
+            }
+        )
+        return {"solved": True}
+
+    monkeypatch.setattr("walter_bridge.dispatcher.run_fem_analysis", fake_run)
+
+    result = bridge.execute(
+        "run_fem_analysis",
+        {
+            "expected_revision": 0,
+            "object_name": "Beam",
+            "fixed_sub_elements": ["Face1"],
+            "loads": [],
+            "analysis_type": "frequency",
+        },
+    )
+
+    assert result["solved"] is True
+    assert received["document"] is document
+    assert received["state_revision"] == 0
+    assert received["gui"] is gui
+    assert document.open_count == document.commit_count == 1
+
+
+def test_export_is_read_only_and_allowed_during_active_edit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = FakeDocument()
+    bridge = BridgeDispatcher(FakeApp(document), FakeGui(editor="Sketch001"))
+    bridge.revisions.attach(bridge.app)
+    received: dict[str, Any] = {}
+
+    def fake_export(
+        app: Any,
+        exported_document: FakeDocument,
+        state_revision: int,
+        params: dict[str, Any],
+    ) -> dict[str, Any]:
+        received.update(
+            {
+                "app": app,
+                "document": exported_document,
+                "state_revision": state_revision,
+                "params": params,
+            }
+        )
+        return {"verified": True, "state_revision": state_revision}
+
+    monkeypatch.setattr("walter_bridge.dispatcher.export_manufacturing", fake_export)
+
+    result = bridge.execute(
+        "export_manufacturing",
+        {
+            "format": "step",
+            "object_names": ["Box"],
+            "output_path": "/tmp/box.step",
+        },
+    )
+
+    assert result == {"verified": True, "state_revision": 0}
+    assert received["document"] is document
+    assert received["params"]["format"] == "step"
+    assert document.open_count == document.commit_count == document.abort_count == 0
 
 
 @pytest.mark.parametrize(

@@ -15,6 +15,7 @@ from walter_mcp.client import WalterClient, WalterClientError
 from walter_mcp.server import audit_dfm as audit_dfm_tool
 from walter_mcp.server import capture_viewport as capture_viewport_tool
 from walter_mcp.server import export_manufacturing as export_manufacturing_tool
+from walter_mcp.server import run_fem_analysis as run_fem_analysis_tool
 from walter_mcp.server import server as mcp_server
 
 
@@ -51,53 +52,13 @@ def bridge_server():
 
 def test_client_handshake_and_persistent_connection(bridge_server: WalterBridgeServer) -> None:
     client = WalterClient(port=bridge_server.bound_port)
-        "get_workbench_capabilities",
-        "inspect_document",
-        "audit_geometry",
-        "audit_dfm",
-        "export_manufacturing",
-        "get_selection",
+    try:
+        first = client.call("inspect_document", {"depth": 2})
+        second = client.call("get_selection", {})
     finally:
         client.close()
 
-    assert tools["create_box"].input_schema["required"] == ["expected_revision"]
-    assert tools["audit_geometry"].input_schema["required"] == ["object_names"]
-    assert tools["audit_geometry"].input_schema["properties"]["object_names"][
-        "minItems"
-    ] == 1
-    assert tools["audit_geometry"].input_schema["properties"][
-        "interference_threshold"
-    ]["minimum"] == 0
-    assert tools["audit_dfm"].input_schema["required"] == ["object_names"]
-    assert tools["audit_dfm"].input_schema["properties"]["process"]["const"] == "fdm"
-    assert (
-        tools["audit_dfm"].input_schema["properties"]["max_overhang_angle"]["maximum"]
-        == 90
-    )
-    assert (
-        tools["audit_dfm"].input_schema["properties"]["max_overhang_angle"]["minimum"]
-        == 0
-    )
-    assert tools["export_manufacturing"].input_schema["required"] == [
-        "format",
-        "object_names",
-        "output_path",
-    ]
-    assert tools["export_manufacturing"].input_schema["properties"]["format"]["enum"] == [
-        "step",
-        "3mf",
-        "stl",
-        "dxf",
-    ]
-    assert tools["export_manufacturing"].input_schema["properties"]["object_names"][
-        "minItems"
-    ] == 1
-    assert (
-        tools["export_manufacturing"].input_schema["properties"][
-            "mesh_volume_relative_tolerance"
-        ]["minimum"]
-        == 0
-    )
+    assert first["method"] == "inspect_document"
     assert first["params"] == {"depth": 2}
     assert second["method"] == "get_selection"
 
@@ -261,10 +222,15 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     tools = {tool.name: tool for tool in asyncio.run(mcp_server.list_tools())}
 
     assert set(tools) == {
-        "add_countersunk_hole_pattern",
-        "create_assembly",
-        "add_assembly_component",
-        "add_assembly_joint",
+        "bridge_hello",
+        "get_workbench_capabilities",
+        "get_fem_capabilities",
+        "inspect_document",
+        "audit_geometry",
+        "audit_dfm",
+        "export_manufacturing",
+        "run_fem_analysis",
+        "get_selection",
         "capture_viewport",
         "create_box",
         "resize_box",
@@ -279,13 +245,53 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "add_revolution",
         "add_pattern",
         "add_dressup",
+        "add_countersunk_hole_pattern",
+        "create_assembly",
+        "add_assembly_component",
+        "add_assembly_joint",
+        "add_sheetmetal_base_wall",
+        "add_sheetmetal_bend",
+        "unfold_sheetmetal",
         "execute_freecad_python",
     }
-    assert tools["add_assembly_joint"].input_schema["properties"]["references"]["maxItems"] == 2
-    assert tools["add_assembly_component"].input_schema["required"] == [
-        "component_name",
-        "expected_revision",
+    assert tools["create_box"].input_schema["required"] == ["expected_revision"]
+    assert tools["audit_geometry"].input_schema["required"] == ["object_names"]
+    assert tools["audit_geometry"].input_schema["properties"]["object_names"][
+        "minItems"
+    ] == 1
+    assert tools["audit_geometry"].input_schema["properties"][
+        "interference_threshold"
+    ]["minimum"] == 0
+    assert tools["audit_dfm"].input_schema["required"] == ["object_names"]
+    assert tools["audit_dfm"].input_schema["properties"]["process"]["const"] == "fdm"
+    assert (
+        tools["audit_dfm"].input_schema["properties"]["max_overhang_angle"]["maximum"]
+        == 90
+    )
+    assert (
+        tools["audit_dfm"].input_schema["properties"]["max_overhang_angle"]["minimum"]
+        == 0
+    )
+    assert tools["export_manufacturing"].input_schema["required"] == [
+        "format",
+        "object_names",
+        "output_path",
     ]
+    assert tools["export_manufacturing"].input_schema["properties"]["format"]["enum"] == [
+        "step",
+        "3mf",
+        "stl",
+        "dxf",
+    ]
+    assert tools["export_manufacturing"].input_schema["properties"]["object_names"][
+        "minItems"
+    ] == 1
+    assert (
+        tools["export_manufacturing"].input_schema["properties"][
+            "mesh_volume_relative_tolerance"
+        ]["minimum"]
+        == 0
+    )
     assert tools["resize_box"].input_schema["required"] == ["object_name", "expected_revision"]
     assert tools["create_box"].input_schema["properties"]["expected_revision"]["minimum"] == 0
     assert tools["capture_viewport"].input_schema["properties"]["views"]["anyOf"][0] == {
@@ -308,11 +314,34 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "type": "boolean",
     }
     assert tools["add_pattern"].input_schema["properties"]["occurrences"]["minimum"] == 2
+    assert tools["add_assembly_joint"].input_schema["properties"]["references"]["minItems"] == 2
+    assert tools["add_assembly_joint"].input_schema["properties"]["references"]["maxItems"] == 2
+    assert tools["add_assembly_component"].input_schema["required"] == [
+        "component_name",
+        "expected_revision",
+    ]
+    countersunk = tools["add_countersunk_hole_pattern"].input_schema
+    assert countersunk["properties"]["centers"]["minItems"] == 1
+    assert countersunk["properties"]["allow_generated_face"]["default"] is False
+    assert tools["add_sheetmetal_base_wall"].input_schema["required"] == [
+        "body_name",
+        "sketch_name",
+        "thickness",
+        "expected_revision",
+    ]
     assert tools["execute_freecad_python"].input_schema["required"] == [
         "code",
         "reason",
         "expected_revision",
     ]
+    fem = tools["run_fem_analysis"].input_schema
+    assert fem["required"] == [
+        "object_name",
+        "fixed_sub_elements",
+        "expected_revision",
+    ]
+    assert fem["properties"]["analysis_type"]["enum"] == ["static", "frequency"]
+    assert fem["properties"]["timeout_seconds"]["maximum"] == 55
 
 
 def test_mcp_viewport_preserves_image_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -413,3 +442,80 @@ def test_mcp_dfm_forwards_strict_options(monkeypatch: pytest.MonkeyPatch) -> Non
             },
         )
     ]
+
+
+def test_mcp_fem_forwards_deadline_and_streams_heatmap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, dict[str, Any], float]] = []
+    response = {
+        "solved": True,
+        "heatmap": {
+            "data_base64": base64.b64encode(b"png").decode("ascii"),
+            "view": "iso",
+            "sha256": "digest",
+        },
+    }
+
+    def call(method: str, params: dict[str, Any], *, timeout: float) -> dict[str, Any]:
+        calls.append((method, params, timeout))
+        return response.copy()
+
+    monkeypatch.setattr("walter_mcp.server.client.call", call)
+
+    content = run_fem_analysis_tool(
+        "Beam",
+        ["Face1"],
+        7,
+        loads=[
+            {
+                "type": "force",
+                "references": ["Face2"],
+                "force_n": 100.0,
+                "direction_sub_element": "Edge1",
+            }
+        ],
+        yield_strength_mpa=250.0,
+        timeout_seconds=30.0,
+        capture_heatmap=True,
+        doc_name="Document",
+    )
+
+    assert content[0]["solved"] is True
+    assert content[0]["heatmap"] == {"view": "iso", "sha256": "digest"}
+    assert getattr(content[1], "data", None) == b"png"
+    assert calls[0][0] == "run_fem_analysis"
+    assert calls[0][2] == 35.0
+    assert calls[0][1]["expected_revision"] == 7
+    assert calls[0][1]["loads"][0]["force_n"] == 100.0
+
+
+def test_client_applies_and_restores_per_call_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakeSocket:
+        def __init__(self) -> None:
+            self.timeout = 10.0
+
+        def gettimeout(self) -> float:
+            return self.timeout
+
+        def settimeout(self, value: float) -> None:
+            self.timeout = value
+
+        def close(self) -> None:
+            return None
+
+    client = WalterClient()
+    client._socket = FakeSocket()  # type: ignore[assignment]
+    observed: list[float] = []
+
+    def exchange(_method: str, _params: dict[str, Any]) -> dict[str, Any]:
+        observed.append(client._socket.gettimeout())  # type: ignore[union-attr]
+        return {"solved": True}
+
+    monkeypatch.setattr(client, "_exchange_unlocked", exchange)
+
+    assert client.call("run_fem_analysis", timeout=50.0) == {"solved": True}
+    assert observed == [50.0]
+    assert client._socket.gettimeout() == 10.0  # type: ignore[union-attr]

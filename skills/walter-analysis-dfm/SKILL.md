@@ -11,6 +11,10 @@ description: Run native W.A.L.T.E.R. DFM checks and act on exact live FreeCAD su
 4. Treat `scope_limitations` as explicit uncertainty. A non-planar face outside the current rule scope is not evidence that the part passes.
 5. Use `highlight: true` only when live exact-sub-element feedback is useful. It adds native FreeCAD selections without opening an Undo transaction or changing the model, camera, or visibility.
 6. Repair a violation with a native parametric edit, re-inspect the live DAG, and rerun `audit_dfm`; never overwrite a human edit merely to satisfy a threshold.
-7. Do not claim FEM, SheetMetal, CNC, or curved-surface DFM support from the current FDM audit. Stop with an explicit capability limitation until those native workflows exist.
+7. For structural checks, call `get_fem_capabilities` before `run_fem_analysis`. State the analysis type, exact `FaceN`/`EdgeN` constraints, material values, load units, and mesh size.
+8. Pass the latest `expected_revision` to `run_fem_analysis`. Static and frequency solves are atomic native writes; never retry a timed-out mutation because its outcome is uncertain.
+9. Require `audit_geometry` validity before interpreting FEM metrics. Report maximum displacement and von Mises stress for static solves and ordered modal frequencies for frequency solves.
+10. Request a heatmap only for static GUI analysis. Do not infer structural safety from the image alone; use the structured numerical results and the supplied safety-factor input.
+11. Do not claim SheetMetal, CNC, or curved-surface DFM support from the current FDM audit. Stop with an explicit capability limitation until those native workflows exist.
 
 This skill does not define revision handling, geometry construction, visual QA framing, verified export mechanics, or tool-registry promotion.

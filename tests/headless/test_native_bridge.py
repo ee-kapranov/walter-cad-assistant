@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import pytest
-
 import FreeCAD as App
+import pytest
 
 from walter_bridge.dispatcher import BridgeDispatcher
 from walter_bridge.protocol import WalterRpcError

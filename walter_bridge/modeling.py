@@ -850,7 +850,13 @@ def _create_circle_sketch(
     sketch.MapMode = "FlatFace"
     for index, center in enumerate(centers):
         geometry_index = int(
-            sketch.addGeometry(Part.Circle(center, __import__("FreeCAD").Vector(0, 0, 1), diameter / 2))
+            sketch.addGeometry(
+                Part.Circle(
+                    center,
+                    __import__("FreeCAD").Vector(0, 0, 1),
+                    diameter / 2,
+                )
+            )
         )
         center_x = int(
             sketch.addConstraint(

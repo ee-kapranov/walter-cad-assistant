@@ -4,8 +4,8 @@ Last updated: 2026-12-03
 
 ## Current state
 
-Implemented work currently reaches the native FDM audit and live-highlighting
-increment.
+Implemented work reaches native static/modal FEM, verified exports, and FDM DFM
+with live highlighting.
 
 Completed increments:
 
@@ -22,12 +22,13 @@ Completed increments:
 - Verified STEP, 3MF, STL, and face-normal DXF exports with round-trip checks.
 - Initial planar FDM wall-thickness and overhang auditing with live `FaceN`
   highlighting.
+- Native static and frequency CalculiX analyses with Gmsh, bounded solver
+  processes, structured metrics, heatmap streaming, and one-step Undo/Redo.
 
 ## Explicitly not implemented
 
 The following plan items remain outside the completed scope:
 
-- Native FEM / CalculiX analysis and structural benchmark E2E-3.
 - TechDraw page and dimension automation.
 - Deterministic semantic `.fcstd.snapshot.json` export.
 - SheetMetal modeling operations, SheetMetal/CNC DFM, and arbitrary curved B-Rep
@@ -54,12 +55,12 @@ python3 scripts/check_adr_append_only.py
 
 Latest results:
 
-- Unit tests: `56 passed`.
-- Flatpak FreeCAD headless tests: `22 passed`.
+- Unit tests: `66 passed`.
+- Flatpak FreeCAD headless tests: `26 passed`.
 - Ruff: all checks passed.
 - ADR append-only checker: passed.
 - Configured pre-commit hook: passed.
-- All four live GUI smoke harnesses passed.
+- All five live GUI smoke harnesses passed.
 
 The headless command is:
 
@@ -84,6 +85,9 @@ The live GUI commands are documented in
   source camera, revision, and Undo-history preservation passed.
 - Phase 3 DFM: exact face highlighting, thin-wall and overhang findings, and
   camera, visibility, revision, DAG, and Undo-stack preservation passed.
+- Phase 3 FEM: native capability discovery, bounded Gmsh/CalculiX static solve,
+  PNG heatmap, camera-pose and pre-existing visibility restoration, analytical
+  cantilever accuracy, and one-step Undo/Redo passed.
 
 ## Environment
 

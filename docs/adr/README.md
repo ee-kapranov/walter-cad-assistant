@@ -18,6 +18,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0012](0012-world-space-geometry-audits.md)                     | World-Space Geometry Audit Measurements                            | Accepted | 2026-12-03 | `walter_bridge`, `tests`                         |
 | [ADR-0013](0013-verified-manufacturing-export-rpc.md)                | Verified Manufacturing Export RPC                                 | Accepted | 2026-12-03 | `walter_bridge`, `walter_mcp`, `tests`          |
 | [ADR-0014](0014-fdm-dfm-audit-and-live-highlighting.md)              | FDM DFM Audit and Live Highlighting RPC                            | Accepted | 2026-12-03 | `walter_bridge`, `walter_mcp`, `skills`, `tests` |
+| [ADR-0015](0015-native-fem-rpc-and-solver-lifecycle.md)              | Native FEM RPC and Solver Lifecycle                                | Accepted | 2026-12-03 | `walter_bridge`, `walter_mcp`, `tests`, `skills` |
 
 ## Quick Rules
 

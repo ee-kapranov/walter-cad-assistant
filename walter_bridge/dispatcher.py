@@ -1,5 +1,11 @@
 """QTimer queue and atomic FreeCAD execution for all bridge methods."""
 
+from __future__ import annotations
+
+from concurrent.futures import Future
+from dataclasses import dataclass
+from queue import Empty, Queue
+from threading import get_ident
 from typing import Any
 
 from walter_bridge import __version__
@@ -7,12 +13,12 @@ from walter_bridge.analysis import audit_geometry
 from walter_bridge.dfm import audit_dfm
 from walter_bridge.execution import execute_python
 from walter_bridge.exporter import export_manufacturing
-from threading import get_ident
-from typing import Any
-from typing import Any, Callable
-
-from walter_bridge import __version__
-from walter_bridge.execution import execute_python
+from walter_bridge.fem import (
+    _restore_visual_state,
+    _snapshot_visual_state,
+    get_fem_capabilities,
+    run_fem_analysis,
+)
 from walter_bridge.inspector import get_selection, inspect_document, resolve_document
 from walter_bridge.modeling import execute_modeling
 from walter_bridge.observer import RevisionObserver, capture_console
@@ -26,7 +32,7 @@ from walter_bridge.workbenches import (
 
 _TIMER_INTERVAL_MS = 25
 _READ_METHODS = {
-        if method == "walter.hello":
+    "walter.hello",
     "inspect_document",
     "get_selection",
     "capture_viewport",
@@ -34,6 +40,7 @@ _READ_METHODS = {
     "audit_dfm",
     "export_manufacturing",
     "get_workbench_capabilities",
+    "get_fem_capabilities",
 }
 _MODELING_WRITE_METHODS = {
     "create_body",
@@ -53,6 +60,7 @@ _WRITE_METHODS = {
     "create_box",
     "resize_box",
     "execute_freecad_python",
+    "run_fem_analysis",
 } | _MODELING_WRITE_METHODS | set(WORKBENCH_WRITE_METHODS)
 
 
@@ -126,37 +134,38 @@ class BridgeDispatcher:
         processed = 0
         for _ in range(limit):
             try:
-        action = {
-            "create_box": "Create native box",
-            "resize_box": "Resize native box",
-            "create_body": "Create native body",
-            "create_varset": "Create parameter set",
-            "set_parameter": "Set parameter",
-            "create_sketch": "Create native sketch",
-            "add_sketch_geometry_and_constraints": "Constrain native sketch",
-            "add_datum_plane": "Create native datum plane",
-            "add_pad": "Create native pad",
-            "add_pocket": "Create native pocket",
-            "add_revolution": "Create native revolution",
-            "add_pattern": "Create native pattern",
-            "add_dressup": "Create native dress-up",
-            "add_countersunk_hole_pattern": "Create native countersunk hole pattern",
-            "create_assembly": "Create native assembly",
-            "add_assembly_component": "Add native assembly component link",
-            "add_assembly_joint": "Create native assembly joint",
-            "add_sheetmetal_base_wall": "Create native SheetMetal base wall",
-            "add_sheetmetal_bend": "Create native SheetMetal bend",
-            "unfold_sheetmetal": "Unfold native SheetMetal model",
-            "execute_freecad_python": "Execute controlled Python",
-        }[method]
-        object_names_before = {obj.Name for obj in document.Objects}
-        body_tips_before = {
-            obj.Name: getattr(obj, "Tip", None)
-            for obj in document.Objects
+                call = self._queue.get_nowait()
+            except Empty:
+                break
+            try:
+                call.future.set_result(self.execute(call.method, call.params))
+            except BaseException as exc:
+                call.future.set_exception(exc)
+            finally:
+                self._queue.task_done()
+                processed += 1
+        return processed
+
+    def execute(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        """Execute a validated call on the Qt main thread."""
+        if method in _WRITE_METHODS:
+            return self._execute_write(method, params)
+        if method == "walter.hello":
+            document = self.app.ActiveDocument
+            return {
+                "protocol_version": "1",
+                "bridge_version": __version__,
+                "freecad_version": list(self.app.Version()),
+                "process_id": __import__("os").getpid(),
+                "supported_methods": sorted(_READ_METHODS | _WRITE_METHODS),
+                "active_documents": sorted(self.app.listDocuments()),
+                "active_document": document.Name if document is not None else None,
                 "state_revision": self.revisions.revision(document) if document else 0,
             }
         if method == "get_workbench_capabilities":
             return get_workbench_capabilities()
+        if method == "get_fem_capabilities":
+            return get_fem_capabilities()
         document = resolve_document(self.app, params.get("doc_name"))
         if method == "audit_geometry":
             return audit_geometry(
@@ -179,6 +188,90 @@ class BridgeDispatcher:
                 params,
             )
         if method == "inspect_document":
+            return inspect_document(
+                self.app,
+                self.revisions.revision(document),
+                doc_name=params.get("doc_name"),
+                depth=params.get("depth", 2),
+                object_filter=params.get("filter"),
+            )
+        if method == "get_selection":
+            self._require_gui()
+            return get_selection(self.gui, doc_name=params.get("doc_name"))
+        if method == "capture_viewport":
+            self._require_gui()
+            return capture_viewport(
+                self.gui,
+                doc_name=params.get("doc_name"),
+                views=params.get("views"),
+                display_mode=params.get("display_mode", "rendered"),
+                clip_plane=params.get("clip_plane"),
+                resolution=params.get("resolution"),
+            )
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Unsupported bridge method {method!r}",
+            jsonrpc_code=-32601,
+        )
+
+    def _require_gui(self) -> Any:
+        if self.gui is None:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "This method requires a running FreeCAD GUI",
+            )
+        return self.gui
+
+    def _execute_write(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        document = resolve_document(self.app, params.get("doc_name"))
+        if self.gui is not None:
+            active_gui_document = self.gui.ActiveDocument
+            if active_gui_document is not None:
+                editor = active_gui_document.getInEdit()
+                if editor is not None:
+                    raise WalterRpcError(
+                        "BUSY_IN_EDIT_MODE",
+                        "FreeCAD has an active Task Panel or Sketch edit mode",
+                        data={"state_revision": self.revisions.revision(document)},
+                    )
+        self.revisions.check(document, params.get("expected_revision"))
+        action = {
+            "create_box": "Create native box",
+            "resize_box": "Resize native box",
+            "create_body": "Create native body",
+            "create_varset": "Create parameter set",
+            "set_parameter": "Set parameter",
+            "create_sketch": "Create native sketch",
+            "add_sketch_geometry_and_constraints": "Constrain native sketch",
+            "add_datum_plane": "Create native datum plane",
+            "add_pad": "Create native pad",
+            "add_pocket": "Create native pocket",
+            "add_revolution": "Create native revolution",
+            "add_pattern": "Create native pattern",
+            "add_dressup": "Create native dress-up",
+            "add_countersunk_hole_pattern": "Create native countersunk hole pattern",
+            "create_assembly": "Create native assembly",
+            "add_assembly_component": "Add native assembly component link",
+            "add_assembly_joint": "Create native assembly joint",
+            "add_sheetmetal_base_wall": "Create native SheetMetal base wall",
+            "add_sheetmetal_bend": "Create native SheetMetal bend",
+            "unfold_sheetmetal": "Unfold native SheetMetal model",
+            "execute_freecad_python": "Execute controlled Python",
+            "run_fem_analysis": "Run native FEM analysis",
+        }[method]
+        object_names_before = {obj.Name for obj in document.Objects}
+        body_tips_before = {
+            obj.Name: getattr(obj, "Tip", None)
+            for obj in document.Objects
+            if obj.TypeId == "PartDesign::Body"
+        }
+        fem_visual_state = (
+            _snapshot_visual_state(self.gui, document)
+            if method == "run_fem_analysis"
+            else None
+        )
+        with self.revisions.managed_write(document), capture_console(self.app) as console:
+            document.openTransaction(f"WALTER: {action}")
             try:
                 result = self._mutate(method, params, document)
                 document.recompute()
@@ -217,87 +310,11 @@ class BridgeDispatcher:
                     if body is not None and tip is not None:
                         body.Tip = tip
                 document.recompute()
+                _restore_visual_state(self.gui, document, fem_visual_state)
                 raise
-                        "RECOMPUTE_FAILED",
-                        "FreeCAD recompute produced object errors",
-                        data={
-                            "failing_objects": failures,
-                            "console": console.entries,
-                        },
-                    )
-                document.commitTransaction()
-            except Exception:
-                document.abortTransaction()
-                raise
-            self._require_gui()
-            return capture_viewport(
-                self.gui,
-                doc_name=params.get("doc_name"),
-                views=params.get("views"),
-                display_mode=params.get("display_mode", "rendered"),
-                clip_plane=params.get("clip_plane"),
-                resolution=params.get("resolution"),
-            )
-        raise WalterRpcError(
-            "INVALID_REQUEST",
-            f"Unsupported bridge method {method!r}",
-            jsonrpc_code=-32601,
-        )
-
-    def _require_gui(self) -> Any:
-        if self.gui is None:
-            raise WalterRpcError(
-                "INVALID_REQUEST",
-                "This method requires a running FreeCAD GUI",
-            )
-        return self.gui
-
-    def _execute_write(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        document = resolve_document(self.app, params.get("doc_name"))
-        if self.gui is not None:
-            active_gui_document = self.gui.ActiveDocument
-            if active_gui_document is not None:
-                editor = active_gui_document.getInEdit()
-                if editor is not None:
-                    raise WalterRpcError(
-                        "BUSY_IN_EDIT_MODE",
-                        "FreeCAD has an active Task Panel or Sketch edit mode",
-                        data={"state_revision": self.revisions.revision(document)},
-                    )
-        self.revisions.check(document, params.get("expected_revision"))
-        action = {"create_box": "Create native box", "resize_box": "Resize native box"}[method]
-        with self.revisions.managed_write(document):
-            with capture_console(self.app) as console:
-                document.openTransaction(f"WALTER: {action}")
-                try:
-                    result = self._mutate(method, params, document)
-                    document.recompute()
-                    failures = [
-                        {
-                            "Name": obj.Name,
-                            "Label": obj.Label,
-                            "TypeId": obj.TypeId,
-                            "State": [str(state) for state in obj.State],
-                            "Status": list(obj.getStatusString()),
-                        }
-                        for obj in document.Objects
-                        if any(str(state).lower() == "error" for state in obj.State)
-                    ]
-                    if failures:
-                        raise WalterRpcError(
-                            "RECOMPUTE_FAILED",
-                            "FreeCAD recompute produced object errors",
-                            data={
-                                "failing_objects": failures,
-                                "console": console.entries,
-                            },
-                        )
-                    document.commitTransaction()
-                except BaseException:
-                    document.abortTransaction()
-                    raise
         if self.gui is not None:
             self.gui.updateGui()
+        _restore_visual_state(self.gui, document, fem_visual_state)
         return {
             **result,
             "doc_name": document.Name,
@@ -313,6 +330,14 @@ class BridgeDispatcher:
             return execute_python(
                 document=document,
                 params=params,
+            )
+        if method == "run_fem_analysis":
+            return run_fem_analysis(
+                self.app,
+                document,
+                self.revisions.revision(document),
+                params,
+                gui=self.gui,
             )
         if method == "create_box":
             return self._create_box(params, document)

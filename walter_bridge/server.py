@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import socket
 import socketserver
 import threading
 from concurrent.futures import TimeoutError
@@ -13,10 +12,9 @@ from walter_bridge.dispatcher import BridgeDispatcher
 from walter_bridge.protocol import (
     INTERNAL_ERROR,
     MAX_FRAME_BYTES,
-    WalterRpcError,
     ProtocolViolation,
+    WalterRpcError,
     decode_request,
-    encode_message,
     error_message,
     result_message,
 )
@@ -30,7 +28,7 @@ DISPATCH_TIMEOUT_SECONDS = 60.0
 class WalterRequestHandler(socketserver.StreamRequestHandler):
     """Validate and enqueue one or more requests on a client connection."""
 
-    server: "WalterTCPServer"
+    server: WalterTCPServer
 
     def handle(self) -> None:
         while True:

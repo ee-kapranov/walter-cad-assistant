@@ -562,20 +562,52 @@ def test_controlled_python_updates_live_document_atomically(
                 "result['depth'] = document.getObject('Parameters').Depth.Value\n"
             ),
         },
+    )
+
+    assert result["result"] == {"depth": 7.0}
+    assert document.Parameters.Depth.Value == 7.0
+    assert document.BasePad.Shape.BoundBox.ZLength == 7.0
+
+
+def test_invalid_dressup_and_unsafe_python_abort_without_revision(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    model = Model(bridge)
+    build_bracket(model)
     revision = model.revision
-    with pytest.raises(WalterRpcError) as rejected:
+    original_volume = document.Body.Shape.Volume
+
+    with pytest.raises(WalterRpcError):
         bridge.execute(
-            "add_sheetmetal_base_wall",
+            "add_dressup",
             {
                 "expected_revision": revision,
                 "body_name": "Body",
-                "sketch_name": "BaseSketch",
-                "thickness": 1,
+                "base_name": "BasePad",
+                "object_name": "InvalidFillet",
+                "dressup_type": "fillet",
+                "sub_elements": ["Edge1"],
+                "size": 100,
             },
         )
-    assert rejected.value.error_code == "WORKBENCH_UNAVAILABLE"
-    assert rejected.value.data["capability"]["status"] == "unavailable"
     assert bridge.revisions.revision(document) == revision
+    assert document.getObject("InvalidFillet") is None
+    assert document.Body.Tip is document.BasePad
+    assert document.Body.Shape.Volume == pytest.approx(original_volume)
+
+    with pytest.raises(WalterRpcError) as rejected:
+        bridge.execute(
+            "execute_freecad_python",
+            {
+                "expected_revision": revision,
+                "reason": "Unsafe import probe",
+                "code": "import os\n",
+            },
+        )
+    assert rejected.value.error_code == "INVALID_REQUEST"
+    assert bridge.revisions.revision(document) == revision
+    assert document.Body.Shape.Volume == pytest.approx(original_volume)
 
 
 def test_geometry_audit_classifies_clear_contact_and_overlap_without_mutation(
@@ -655,38 +687,6 @@ def test_geometry_audit_classifies_clear_contact_and_overlap_without_mutation(
     assert strict["pairs"][0]["common_volume"] == pytest.approx(50.0)
     assert strict["pairs"][0]["classification"] == "contact_or_noise"
     assert strict["interference"] is False
-
-
-def test_countersunk_pattern_and_capability_contract(
-        bridge.execute(
-            "add_dressup",
-            {
-                "expected_revision": revision,
-                "body_name": "Body",
-                "base_name": "BasePad",
-                "object_name": "InvalidFillet",
-                "dressup_type": "fillet",
-                "sub_elements": ["Edge1"],
-                "size": 100,
-            },
-        )
-    assert bridge.revisions.revision(document) == revision
-    assert document.getObject("InvalidFillet") is None
-    assert document.Body.Tip is document.BasePad
-    assert document.Body.Shape.Volume == pytest.approx(original_volume)
-
-    with pytest.raises(WalterRpcError) as rejected:
-        bridge.execute(
-            "execute_freecad_python",
-            {
-                "expected_revision": revision,
-                "reason": "Unsafe import probe",
-                "code": "import os\n",
-            },
-        )
-    assert rejected.value.error_code == "INVALID_REQUEST"
-    assert bridge.revisions.revision(document) == revision
-    assert document.Body.Shape.Volume == pytest.approx(original_volume)
 
 
 def test_controlled_python_proxy_rejects_cross_document_links(

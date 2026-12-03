@@ -18,6 +18,9 @@ validation, without changing source geometry, revision, camera, or Undo history.
 Native FDM audits now report planar minimum-wall and downward-overhang violations,
 reuse thresholded interference findings, and can add exact `FaceN` selections to
 the live FreeCAD viewport without opening a document transaction.
+Native static and modal FEM analyses now use Gmsh and CalculiX through one
+undoable transaction, with bounded solver processes, geometry preflight,
+structured engineering metrics, and optional streamed stress heatmaps.
 Read the binding architecture and acceptance specifications in [AGENTS.md](AGENTS.md) and
 [docs/PLAN.md](docs/PLAN.md) before changing it.
 
@@ -61,6 +64,10 @@ timeout 180 xvfb-run -a \
 timeout 180 xvfb-run -a \
   /home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage \
   "$PWD/tests/gui/run_phase3_dfm_smoke.py"
+
+timeout 180 xvfb-run -a \
+  /home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage \
+  "$PWD/tests/gui/run_phase3_fem_smoke.py"
 ```
 
 The Phase 1 harness verifies 50 rapid native mutations, one-step Undo/Redo, modal
@@ -75,3 +82,6 @@ publication plus camera, revision, temporary-document, and Undo-stack
 preservation through the live loopback bridge. The DFM harness verifies exact
 native face highlighting with unchanged camera, visibility, revision, DAG, and
 Undo stack.
+The FEM harness verifies bundled Gmsh/CalculiX capability, native static
+analysis, PNG heatmap capture, exact camera-pose and pre-existing visibility
+restoration, and one-step Undo/Redo of the complete analysis transaction.
