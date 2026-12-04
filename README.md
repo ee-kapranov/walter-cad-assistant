@@ -83,6 +83,10 @@ timeout 180 xvfb-run -a \
 timeout 180 xvfb-run -a \
   /home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage \
   "$PWD/tests/gui/run_phase4_promotion_smoke.py"
+
+timeout 180 xvfb-run -a \
+  /home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage \
+  "$PWD/tests/gui/run_e2e2_assembly_dfm_smoke.py"
 ```
 
 The Phase 1 harness verifies 50 rapid native mutations, one-step Undo/Redo, modal
@@ -106,3 +110,7 @@ camera/visibility preservation, and one-step Undo/Redo of the drawing.
 The Phase 4 harness verifies that an untested candidate remains undiscoverable,
 source-bound promotion exposes it to a fresh session, and atomic native execution
 can be undone in one step.
+The E2E-2 harness creates a native three-component Assembly, detects a known
+`11.2 mm³` PCB/boss collision and a `0.5 mm` wall, highlights exact wall faces,
+corrects both issues through `VarSet` values, re-audits, publishes verified `3MF`,
+and checks native Undo/Redo plus camera and visibility preservation.
