@@ -1,4 +1,4 @@
-"""Read-only native FDM design-for-manufacture audits."""
+"""Read-only native design-for-manufacture audits."""
 
 from __future__ import annotations
 
@@ -16,11 +16,15 @@ DEFAULT_MIN_BEND_RADIUS_FACTOR = 1.0
 DEFAULT_MIN_BEND_FEATURE_CLEARANCE = 1.0
 DEFAULT_MIN_K_FACTOR = 0.0
 DEFAULT_MAX_K_FACTOR = 1.0
+DEFAULT_MIN_INTERNAL_CORNER_RADIUS = 1.0
 _PLANAR_FACE_TYPE = "Part::GeomPlane"
 _CYLINDER_FACE_TYPE = "Part::GeomCylinder"
+_LINE_CURVE_TYPE = "Part::GeomLine"
 _DISTANCE_EPSILON = 1e-7
 _OPPOSING_NORMAL_TOLERANCE = -0.999
 _PROPERTY_TOLERANCE = 1e-6
+_FULL_CIRCLE_RADIANS = 2.0 * math.pi
+_VERTICAL_AXIS_TOLERANCE = 0.999999
 
 
 def _finite_number(
@@ -466,6 +470,227 @@ def _sheetmetal_violations(
     return violations, limitations
 
 
+def _probe_distance(shape: Any) -> float:
+    box = shape.BoundBox
+    largest_dimension = max(
+        float(box.XLength),
+        float(box.YLength),
+        float(box.ZLength),
+    )
+    return max(1e-6, largest_dimension * 1e-5)
+
+
+def _edge_direction(edge: Any) -> Any | None:
+    curve = getattr(edge, "Curve", None)
+    if getattr(curve, "TypeId", None) != _LINE_CURVE_TYPE:
+        return None
+    parameter_range = edge.ParameterRange
+    start = edge.valueAt(float(parameter_range[0]))
+    end = edge.valueAt(float(parameter_range[1]))
+    direction = end - start
+    length = float(direction.Length)
+    if not math.isfinite(length) or length <= _DISTANCE_EPSILON:
+        return None
+    return direction / length
+
+
+def _cnc_sharp_corner_violations(
+    object_name: str,
+    shape: Any,
+    minimum: float,
+) -> list[dict[str, Any]]:
+    if minimum <= 0:
+        return []
+    if not shape.Faces:
+        return []
+    face_type = type(shape.Faces[0])
+    distance = _probe_distance(shape)
+    violations: list[dict[str, Any]] = []
+    for index, edge in enumerate(shape.Edges, start=1):
+        direction = _edge_direction(edge)
+        if direction is None or abs(float(direction.z)) < _VERTICAL_AXIS_TOLERANCE:
+            continue
+        try:
+            adjacent_faces = list(shape.ancestorsOfType(edge, face_type))
+        except Exception as exc:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Unable to classify CNC edge Edge{index}: {exc}",
+                data={"object_name": object_name, "sub_element": f"Edge{index}"},
+            ) from exc
+        if len(adjacent_faces) != 2 or any(
+            getattr(getattr(face, "Surface", None), "TypeId", None)
+            != _PLANAR_FACE_TYPE
+            for face in adjacent_faces
+        ):
+            continue
+        normals = [_face_normal(face) for face in adjacent_faces]
+        parameter_range = edge.ParameterRange
+        point = edge.valueAt(
+            (float(parameter_range[0]) + float(parameter_range[1])) / 2.0
+        )
+        occupied_quadrants = sum(
+            shape.isInside(
+                point
+                + first_sign * normals[0] * distance
+                + second_sign * normals[1] * distance,
+                _DISTANCE_EPSILON,
+                True,
+            )
+            for first_sign in (-1.0, 1.0)
+            for second_sign in (-1.0, 1.0)
+        )
+        if occupied_quadrants < 3:
+            continue
+        violations.append(
+            {
+                "code": "MIN_INTERNAL_CORNER_RADIUS",
+                "object_name": object_name,
+                "sub_elements": [f"Edge{index}"],
+                "measured": 0.0,
+                "threshold": minimum,
+                "unit": "mm",
+                "corner_type": "sharp_planar",
+                "message": (
+                    f"Concave vertical edge Edge{index} has zero internal "
+                    f"corner radius, below the {minimum:g} mm minimum."
+                ),
+            }
+        )
+    return violations
+
+
+def _cylinder_axis_point(face: Any, surface: Any) -> Any | None:
+    axis = getattr(surface, "Axis", None)
+    center = getattr(surface, "Center", None)
+    point = getattr(face, "CenterOfMass", None)
+    if axis is None or center is None or point is None:
+        return None
+    axis_length = float(axis.Length)
+    if not math.isfinite(axis_length) or axis_length <= 0:
+        return None
+    axis = axis / axis_length
+    return center + axis * float(axis.dot(point - center))
+
+
+def _axis_is_vertical(axis: Any) -> bool:
+    if axis is None:
+        return False
+    length = float(axis.Length)
+    return (
+        math.isfinite(length)
+        and length > 0
+        and abs(float(axis.z) / length) >= _VERTICAL_AXIS_TOLERANCE
+    )
+
+
+def _cnc_fillet_corner_violations(
+    object_name: str,
+    shape: Any,
+    minimum: float,
+) -> list[dict[str, Any]]:
+    violations: list[dict[str, Any]] = []
+    for index, face, radius in _cylinder_faces(shape):
+        parameter_range = face.ParameterRange
+        angular_span = abs(float(parameter_range[1]) - float(parameter_range[0]))
+        if angular_span >= _FULL_CIRCLE_RADIANS - _PROPERTY_TOLERANCE:
+            continue
+        axis = getattr(face.Surface, "Axis", None)
+        if not _axis_is_vertical(axis):
+            continue
+        axis_point = _cylinder_axis_point(face, face.Surface)
+        if axis_point is None:
+            continue
+        if shape.isInside(axis_point, _DISTANCE_EPSILON, True):
+            continue
+        if radius >= minimum:
+            continue
+        violations.append(
+            {
+                "code": "MIN_INTERNAL_CORNER_RADIUS",
+                "object_name": object_name,
+                "sub_elements": [f"Face{index}"],
+                "measured": radius,
+                "threshold": minimum,
+                "unit": "mm",
+                "corner_type": "filleted_cylindrical",
+                "message": (
+                    f"Concave cylindrical corner Face{index} has radius "
+                    f"{radius:g} mm, below the {minimum:g} mm minimum."
+                ),
+            }
+        )
+    return violations
+
+
+def _cnc_violations(
+    shapes: list[tuple[Any, Any]],
+    minimum: float,
+) -> list[dict[str, Any]]:
+    violations: list[dict[str, Any]] = []
+    for obj, shape in shapes:
+        violations.extend(_cnc_sharp_corner_violations(obj.Name, shape, minimum))
+        violations.extend(_cnc_fillet_corner_violations(obj.Name, shape, minimum))
+    return violations
+
+
+def _cnc_scope_limitations(
+    shapes: list[tuple[Any, Any]],
+) -> list[dict[str, Any]]:
+    limitations: list[dict[str, Any]] = []
+    supported = {_PLANAR_FACE_TYPE, _CYLINDER_FACE_TYPE}
+    for obj, shape in shapes:
+        unsupported_count = sum(
+            getattr(getattr(face, "Surface", None), "TypeId", None) not in supported
+            for face in shape.Faces
+        )
+        if unsupported_count:
+            limitations.append(
+                {
+                    "code": "CNC_FACE_NOT_EVALUATED",
+                    "object_name": obj.Name,
+                    "face_count": unsupported_count,
+                    "message": (
+                        f"{unsupported_count} non-planar, non-cylindrical face(s) "
+                        f"on {obj.Name!r} are outside the initial CNC DFM rule scope."
+                    ),
+                }
+            )
+        for index, face, _radius in _cylinder_faces(shape):
+            parameter_range = face.ParameterRange
+            angular_span = abs(
+                float(parameter_range[1]) - float(parameter_range[0])
+            )
+            if angular_span >= _FULL_CIRCLE_RADIANS - _PROPERTY_TOLERANCE:
+                continue
+            axis = getattr(face.Surface, "Axis", None)
+            if axis is None:
+                limitations.append(
+                    {
+                        "code": "CNC_CORNER_AXIS_NOT_AVAILABLE",
+                        "object_name": obj.Name,
+                        "sub_element": f"Face{index}",
+                        "message": (
+                            f"Partial cylindrical face Face{index} on {obj.Name!r} "
+                            "does not expose an axis for Z-access classification."
+                        ),
+                    }
+                )
+            elif not _axis_is_vertical(axis):
+                limitations.append(
+                    {
+                        "code": "CNC_CORNER_AXIS_NOT_EVALUATED",
+                        "object_name": obj.Name,
+                        "sub_element": f"Face{index}",
+                        "message": (
+                            f"Partial cylindrical face Face{index} on {obj.Name!r} "
+                            "is not parallel to the supported global Z tool axis."
+                        ),
+                    }
+                )
+    return limitations
+
+
 def _violation_sort_key(violation: dict[str, Any]) -> tuple[Any, ...]:
     return (
         str(violation["object_name"]),
@@ -513,10 +738,10 @@ def audit_dfm(
 ) -> dict[str, Any]:
     """Audit native manufacturing geometry without mutating the FreeCAD document."""
     process = params.get("process", "fdm")
-    if process not in {"fdm", "sheet_metal"}:
+    if process not in {"fdm", "sheet_metal", "cnc"}:
         raise WalterRpcError(
             "INVALID_REQUEST",
-            "process must be 'fdm' or 'sheet_metal'",
+            "process must be 'fdm', 'sheet_metal', or 'cnc'",
             data={"process": process},
         )
     highlight = params.get("highlight", False)
@@ -569,7 +794,7 @@ def audit_dfm(
             "interference_threshold": geometry_audit["interference_threshold"],
         }
         scope_limitations = _scope_limitations(shapes)
-    else:
+    elif process == "sheet_metal":
         minimum_radius_factor = _finite_number(
             params,
             "min_bend_radius_factor",
@@ -616,6 +841,19 @@ def audit_dfm(
             "max_k_factor": maximum_k_factor,
             "interference_threshold": geometry_audit["interference_threshold"],
         }
+    else:
+        minimum = _finite_number(
+            params,
+            "min_internal_corner_radius",
+            DEFAULT_MIN_INTERNAL_CORNER_RADIUS,
+            allow_zero=True,
+        )
+        violations.extend(_cnc_violations(shapes, minimum))
+        rules = {
+            "min_internal_corner_radius": minimum,
+            "interference_threshold": geometry_audit["interference_threshold"],
+        }
+        scope_limitations = _cnc_scope_limitations(shapes)
     violations.sort(key=_violation_sort_key)
     highlighted = (
         highlight_dfm(gui, document, violations)

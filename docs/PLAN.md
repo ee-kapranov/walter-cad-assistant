@@ -141,6 +141,20 @@ The original Text-to-CAD workflow relies on an external Python script (`build123
 * **DXF Round-Trip Accuracy Test:** Export a bracket with a `10.00 mm` diameter hole to DXF -> re-import into temporary FreeCAD document -> measure circular edge diameter -> assert `abs(measured - 10.00) < 0.005 mm`.
 * **FEM Cantilever Benchmark Test:** Generate a standard steel cantilever beam (`100 x 10 x 10 mm`, fixed at one end, `100 N` tip load) -> run native FEM pipeline -> compare CalculiX max deflection and bending stress against analytical Euler-Bernoulli beam formula ($\delta = \frac{FL^3}{3EI}$, $\sigma = \frac{My}{I}$) -> assert error `< 5%`.
 * **Viewport Highlighting Check:** Run a DFM check that flags a thin wall (`< 0.8 mm`) — verify the offending face is programmatically highlighted in the live FreeCAD viewport for the engineer.
+* **CNC Internal-Corner Test:** Audit a native square pocket. Report each
+  Z-accessible concave vertical corner as an exact `EdgeN` with zero measured
+  radius, report undersized partial concave cylindrical fillets as exact
+  `FaceN` findings, preserve the live shape/revision, and ignore convex exterior
+  edges and full circular holes.
+
+### Current DFM Scope
+
+* [x] FDM planar minimum-wall, overhang, and interference checks.
+* [x] SheetMetal bend radius, bend-to-hole clearance, and K-factor checks.
+* [x] CNC Z-axis internal-corner radius checks for sharp planar and partial
+  cylindrical concave corners.
+* [ ] General CNC tool reach, depth, holder collision, undercut, and setup
+  accessibility analysis.
 
 ### Acceptance Criteria
 

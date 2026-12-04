@@ -23,6 +23,17 @@ class FakeVector:
     def __truediv__(self, scalar: float) -> FakeVector:
         return FakeVector(self.x / scalar, self.y / scalar, self.z / scalar)
 
+    def __add__(self, other: FakeVector) -> FakeVector:
+        return FakeVector(self.x + other.x, self.y + other.y, self.z + other.z)
+
+    def __sub__(self, other: FakeVector) -> FakeVector:
+        return FakeVector(self.x - other.x, self.y - other.y, self.z - other.z)
+
+    def __mul__(self, scalar: float) -> FakeVector:
+        return FakeVector(self.x * scalar, self.y * scalar, self.z * scalar)
+
+    __rmul__ = __mul__
+
     def dot(self, other: FakeVector) -> float:
         return self.x * other.x + self.y * other.y + self.z * other.z
 
@@ -157,6 +168,45 @@ class FakeSheetMetalDocument(FakeDocument):
         self.Objects = [self.obj]
 
 
+class FakeCncCylinderFace:
+    def __init__(self, radius: float, angular_span: float) -> None:
+        self.Surface = SimpleNamespace(
+            TypeId="Part::GeomCylinder",
+            Radius=radius,
+            Axis=FakeVector(0.0, 0.0, 1.0),
+            Center=FakeVector(0.0, 0.0, 0.0),
+        )
+        self.ParameterRange = (0.0, angular_span, 0.0, 1.0)
+        self.CenterOfMass = FakeVector(radius, 0.0, 0.5)
+
+
+class FakeCncShape(FakeShape):
+    def __init__(self, radius: float, angular_span: float, axis_is_solid: bool) -> None:
+        super().__init__()
+        self.Faces = [FakeCncCylinderFace(radius, angular_span)]
+        self.axis_is_solid = axis_is_solid
+
+    def isInside(
+        self,
+        _point: FakeVector,
+        _tolerance: float,
+        _strict: bool,
+    ) -> bool:
+        return self.axis_is_solid
+
+
+class FakeCncObject(FakeObject):
+    def __init__(self, radius: float, angular_span: float, axis_is_solid: bool) -> None:
+        super().__init__("MilledCorner")
+        self.Shape = FakeCncShape(radius, angular_span, axis_is_solid)
+
+
+class FakeCncDocument(FakeDocument):
+    def __init__(self, radius: float, angular_span: float, axis_is_solid: bool) -> None:
+        self.obj = FakeCncObject(radius, angular_span, axis_is_solid)
+        self.Objects = [self.obj]
+
+
 def test_audit_dfm_reports_planar_wall_overhang_and_highlights_exact_faces() -> None:
     document = FakeDocument()
     gui = SimpleNamespace(Selection=FakeSelection())
@@ -202,7 +252,7 @@ def test_audit_dfm_reports_planar_wall_overhang_and_highlights_exact_faces() -> 
 @pytest.mark.parametrize(
     ("params", "message"),
     [
-        ({"process": "cnc"}, "process"),
+        ({"process": "laser"}, "process"),
         ({"min_wall_thickness": 0}, "min_wall_thickness"),
         ({"max_overhang_angle": 91}, "max_overhang_angle"),
         ({"highlight": "yes"}, "highlight"),
@@ -343,6 +393,53 @@ def test_audit_dfm_allows_vertical_only_overhang_limit() -> None:
         item for item in result["violations"] if item["code"] == "MAX_OVERHANG_ANGLE"
     )
     assert overhang["threshold"] == 0
+
+
+def test_audit_cnc_dfm_rejects_negative_internal_corner_radius() -> None:
+    with pytest.raises(WalterRpcError, match="min_internal_corner_radius") as exc_info:
+        audit_dfm(
+            None,
+            FakeDocument(),
+            0,
+            {
+                "process": "cnc",
+                "object_names": ["ThinBox"],
+                "min_internal_corner_radius": -0.1,
+            },
+        )
+
+    assert exc_info.value.error_code == "INVALID_REQUEST"
+
+
+@pytest.mark.parametrize(
+    ("angular_span", "axis_is_solid", "expected_count"),
+    [
+        (1.5, False, 1),
+        (1.5, True, 0),
+        (2.0 * 3.141592653589793, False, 0),
+    ],
+)
+def test_audit_cnc_dfm_classifies_partial_concave_cylinders_only(
+    angular_span: float,
+    axis_is_solid: bool,
+    expected_count: int,
+) -> None:
+    result = audit_dfm(
+        None,
+        FakeCncDocument(0.5, angular_span, axis_is_solid),
+        5,
+        {
+            "process": "cnc",
+            "object_names": ["MilledCorner"],
+            "min_internal_corner_radius": 1.0,
+        },
+    )
+
+    assert result["violation_count"] == expected_count
+    if expected_count:
+        assert result["violations"][0]["sub_elements"] == ["Face1"]
+        assert result["violations"][0]["measured"] == 0.5
+        assert result["violations"][0]["corner_type"] == "filleted_cylindrical"
 
 
 def test_audit_dfm_propagates_collision_findings(

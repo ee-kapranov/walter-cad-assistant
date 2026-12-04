@@ -25,6 +25,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0019](0019-structural-feature-insertion-before-dressups.md)     | Safe Structural Feature Insertion Before Dress-Ups                   | Accepted | 2026-12-04 | `walter_bridge`, `tests`, `docs`                        |
 | [ADR-0020](0020-native-sheetmetal-workflow-and-unfold-contract.md)   | Native SheetMetal Workflow and Unfold Contract                       | Accepted | 2026-12-04 | `walter_bridge`, `walter_mcp`, `tests`, `docs`          |
 | [ADR-0021](0021-sheetmetal-dfm-rule-contract.md)                      | SheetMetal DFM Rule Contract                                         | Accepted | 2026-12-04 | `walter_bridge`, `walter_mcp`, `tests`, `docs`          |
+| [ADR-0022](0022-cnc-internal-corner-dfm-contract.md)                  | CNC Internal-Corner DFM Contract                                     | Accepted | 2026-12-04 | `walter_bridge`, `walter_mcp`, `tests`, `skills`, `docs` |
 
 ## Quick Rules
 
