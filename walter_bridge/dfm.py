@@ -55,6 +55,41 @@ def _finite_number(
     return result
 
 
+def _optional_object_names(params: dict[str, Any], name: str) -> list[str]:
+    value = params.get(name)
+    if value is None:
+        return []
+    if not isinstance(value, list) or not value:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"{name} must be a non-empty array when provided",
+        )
+    names: list[str] = []
+    for index, item in enumerate(value):
+        if not isinstance(item, str) or not item.strip():
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"{name}[{index}] must be a non-empty string",
+            )
+        names.append(item.strip())
+    if len(set(names)) != len(names):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"{name} must not contain duplicates",
+            data={name: names},
+        )
+    return names
+
+
+def _required_positive_number(params: dict[str, Any], name: str) -> float:
+    if name not in params:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"{name} is required when fixture_object_names is provided",
+        )
+    return _finite_number(params, name, 1.0)
+
+
 def _face_normal(face: Any) -> Any:
     parameter_range = face.ParameterRange
     u = (float(parameter_range[0]) + float(parameter_range[1])) / 2.0
@@ -624,15 +659,11 @@ def _cnc_fillet_corner_violations(
     return violations
 
 
-def _cnc_reach_violations(
-    object_name: str,
-    shape: Any,
-    maximum: float,
-) -> list[dict[str, Any]]:
-    violations: list[dict[str, Any]] = []
+def _cnc_internal_floors(shape: Any) -> list[tuple[int, Any, Any, float]]:
     box = shape.BoundBox
     top_z = float(box.ZMax)
     probe = _probe_distance(shape)
+    floors: list[tuple[int, Any, Any, float]] = []
     for index, face, normal in _planar_faces(shape):
         if float(normal.z) < _VERTICAL_AXIS_TOLERANCE:
             continue
@@ -643,6 +674,19 @@ def _cnc_reach_violations(
         depth = top_z - floor_z
         if not math.isfinite(depth) or depth <= probe:
             continue
+        floors.append((index, face, point, depth))
+    return floors
+
+
+def _cnc_reach_violations(
+    object_name: str,
+    shape: Any,
+    maximum: float,
+) -> list[dict[str, Any]]:
+    violations: list[dict[str, Any]] = []
+    probe = _probe_distance(shape)
+    for index, _face, point, depth in _cnc_internal_floors(shape):
+        floor_z = float(point.z)
         ray_steps = max(2, math.ceil(depth / max(probe * 20.0, 0.1)))
         obstruction_z: float | None = None
         for step in range(1, ray_steps + 1):
@@ -685,6 +729,148 @@ def _cnc_reach_violations(
                     ),
                 }
             )
+    return violations
+
+
+def _intersecting_fixture_faces(fixture_shape: Any, envelope: Any) -> list[str]:
+    result: list[str] = []
+    for index, face in enumerate(fixture_shape.Faces, start=1):
+        try:
+            distance = float(face.distToShape(envelope)[0])
+        except Exception as exc:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Unable to classify intersecting fixture Face{index}: {exc}",
+                data={"sub_element": f"Face{index}"},
+            ) from exc
+        if distance <= _DISTANCE_EPSILON:
+            result.append(f"Face{index}")
+    return result
+
+
+def _fixture_envelope_collisions(
+    fixture_object: Any,
+    fixture_shape: Any,
+    floor_point: Any,
+    start_z: float,
+    end_z: float,
+    diameter: float,
+    component: str,
+    threshold: float,
+    workpiece_name: str,
+    floor_index: int,
+) -> list[dict[str, Any]]:
+    if end_z <= start_z:
+        return []
+    try:
+        import Part  # type: ignore[import-not-found]
+
+        base = type(floor_point)(floor_point.x, floor_point.y, start_z)
+        direction = type(floor_point)(0.0, 0.0, 1.0)
+        envelope = Part.makeCylinder(
+            diameter / 2.0,
+            end_z - start_z,
+            base,
+            direction,
+        )
+        common_volume = float(fixture_shape.common(envelope).Volume)
+    except Exception as exc:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Unable to evaluate {component} envelope against "
+            f"fixture {fixture_object.Name!r}: {exc}",
+            data={
+                "object_name": workpiece_name,
+                "related_object_name": fixture_object.Name,
+                "sub_element": f"Face{floor_index}",
+            },
+        ) from exc
+    if not math.isfinite(common_volume) or common_volume < 0:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"{component.capitalize()} envelope collision volume is invalid",
+            data={
+                "object_name": workpiece_name,
+                "related_object_name": fixture_object.Name,
+                "common_volume": common_volume,
+            },
+        )
+    if common_volume <= threshold:
+        return []
+    return [
+        {
+            "code": f"TOOL_{component.upper()}_COLLISION",
+            "object_name": workpiece_name,
+            "sub_elements": [f"Face{floor_index}"],
+            "related_object_name": fixture_object.Name,
+            "related_sub_elements": _intersecting_fixture_faces(
+                fixture_shape,
+                envelope,
+            ),
+            "measured": common_volume,
+            "threshold": threshold,
+            "unit": "mm^3",
+            "component": component,
+            "component_diameter": diameter,
+            "envelope_z_min": start_z,
+            "envelope_z_max": end_z,
+            "tool_axis": [0.0, 0.0, 1.0],
+            "message": (
+                f"{component.capitalize()} envelope for {workpiece_name!r} "
+                f"collides with fixture {fixture_object.Name!r} by "
+                f"{common_volume:g} mm^3."
+            ),
+        }
+    ]
+
+
+def _cnc_fixture_violations(
+    shapes: list[tuple[Any, Any]],
+    fixtures: list[tuple[Any, Any]],
+    cutter_diameter: float,
+    holder_diameter: float,
+    tool_stickout: float,
+    threshold: float,
+) -> list[dict[str, Any]]:
+    violations: list[dict[str, Any]] = []
+    access_plane_z = max(
+        *(float(shape.BoundBox.ZMax) for _obj, shape in shapes),
+        *(float(shape.BoundBox.ZMax) for _obj, shape in fixtures),
+    )
+    for obj, shape in shapes:
+        for floor_index, _face, floor_point, _depth in _cnc_internal_floors(shape):
+            floor_z = float(floor_point.z)
+            cutter_end_z = min(floor_z + tool_stickout, access_plane_z)
+            holder_start_z = floor_z + tool_stickout
+            for fixture, fixture_shape in fixtures:
+                violations.extend(
+                    _fixture_envelope_collisions(
+                        fixture,
+                        fixture_shape,
+                        floor_point,
+                        floor_z,
+                        cutter_end_z,
+                        cutter_diameter,
+                        "cutter",
+                        threshold,
+                        obj.Name,
+                        floor_index,
+                    )
+                )
+                violations.extend(
+                    _fixture_envelope_collisions(
+                        fixture,
+                        fixture_shape,
+                        floor_point,
+                        holder_start_z,
+                        access_plane_z,
+                        holder_diameter,
+                        "holder",
+                        threshold,
+                        obj.Name,
+                        floor_index,
+                    )
+                )
     return violations
 
 
@@ -821,6 +1007,39 @@ def audit_dfm(
             "INVALID_REQUEST",
             "highlight=true requires a running FreeCAD GUI",
         )
+    fixture_names = _optional_object_names(params, "fixture_object_names")
+    envelope_parameters = {
+        name
+        for name in ("tool_diameter", "holder_diameter", "tool_stickout")
+        if name in params
+    }
+    if fixture_names and process != "cnc":
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "fixture_object_names is only supported for process='cnc'",
+        )
+    if envelope_parameters and process != "cnc":
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "CNC envelope parameters require process='cnc'",
+        )
+    if envelope_parameters and not fixture_names:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "fixture_object_names is required for CNC envelope checks",
+        )
+    object_names = params.get("object_names")
+    if fixture_names:
+        overlap = sorted(set(object_names or []).intersection(fixture_names))
+        if overlap:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "fixture_object_names must be disjoint from object_names",
+                data={"duplicate_object_names": overlap},
+            )
+        tool_diameter = _required_positive_number(params, "tool_diameter")
+        holder_diameter = _required_positive_number(params, "holder_diameter")
+        tool_stickout = _required_positive_number(params, "tool_stickout")
     interference_threshold = params.get(
         "interference_threshold",
         DEFAULT_INTERFERENCE_THRESHOLD,
@@ -829,7 +1048,7 @@ def audit_dfm(
         document,
         state_revision,
         {
-            "object_names": params.get("object_names"),
+            "object_names": [*(object_names or []), *fixture_names],
             "interference_threshold": interference_threshold,
         },
     )
@@ -839,6 +1058,12 @@ def audit_dfm(
         if obj is None:
             raise AssertionError(f"Validated geometry object {name!r} disappeared")
         shapes.append((obj, world_shape_copy(obj)))
+    fixtures = []
+    for name in fixture_names:
+        obj = document.getObject(name)
+        if obj is None:
+            raise AssertionError(f"Validated fixture object {name!r} disappeared")
+        fixtures.append((obj, world_shape_copy(obj)))
 
     violations = _geometry_violations(geometry_audit)
     if process == "fdm":
@@ -929,6 +1154,25 @@ def audit_dfm(
             "max_tool_reach": maximum_reach,
             "interference_threshold": geometry_audit["interference_threshold"],
         }
+        if fixture_names:
+            violations.extend(
+                _cnc_fixture_violations(
+                    shapes,
+                    fixtures,
+                    tool_diameter,
+                    holder_diameter,
+                    tool_stickout,
+                    geometry_audit["interference_threshold"],
+                )
+            )
+            rules.update(
+                {
+                    "fixture_object_names": fixture_names,
+                    "tool_diameter": tool_diameter,
+                    "holder_diameter": holder_diameter,
+                    "tool_stickout": tool_stickout,
+                }
+            )
         scope_limitations = _cnc_scope_limitations(shapes)
     violations.sort(key=_violation_sort_key)
     highlighted = (

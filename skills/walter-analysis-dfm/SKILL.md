@@ -12,7 +12,9 @@ description: Run native FEM, FDM, SheetMetal, or CNC DFM checks, structural stre
    native bend radius, K-factor, and bend-to-feature clearance. CNC checks
    Z-accessible concave vertical corner radii on sharp planar `EdgeN` topology
    and partial cylindrical `FaceN` fillets, then screens upward-facing internal
-   floors for `max_tool_reach` and global +Z obstruction. Every process
+   floors for `max_tool_reach` and global +Z obstruction. When fixture objects,
+   cutter/holder diameters, and tool stickout are explicitly supplied, screen
+   those floors for global +Z swept-envelope fixture collisions. Every process
    includes collision findings from `audit_geometry`.
 4. Treat `scope_limitations` as explicit uncertainty. A non-planar face outside the current rule scope is not evidence that the part passes.
 5. Use `highlight: true` only when live exact-sub-element feedback is useful. It adds native FreeCAD selections without opening an Undo transaction or changing the model, camera, or visibility.
@@ -25,10 +27,10 @@ description: Run native FEM, FDM, SheetMetal, or CNC DFM checks, structural stre
     and explicit output path. Require the native STEP, 3MF, STL, or face-normal
     DXF round-trip verification result before reporting success; do not describe
     an unverified file as ready to manufacture.
-12. Keep CNC claims within the native radius and center-line global +Z reach
-    screen. Do not infer full cutter/holder/fixture swept collision, setup
-    count, arbitrary tool orientation, or complete curved-surface accessibility
-    from these findings.
+12. Keep CNC claims within native radius, center-line reach, and explicitly
+    dimensioned global +Z fixture-envelope screening. Do not infer lateral
+    toolpaths, tapered tools, undercuts, setup count, arbitrary tool orientation,
+    or complete curved-surface accessibility from these findings.
 
 This skill does not define revision handling, geometry construction, visual QA
 framing, TechDraw, semantic snapshots, or tool-registry promotion.

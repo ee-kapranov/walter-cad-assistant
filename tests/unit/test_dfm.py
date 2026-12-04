@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from copy import copy
 from types import SimpleNamespace
 from typing import Any
@@ -234,6 +235,39 @@ class FakeReachDocument(FakeDocument):
     def __init__(self, floor_z: float, obstruction_z: float | None = None) -> None:
         super().__init__()
         self.obj.Shape = FakeReachShape(floor_z, obstruction_z)
+
+
+class FakeFixtureShape(FakeShape):
+    def __init__(self, collision_volume: float) -> None:
+        super().__init__()
+        for face in self.Faces:
+            face.distance = 0.0
+        self.collision_volume = collision_volume
+
+    def common(self, _other: Any) -> SimpleNamespace:
+        return SimpleNamespace(Volume=self.collision_volume)
+
+
+class FakeFixtureObject(FakeObject):
+    def __init__(self) -> None:
+        super().__init__("Fixture")
+        self.Shape = FakeFixtureShape(0.25)
+
+
+class FakeFixtureDocument(FakeReachDocument):
+    def __init__(self) -> None:
+        super().__init__(4.0)
+        self.fixture = FakeFixtureObject()
+        self.fixture.Shape.BoundBox.ZMax = 24.0
+        self.fixture.Shape.BoundBox.ZLength = 24.0
+        self.Objects = [self.obj, self.fixture]
+
+    def getObject(self, name: str) -> FakeObject | None:
+        if name == self.obj.Name:
+            return self.obj
+        if name == self.fixture.Name:
+            return self.fixture
+        return None
 
 
 def test_audit_dfm_reports_planar_wall_overhang_and_highlights_exact_faces() -> None:
@@ -523,6 +557,129 @@ def test_audit_cnc_dfm_rejects_negative_tool_reach() -> None:
                 "max_tool_reach": -1.0,
             },
         )
+
+
+def test_audit_cnc_dfm_reports_fixture_cutter_and_holder_envelope_collisions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cylinders: list[tuple[float, float, Any, Any]] = []
+    monkeypatch.setitem(
+        sys.modules,
+        "Part",
+        SimpleNamespace(
+            makeCylinder=lambda radius, height, base, direction: (
+                cylinders.append((radius, height, base, direction)) or object()
+            )
+        ),
+    )
+    gui = SimpleNamespace(Selection=FakeSelection())
+
+    result = audit_dfm(
+        gui,
+        FakeFixtureDocument(),
+        13,
+        {
+            "process": "cnc",
+            "object_names": ["ThinBox"],
+            "fixture_object_names": ["Fixture"],
+            "tool_diameter": 2.0,
+            "holder_diameter": 6.0,
+            "tool_stickout": 5.0,
+            "min_internal_corner_radius": 0.0,
+            "max_tool_reach": 0.0,
+            "highlight": True,
+        },
+    )
+
+    envelope_violations = [
+        item
+        for item in result["violations"]
+        if item["code"].startswith("TOOL_")
+    ]
+    assert [
+        (
+            item["code"],
+            item["component"],
+            item["component_diameter"],
+            item["measured"],
+            item["related_object_name"],
+            item["related_sub_elements"],
+        )
+        for item in envelope_violations
+    ] == [
+        ("TOOL_CUTTER_COLLISION", "cutter", 2.0, 0.25, "Fixture", ["Face1", "Face2"]),
+        ("TOOL_HOLDER_COLLISION", "holder", 6.0, 0.25, "Fixture", ["Face1", "Face2"]),
+    ]
+    assert result["rules"] == {
+        "min_internal_corner_radius": 0.0,
+        "max_tool_reach": 0.0,
+        "interference_threshold": 0.05,
+        "fixture_object_names": ["Fixture"],
+        "tool_diameter": 2.0,
+        "holder_diameter": 6.0,
+        "tool_stickout": 5.0,
+    }
+    assert len(cylinders) == 2
+    assert cylinders[0][0:2] == (1.0, 5.0)
+    assert cylinders[1][0:2] == (3.0, 15.0)
+    assert result["state_revision"] == 13
+    assert result["highlighted"] == [
+        {
+            "doc_name": "DfmDocument",
+            "object_name": "ThinBox",
+            "sub_element": "Face1",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("params", "message"),
+    [
+        (
+            {
+                "fixture_object_names": ["Fixture"],
+                "tool_diameter": 2.0,
+                "holder_diameter": 6.0,
+            },
+            "tool_stickout",
+        ),
+        (
+            {
+                "fixture_object_names": ["Fixture"],
+                "tool_diameter": 0.0,
+                "holder_diameter": 6.0,
+                "tool_stickout": 5.0,
+            },
+            "tool_diameter",
+        ),
+        (
+            {
+                "fixture_object_names": ["ThinBox"],
+                "tool_diameter": 2.0,
+                "holder_diameter": 6.0,
+                "tool_stickout": 5.0,
+            },
+            "disjoint",
+        ),
+    ],
+)
+def test_audit_cnc_dfm_rejects_invalid_fixture_envelopes(
+    params: dict[str, Any],
+    message: str,
+) -> None:
+    with pytest.raises(WalterRpcError, match=message) as exc_info:
+        audit_dfm(
+            None,
+            FakeFixtureDocument(),
+            0,
+            {
+                "process": "cnc",
+                "object_names": ["ThinBox"],
+                **params,
+            },
+        )
+
+    assert exc_info.value.error_code == "INVALID_REQUEST"
 
 
 def test_audit_dfm_propagates_collision_findings(

@@ -146,6 +146,10 @@ The original Text-to-CAD workflow relies on an external Python script (`build123
   radius, report undersized partial concave cylindrical fillets as exact
   `FaceN` findings, preserve the live shape/revision, and ignore convex exterior
   edges and full circular holes.
+* **CNC Fixture Sweep Test:** Identify an upward-facing pocket floor, declare
+  cutter/holder diameters and fixture objects, and assert the native headless
+  audit reports only the colliding cylindrical envelope while preserving the
+  document geometry and `state_revision`.
 
 ### Current DFM Scope
 
@@ -155,8 +159,10 @@ The original Text-to-CAD workflow relies on an external Python script (`build123
   cylindrical concave corners.
 * [x] CNC Z-axis pocket-floor tool reach, depth, and top-down obstruction
   screening.
-* [ ] General CNC cutter/holder swept-volume collision, fixture, undercut,
-  setup, and arbitrary tool-orientation accessibility analysis.
+* [x] CNC global Z cutter/holder swept-envelope versus named fixture collision
+  screening.
+* [ ] General CNC lateral swept-path, tapered tool, stock-allowance, undercut,
+  multi-setup, and arbitrary tool-orientation accessibility analysis.
 
 ### Acceptance Criteria
 
