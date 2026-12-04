@@ -583,6 +583,71 @@ def test_audit_cnc_dfm_rejects_negative_tool_reach() -> None:
         )
 
 
+def test_audit_cnc_dfm_normalizes_oriented_tool_axis_for_reach() -> None:
+    result = audit_dfm(
+        None,
+        FakeReachDocument(4.0),
+        3,
+        {
+            "process": "cnc",
+            "object_names": ["ThinBox"],
+            "min_internal_corner_radius": 0.0,
+            "max_tool_reach": 20.0,
+            "tool_axis": [1.0, 0.0, 1.0],
+        },
+    )
+
+    finding = next(
+        item for item in result["violations"] if item["code"] == "MAX_TOOL_REACH"
+    )
+    normalized = 2.0**-0.5
+    assert finding["measured"] == pytest.approx(16.0 / normalized)
+    assert finding["tool_axis"] == pytest.approx([normalized, 0.0, normalized])
+    assert result["rules"]["tool_axis"] == pytest.approx(
+        [normalized, 0.0, normalized]
+    )
+
+
+@pytest.mark.parametrize(
+    ("tool_axis", "extra", "message"),
+    [
+        ([0.0, 0.0, 0.0], {}, "non-zero"),
+        ([0.0, 0.0, -1.0], {}, "positive Z"),
+        ([1.0, 0.0], {}, "exactly X, Y, and Z"),
+        ([1.0, 0.0, float("inf")], {}, "finite"),
+        (
+            [1.0, 0.0, 1.0],
+            {
+                "lateral_toolpath_points": [[1.0, 1.0], [2.0, 2.0]],
+                "tool_diameter": 2.0,
+                "holder_diameter": 4.0,
+                "tool_stickout": 5.0,
+            },
+            "currently requires",
+        ),
+    ],
+)
+def test_audit_cnc_dfm_rejects_invalid_tool_axis(
+    tool_axis: list[float],
+    extra: dict[str, Any],
+    message: str,
+) -> None:
+    with pytest.raises(WalterRpcError, match=message) as exc_info:
+        audit_dfm(
+            None,
+            FakeReachDocument(4.0),
+            0,
+            {
+                "process": "cnc",
+                "object_names": ["ThinBox"],
+                "tool_axis": tool_axis,
+                **extra,
+            },
+        )
+
+    assert exc_info.value.error_code == "INVALID_REQUEST"
+
+
 def test_audit_cnc_dfm_reports_fixture_cutter_and_holder_envelope_collisions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -654,6 +719,56 @@ def test_audit_cnc_dfm_reports_fixture_cutter_and_holder_envelope_collisions(
             "sub_element": "Face1",
         }
     ]
+
+
+def test_audit_cnc_dfm_orients_stationary_fixture_envelopes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cylinders: list[tuple[float, float, Any, Any]] = []
+    monkeypatch.setitem(
+        sys.modules,
+        "Part",
+        SimpleNamespace(
+            makeCylinder=lambda radius, height, base, direction: (
+                cylinders.append((radius, height, base, direction)) or object()
+            )
+        ),
+    )
+
+    result = audit_dfm(
+        None,
+        FakeFixtureDocument(),
+        5,
+        {
+            "process": "cnc",
+            "object_names": ["ThinBox"],
+            "fixture_object_names": ["Fixture"],
+            "tool_diameter": 2.0,
+            "holder_diameter": 6.0,
+            "tool_stickout": 5.0,
+            "tool_axis": [1.0, 0.0, 1.0],
+            "min_internal_corner_radius": 0.0,
+            "max_tool_reach": 0.0,
+        },
+    )
+
+    normalized = 2.0**-0.5
+    assert len(cylinders) == 2
+    assert [item[1] for item in cylinders] == pytest.approx(
+        [5.0, 20.0 / normalized - 5.0]
+    )
+    assert all(
+        (direction.x, direction.y, direction.z)
+        == pytest.approx((normalized, 0.0, normalized))
+        for _radius, _height, _base, direction in cylinders
+    )
+    oriented = [
+        item for item in result["violations"] if item["code"].startswith("TOOL_")
+    ]
+    assert all(
+        item["tool_axis"] == pytest.approx([normalized, 0.0, normalized])
+        for item in oriented
+    )
 
 
 @pytest.mark.parametrize(

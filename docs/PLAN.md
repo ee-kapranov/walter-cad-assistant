@@ -167,8 +167,10 @@ The original Text-to-CAD workflow relies on an external Python script (`build123
   screening.
 * [x] Bounded CNC straight-segment lateral swept-path screening for explicit
   absolute-XY paths with cylindrical cutter and holder envelopes.
+* [x] Explicit arbitrary tool-axis center-line reach, obstruction, and
+  stationary cutter/holder fixture-envelope screening.
 * [ ] CAM toolpath inference, tapered tool, stock-allowance, undercut,
-  multi-setup, and arbitrary tool-orientation accessibility analysis.
+  multi-setup, and arbitrary-axis lateral sweep analysis.
 
 ### Acceptance Criteria
 

@@ -26,6 +26,7 @@ _OPPOSING_NORMAL_TOLERANCE = -0.999
 _PROPERTY_TOLERANCE = 1e-6
 _FULL_CIRCLE_RADIANS = 2.0 * math.pi
 _VERTICAL_AXIS_TOLERANCE = 0.999999
+_ACCESS_AXIS_Z_EPSILON = 1e-9
 
 
 def _finite_number(
@@ -129,6 +130,59 @@ def _optional_lateral_toolpath(
                 )
         points.append(normalized)
     return points
+
+
+def _tool_axis(params: dict[str, Any]) -> tuple[float, float, float]:
+    value = params.get("tool_axis", (0.0, 0.0, 1.0))
+    if not isinstance(value, (list, tuple)) or len(value) != 3:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "tool_axis must contain exactly X, Y, and Z components",
+        )
+    components: list[float] = []
+    for component, label in zip(value, ("X", "Y", "Z"), strict=True):
+        if isinstance(component, bool) or not isinstance(component, (int, float)):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"tool_axis {label} must be a number",
+            )
+        result = float(component)
+        if not math.isfinite(result):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"tool_axis {label} must be finite",
+            )
+        components.append(result)
+    length = math.sqrt(sum(component * component for component in components))
+    if length <= _DISTANCE_EPSILON:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "tool_axis must be a non-zero direction",
+        )
+    normalized = (
+        components[0] / length,
+        components[1] / length,
+        components[2] / length,
+    )
+    if normalized[2] <= _ACCESS_AXIS_Z_EPSILON:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "tool_axis must have a positive Z component toward the access plane",
+        )
+    return normalized
+
+
+def _is_global_z_axis(axis: tuple[float, float, float]) -> bool:
+    return (
+        abs(axis[0]) <= _PROPERTY_TOLERANCE
+        and abs(axis[1]) <= _PROPERTY_TOLERANCE
+        and math.isclose(
+            axis[2],
+            1.0,
+            rel_tol=_PROPERTY_TOLERANCE,
+            abs_tol=_PROPERTY_TOLERANCE,
+        )
+    )
 
 
 def _required_positive_number(params: dict[str, Any], name: str) -> float:
@@ -732,50 +786,52 @@ def _cnc_reach_violations(
     object_name: str,
     shape: Any,
     maximum: float,
+    tool_axis: tuple[float, float, float],
 ) -> list[dict[str, Any]]:
     violations: list[dict[str, Any]] = []
     probe = _probe_distance(shape)
     for index, _face, point, depth in _cnc_internal_floors(shape):
-        floor_z = float(point.z)
-        ray_steps = max(2, math.ceil(depth / max(probe * 20.0, 0.1)))
-        obstruction_z: float | None = None
+        reach = depth / tool_axis[2]
+        axis = type(point)(*tool_axis)
+        ray_steps = max(2, math.ceil(reach / max(probe * 20.0, 0.1)))
+        obstruction_distance: float | None = None
         for step in range(1, ray_steps + 1):
-            sample = point + type(point)(0.0, 0.0, depth * step / ray_steps)
+            sample = point + axis * (reach * step / ray_steps)
             if shape.isInside(sample, _DISTANCE_EPSILON, True):
-                obstruction_z = float(sample.z)
+                obstruction_distance = reach * step / ray_steps
                 break
         sub_element = f"Face{index}"
-        if obstruction_z is not None:
-            clearance = obstruction_z - floor_z
+        if obstruction_distance is not None:
             violations.append(
                 {
                     "code": "TOOL_AXIS_OBSTRUCTION",
                     "object_name": object_name,
                     "sub_elements": [sub_element],
-                    "measured": clearance,
+                    "measured": obstruction_distance,
                     "threshold": 0.0,
                     "unit": "mm",
-                    "tool_axis": [0.0, 0.0, 1.0],
+                    "tool_axis": list(tool_axis),
                     "message": (
                         f"Upward-facing internal floor {sub_element} is obstructed "
-                        f"after {clearance:g} mm along global +Z."
+                        f"after {obstruction_distance:g} mm along tool axis "
+                        f"{list(tool_axis)}."
                     ),
                 }
             )
-        if maximum > 0 and depth > maximum:
+        if maximum > 0 and reach > maximum:
             violations.append(
                 {
                     "code": "MAX_TOOL_REACH",
                     "object_name": object_name,
                     "sub_elements": [sub_element],
-                    "measured": depth,
+                    "measured": reach,
                     "threshold": maximum,
                     "unit": "mm",
-                    "tool_axis": [0.0, 0.0, 1.0],
+                    "tool_axis": list(tool_axis),
                     "message": (
                         f"Upward-facing internal floor {sub_element} requires "
-                        f"{depth:g} mm of global +Z tool reach, above the "
-                        f"{maximum:g} mm maximum."
+                        f"{reach:g} mm of reach along tool axis "
+                        f"{list(tool_axis)}, above the {maximum:g} mm maximum."
                     ),
                 }
             )
@@ -802,24 +858,25 @@ def _fixture_envelope_collisions(
     fixture_object: Any,
     fixture_shape: Any,
     floor_point: Any,
-    start_z: float,
-    end_z: float,
+    start_distance: float,
+    end_distance: float,
     diameter: float,
     component: str,
     threshold: float,
     workpiece_name: str,
     floor_index: int,
+    tool_axis: tuple[float, float, float],
 ) -> list[dict[str, Any]]:
-    if end_z <= start_z:
+    if end_distance <= start_distance:
         return []
     try:
         import Part  # type: ignore[import-not-found]
 
-        base = type(floor_point)(floor_point.x, floor_point.y, start_z)
-        direction = type(floor_point)(0.0, 0.0, 1.0)
+        direction = type(floor_point)(*tool_axis)
+        base = floor_point + direction * start_distance
         envelope = Part.makeCylinder(
             diameter / 2.0,
-            end_z - start_z,
+            end_distance - start_distance,
             base,
             direction,
         )
@@ -862,9 +919,13 @@ def _fixture_envelope_collisions(
             "unit": "mm^3",
             "component": component,
             "component_diameter": diameter,
-            "envelope_z_min": start_z,
-            "envelope_z_max": end_z,
-            "tool_axis": [0.0, 0.0, 1.0],
+            "envelope_distance_min": start_distance,
+            "envelope_distance_max": end_distance,
+            "envelope_z_min": float(base.z),
+            "envelope_z_max": float(
+                (base + direction * (end_distance - start_distance)).z
+            ),
+            "tool_axis": list(tool_axis),
             "message": (
                 f"{component.capitalize()} envelope for {workpiece_name!r} "
                 f"collides with fixture {fixture_object.Name!r} by "
@@ -881,6 +942,7 @@ def _cnc_fixture_violations(
     holder_diameter: float,
     tool_stickout: float,
     threshold: float,
+    tool_axis: tuple[float, float, float],
 ) -> list[dict[str, Any]]:
     violations: list[dict[str, Any]] = []
     access_plane_z = max(
@@ -890,21 +952,23 @@ def _cnc_fixture_violations(
     for obj, shape in shapes:
         for floor_index, _face, floor_point, _depth in _cnc_internal_floors(shape):
             floor_z = float(floor_point.z)
-            cutter_end_z = min(floor_z + tool_stickout, access_plane_z)
-            holder_start_z = floor_z + tool_stickout
+            access_distance = (access_plane_z - floor_z) / tool_axis[2]
+            cutter_end = min(tool_stickout, access_distance)
+            holder_start = tool_stickout
             for fixture, fixture_shape in fixtures:
                 violations.extend(
                     _fixture_envelope_collisions(
                         fixture,
                         fixture_shape,
                         floor_point,
-                        floor_z,
-                        cutter_end_z,
+                        0.0,
+                        cutter_end,
                         cutter_diameter,
                         "cutter",
                         threshold,
                         obj.Name,
                         floor_index,
+                        tool_axis,
                     )
                 )
                 violations.extend(
@@ -912,13 +976,14 @@ def _cnc_fixture_violations(
                         fixture,
                         fixture_shape,
                         floor_point,
-                        holder_start_z,
-                        access_plane_z,
+                        holder_start,
+                        access_distance,
                         holder_diameter,
                         "holder",
                         threshold,
                         obj.Name,
                         floor_index,
+                        tool_axis,
                     )
                 )
     return violations
@@ -1105,13 +1170,14 @@ def _cnc_violations(
     shapes: list[tuple[Any, Any]],
     minimum: float,
     maximum_reach: float,
+    tool_axis: tuple[float, float, float],
 ) -> list[dict[str, Any]]:
     violations: list[dict[str, Any]] = []
     for obj, shape in shapes:
         violations.extend(_cnc_sharp_corner_violations(obj.Name, shape, minimum))
         violations.extend(_cnc_fillet_corner_violations(obj.Name, shape, minimum))
         violations.extend(
-            _cnc_reach_violations(obj.Name, shape, maximum_reach),
+            _cnc_reach_violations(obj.Name, shape, maximum_reach, tool_axis),
         )
     return violations
 
@@ -1236,6 +1302,17 @@ def audit_dfm(
         )
     fixture_names = _optional_object_names(params, "fixture_object_names")
     lateral_toolpath = _optional_lateral_toolpath(params)
+    if "tool_axis" in params and process != "cnc":
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "tool_axis is only supported for process='cnc'",
+        )
+    tool_axis = _tool_axis(params)
+    if lateral_toolpath and not _is_global_z_axis(tool_axis):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "lateral_toolpath_points currently requires tool_axis [0, 0, 1]",
+        )
     envelope_parameters = {
         name
         for name in ("tool_diameter", "holder_diameter", "tool_stickout")
@@ -1378,12 +1455,16 @@ def audit_dfm(
             DEFAULT_MAX_TOOL_REACH,
             allow_zero=True,
         )
-        violations.extend(_cnc_violations(shapes, minimum, maximum_reach))
+        violations.extend(
+            _cnc_violations(shapes, minimum, maximum_reach, tool_axis),
+        )
         rules = {
             "min_internal_corner_radius": minimum,
             "max_tool_reach": maximum_reach,
             "interference_threshold": geometry_audit["interference_threshold"],
         }
+        if "tool_axis" in params:
+            rules["tool_axis"] = list(tool_axis)
         if fixture_names:
             violations.extend(
                 _cnc_fixture_violations(
@@ -1393,6 +1474,7 @@ def audit_dfm(
                     holder_diameter,
                     tool_stickout,
                     geometry_audit["interference_threshold"],
+                    tool_axis,
                 )
             )
             rules.update(
