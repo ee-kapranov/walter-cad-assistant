@@ -86,6 +86,10 @@ timeout 180 xvfb-run -a \
 
 timeout 180 xvfb-run -a \
   /home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage \
+  "$PWD/tests/gui/run_e2e1_collaborative_bracket_smoke.py"
+
+timeout 180 xvfb-run -a \
+  /home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage \
   "$PWD/tests/gui/run_e2e2_assembly_dfm_smoke.py"
 ```
 
@@ -110,6 +114,10 @@ camera/visibility preservation, and one-step Undo/Redo of the drawing.
 The Phase 4 harness verifies that an untested candidate remains undiscoverable,
 source-bound promotion exposes it to a fresh session, and atomic native execution
 can be undone in one step.
+The E2E-1 harness creates a native parametric L-bracket, preserves a human
+`Thickness` edit, rejects a stale revision, resolves selected-face provenance, and
+adds four fully constrained M4 countersunk holes with a `10 mm` edge margin. It
+checks native BOP validity and single-step Undo/Redo.
 The E2E-2 harness creates a native three-component Assembly, detects a known
 `11.2 mm³` PCB/boss collision and a `0.5 mm` wall, highlights exact wall faces,
 corrects both issues through `VarSet` values, re-audits, publishes verified `3MF`,

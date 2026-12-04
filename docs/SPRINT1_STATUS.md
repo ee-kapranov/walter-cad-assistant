@@ -71,7 +71,7 @@ Latest results:
 - Ruff: all checks passed.
 - ADR append-only checker: passed.
 - Configured pre-commit hook: passed.
-- All seven phase smoke harnesses and the E2E-2 benchmark passed.
+- All seven phase smoke harnesses and the E2E-1/E2E-2 benchmarks passed.
 
 The headless command is:
 
@@ -105,6 +105,11 @@ The live GUI commands are documented in
 - Phase 4 promotion: untested candidates remain undiscoverable, source-bound
   promotion is visible to a fresh bridge session, and execution is atomically
   undoable in one step.
+- E2E-1: a native L-bracket preserves a human `7 mm` thickness edit, rejects a
+  stale revision, resolves selected-face provenance, and creates four fully
+  constrained M4 countersunk holes at exactly `10 mm` face-edge margins. The
+  final single solid passes BOP checks and the complete hole transaction
+  supports one-step Undo/Redo.
 - E2E-2: a `11.2 mm³` PCB/boss collision and `0.5 mm` wall are detected and
   highlighted, corrected through native VarSet updates, cleared by re-audit,
   and exported to round-trip-verified 3MF.
