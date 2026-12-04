@@ -143,6 +143,7 @@ def test_native_cnc_audit_reports_concave_vertical_edges_read_only(
 
     assert result["rules"] == {
         "min_internal_corner_radius": 2.0,
+        "max_tool_reach": 50.0,
         "interference_threshold": 0.05,
     }
     assert result["state_revision"] == revision
@@ -164,3 +165,71 @@ def test_native_cnc_audit_reports_concave_vertical_edges_read_only(
         and item["threshold"] == 2.0
         for item in result["violations"]
     )
+
+    deep_result = bridge.execute(
+        "audit_dfm",
+        {
+            "doc_name": document.Name,
+            "object_names": ["Pocket"],
+            "process": "cnc",
+            "min_internal_corner_radius": 0.0,
+            "max_tool_reach": 5.0,
+        },
+    )
+    assert [(item["code"], item["sub_elements"]) for item in deep_result["violations"]] == [
+        ("MAX_TOOL_REACH", ["Face11"]),
+    ]
+    assert deep_result["violations"][0]["measured"] == pytest.approx(6.0)
+
+
+def test_native_cnc_audit_reports_enclosed_floor_axis_obstruction_read_only(
+    dfm_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = dfm_session
+    body = document.addObject("PartDesign::Body", "Body")
+    stock = body.newObject("PartDesign::AdditiveBox", "Stock")
+    stock.Length = 20.0
+    stock.Width = 20.0
+    stock.Height = 20.0
+    document.recompute()
+    cavity = body.newObject("PartDesign::SubtractiveBox", "Cavity")
+    cavity.Length = 10.0
+    cavity.Width = 10.0
+    cavity.Height = 6.0
+    cavity.Placement.Base = App.Vector(5.0, 5.0, 4.0)
+    document.recompute()
+    revision = bridge.revisions.revision(document)
+    shape_before = {
+        "volume": cavity.Shape.Volume,
+        "face_count": len(cavity.Shape.Faces),
+        "edge_count": len(cavity.Shape.Edges),
+        "hash": cavity.Shape.hashCode(),
+    }
+    object_count = len(document.Objects)
+
+    result = bridge.execute(
+        "audit_dfm",
+        {
+            "doc_name": document.Name,
+            "object_names": ["Cavity"],
+            "process": "cnc",
+            "min_internal_corner_radius": 0.0,
+            "max_tool_reach": 0.0,
+        },
+    )
+
+    obstruction = next(
+        item for item in result["violations"] if item["code"] == "TOOL_AXIS_OBSTRUCTION"
+    )
+    assert obstruction["sub_elements"] == ["Face11"]
+    assert obstruction["measured"] == pytest.approx(6.0, abs=0.1)
+    assert obstruction["tool_axis"] == [0.0, 0.0, 1.0]
+    assert result["state_revision"] == revision
+    assert bridge.revisions.revision(document) == revision
+    assert len(document.Objects) == object_count
+    assert {
+        "volume": cavity.Shape.Volume,
+        "face_count": len(cavity.Shape.Faces),
+        "edge_count": len(cavity.Shape.Edges),
+        "hash": cavity.Shape.hashCode(),
+    } == shape_before

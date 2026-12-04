@@ -153,8 +153,10 @@ The original Text-to-CAD workflow relies on an external Python script (`build123
 * [x] SheetMetal bend radius, bend-to-hole clearance, and K-factor checks.
 * [x] CNC Z-axis internal-corner radius checks for sharp planar and partial
   cylindrical concave corners.
-* [ ] General CNC tool reach, depth, holder collision, undercut, and setup
-  accessibility analysis.
+* [x] CNC Z-axis pocket-floor tool reach, depth, and top-down obstruction
+  screening.
+* [ ] General CNC cutter/holder swept-volume collision, fixture, undercut,
+  setup, and arbitrary tool-orientation accessibility analysis.
 
 ### Acceptance Criteria
 

@@ -23,8 +23,10 @@ reuse thresholded interference findings, and can add exact `FaceN` selections to
 the live FreeCAD viewport without opening a document transaction.
 SheetMetal audits validate native bend radius, K-factor, and bend-to-feature
 clearance. CNC audits add conservative Z-axis internal-corner radius checks for
-sharp concave edges and partial cylindrical fillets, with exact `EdgeN`/`FaceN`
-highlighting; general tool reach and holder collision remain outside scope.
+sharp concave edges and partial cylindrical fillets, plus pocket-floor tool
+reach and top-down obstruction screening, with exact `EdgeN`/`FaceN`
+highlighting; cutter/holder swept collision, fixtures, and setup planning remain
+outside scope.
 Native static and modal FEM analyses now use Gmsh and CalculiX through one
 undoable transaction, with bounded solver processes, geometry preflight,
 structured engineering metrics, and optional streamed stress heatmaps.
