@@ -26,6 +26,9 @@ _ALLOWED_IMPORT_ROOTS = {
     "typing",
 }
 _ALLOWED_LOCAL_MODULES = {
+    "walter_bridge.analysis",
+    "walter_bridge.dfm",
+    "walter_bridge.exporter",
     "walter_bridge.modeling",
     "walter_bridge.protocol",
     "walter_tools.sdk",

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import importlib.util
 import json
 import os
+import re
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -78,6 +80,158 @@ class ToolLoader:
             results.append(entry)
         results.sort(key=lambda item: item["id"])
         return {"tools": results, "count": len(results)}
+
+    def register_candidate(
+        self,
+        entry: dict[str, Any],
+        source: str,
+    ) -> dict[str, Any]:
+        """Register validated tool source without exposing it as stable."""
+        candidate = json.loads(json.dumps(entry))
+        if not isinstance(candidate, dict):
+            raise WalterRpcError("INVALID_REQUEST", "Promotion entry must be an object")
+        candidate["test_status"] = "untested"
+        candidate["usage_count"] = 0
+        validate_registry_entry(candidate)
+        validate_tool_source(source, filename=candidate["module"])
+        registry = self._load_registry()
+        if any(item["id"] == candidate["id"] for item in registry["tools"]):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Reusable tool {candidate['id']!r} already exists",
+                data={"tool_id": candidate["id"]},
+            )
+        expected_module = (
+            f"walter_tools.tools.{candidate['category']}.{candidate['id']}"
+        )
+        if candidate["module"] != expected_module:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "Promotion module must match tool category and id",
+                data={
+                    "expected_module": expected_module,
+                    "actual_module": candidate["module"],
+                },
+            )
+        if re.fullmatch(
+            r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*",
+            candidate["module"],
+        ) is None:
+            raise WalterRpcError("INVALID_REQUEST", "Promotion module path is invalid")
+        path = self._module_path(candidate["module"], require_file=False)
+        if path.exists():
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Reusable tool module already exists: {path}",
+                data={"module": candidate["module"]},
+            )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=f".{candidate['id']}.",
+            suffix=".py.tmp",
+            dir=path.parent,
+        )
+        temporary_path = Path(temporary_name)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                stream.write(source)
+                if not source.endswith("\n"):
+                    stream.write("\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary_path, path)
+            registry["tools"].append(candidate)
+            self._write_registry(registry)
+        except BaseException:
+            temporary_path.unlink(missing_ok=True)
+            if path.exists():
+                path.unlink()
+            raise
+        return {
+            "tool": candidate,
+            "source_path": str(path),
+            "stable": False,
+            "test_status": "untested",
+        }
+
+    def promote_candidate(
+        self,
+        tool_id: str,
+        test_result: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Mark an untested candidate stable after verified headless evidence."""
+        if not isinstance(test_result, dict):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "Promotion test_result must be an object",
+            )
+        if test_result.get("passed") is not True:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "Promotion requires a passing FreeCAD headless test",
+                data={"test_result": test_result},
+            )
+        if test_result.get("tool_id") != tool_id:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "Promotion evidence tool_id does not match the candidate",
+                data={
+                    "expected_tool_id": tool_id,
+                    "actual_tool_id": test_result.get("tool_id"),
+                },
+            )
+        registry = self._load_registry()
+        entry = next((item for item in registry["tools"] if item["id"] == tool_id), None)
+        if entry is None:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Reusable tool {tool_id!r} was not found",
+                data={"tool_id": tool_id},
+            )
+        if entry["test_status"] != "untested":
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Reusable tool {tool_id!r} is not an untested candidate",
+                data={"tool_id": tool_id, "test_status": entry["test_status"]},
+            )
+        expected_test_path = self.root / "tests" / f"test_{tool_id}.py"
+        reported_test_path = test_result.get("test_path")
+        if reported_test_path != str(expected_test_path):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "Promotion evidence must identify the candidate's headless test",
+                data={
+                    "expected_test_path": str(expected_test_path),
+                    "actual_test_path": reported_test_path,
+                },
+            )
+        if not expected_test_path.is_file():
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "Promotion headless test file is missing",
+                data={"test_path": str(expected_test_path)},
+            )
+        source_path = self._module_path(entry["module"])
+        source = source_path.read_text(encoding="utf-8")
+        validate_tool_source(source, filename=str(source_path))
+        source_hash = hashlib.sha256(source.encode("utf-8")).hexdigest()
+        if test_result.get("source_sha256") != source_hash:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "Promotion evidence does not match the current tool source",
+                data={
+                    "expected_source_sha256": source_hash,
+                    "actual_source_sha256": test_result.get("source_sha256"),
+                },
+            )
+        entry["test_status"] = "passing"
+        self._write_registry(registry)
+        return {
+            "tool_id": tool_id,
+            "test_status": "passing",
+            "source_sha256": source_hash,
+            "test_path": str(expected_test_path),
+        }
 
     def run(
         self,
@@ -197,7 +351,12 @@ class ToolLoader:
             )
         return registry
 
-    def _module_path(self, module_name: str) -> Path:
+    def _module_path(
+        self,
+        module_name: str,
+        *,
+        require_file: bool = True,
+    ) -> Path:
         package_parts = module_name.split(".")
         if package_parts[0] != "walter_tools":
             raise WalterRpcError(
@@ -210,7 +369,7 @@ class ToolLoader:
                 "INVALID_REQUEST",
                 f"Tool module {module_name!r} escapes the registry root",
             )
-        if not path.is_file():
+        if require_file and not path.is_file():
             raise WalterRpcError(
                 "INVALID_REQUEST",
                 f"Tool module file is missing: {path}",
