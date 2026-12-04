@@ -59,10 +59,10 @@ The original Text-to-CAD workflow relies on an external Python script (`build123
 
 ### Acceptance Criteria
 
-* [ ] AI edits appear in the active FreeCAD viewport in `< 500 ms` for standard parametric models without restarting or reloading files.
-* [ ] Single `Ctrl+Z` cleanly reverts any atomic AI tool call.
-* [ ] `capture_viewport()` returns crisp PNGs across 4 standard views and restores the user's exact camera pose in `< 1.5 s`.
-* [ ] Manual edits made by the engineer between turns are detected via `state_revision` and accurately reflected in `inspect_document()`.
+* [x] AI edits appear in the active FreeCAD viewport in `< 500 ms` for standard parametric models without restarting or reloading files.
+* [x] Single `Ctrl+Z` cleanly reverts any atomic AI tool call.
+* [x] `capture_viewport()` returns crisp PNGs across 4 standard views and restores the user's exact camera pose in `< 1.5 s`.
+* [x] Manual edits made by the engineer between turns are detected via `state_revision` and accurately reflected in `inspect_document()`.
 
 ---
 
@@ -97,10 +97,10 @@ The original Text-to-CAD workflow relies on an external Python script (`build123
 
 ### Acceptance Criteria
 
-* [ ] 100% of primary AI-created geometry resides inside clean `PartDesign::Body` / `App::Part` hierarchies with zero dumb solids.
-* [ ] All AI-created sketches pass `DoF == 0` validation without conflicting constraints.
-* [ ] Modifying any `VarSet` parameter manually in FreeCAD updates the 3D geometry cleanly without breaking downstream features.
-* [ ] Feature tree naming is human-readable (meaningful `Label`s for sketches, features, and constraints).
+* [x] 100% of primary AI-created geometry resides inside clean `PartDesign::Body` / `App::Part` hierarchies with zero dumb solids.
+* [x] All AI-created sketches pass `DoF == 0` validation without conflicting constraints.
+* [x] Modifying any `VarSet` parameter manually in FreeCAD updates the 3D geometry cleanly without breaking downstream features.
+* [x] Feature tree naming is human-readable (meaningful `Label`s for sketches, features, and constraints).
 
 ---
 
@@ -144,10 +144,10 @@ The original Text-to-CAD workflow relies on an external Python script (`build123
 
 ### Acceptance Criteria
 
-* [ ] Every exported `STEP`/`3MF`/`DXF` passes automated round-trip dimensional verification.
-* [ ] Native FEM static and modal analyses execute end-to-end on the live model and return structured engineering metrics + heatmap screenshot.
-* [ ] DFM violations pinpoint exact sub-elements and highlight them live in FreeCAD.
-* [ ] Semantic JSON snapshots produce clean, deterministic Git diffs across consecutive AI and human edits.
+* [x] Every exported `STEP`/`3MF`/`DXF` passes automated round-trip dimensional verification.
+* [x] Native FEM static and modal analyses execute end-to-end on the live model and return structured engineering metrics + heatmap screenshot.
+* [x] DFM violations pinpoint exact sub-elements and highlight them live in FreeCAD.
+* [x] Semantic JSON snapshots produce clean, deterministic Git diffs across consecutive AI and human edits.
 
 ---
 
@@ -180,9 +180,9 @@ The original Text-to-CAD workflow relies on an external Python script (`build123
 
 ### Acceptance Criteria
 
-* [ ] New Python tools become callable inside the running FreeCAD session immediately after creation (zero restart).
-* [ ] Every promoted tool includes JSON Schema metadata, passes AST safety checks, and passes an automated FreeCAD headless test.
-* [ ] Tool reuse rate increases measurably across repeated tasks, reducing raw `execute_freecad_python` calls over time.
+* [x] New Python tools become callable inside the running FreeCAD session immediately after creation (zero restart).
+* [x] Every promoted tool includes JSON Schema metadata, passes AST safety checks, and passes an automated FreeCAD headless test.
+* [x] Tool reuse rate increases measurably across repeated tasks, reducing raw `execute_freecad_python` calls over time.
 
 ---
 
@@ -228,3 +228,10 @@ To sign off the complete refactoring, the system must pass four end-to-end bench
 2. **Sprint 2 (Modeling Core):** Implement Phase 2 native modeling MCP primitives + `freecad-live-workflow` and `freecad-native-modeling` skills. Run **E2E-1**.
 3. **Sprint 3 (QA, Export & Analysis):** Implement Phase 3 `audit_geometry`, verified exports, DFM highlighting, and native `FEM` wrappers + `freecad-qa-visual-review` and `freecad-analysis-dfm` skills. Run **E2E-2** and **E2E-3**.
 4. **Sprint 4 (Self-Evolving Ecosystem):** Implement Phase 4 `freecad_ai_tools/` registry, hot-reloader, AST safety gate, seed tools, and `freecad-tool-evolution` skill. Run **E2E-4**.
+
+### Local Sign-Off
+
+On 2026-12-04, `scripts/verify_local.sh` passed the complete local verification
+matrix: unit tests, Ruff, append-only ADR enforcement, headless native FreeCAD
+tests, all phase smoke harnesses, and E2E-1 through E2E-4. This sign-off uses local
+Flatpak/AppImage installations only; it does not require GitHub Actions.

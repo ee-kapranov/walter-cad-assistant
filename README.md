@@ -46,11 +46,13 @@ Read the binding architecture and acceptance specifications in [AGENTS.md](AGENT
 
 ```bash
 uv sync --extra dev
-.venv/bin/pytest -q tests/unit/
-.venv/bin/ruff check walter_bridge walter_mcp tests scripts
-python3 scripts/check_adr_append_only.py
-.githooks/pre-commit
+scripts/verify_local.sh
 ```
+
+The local verification command runs unit tests, lint, ADR immutability, all
+headless FreeCAD and `walter_tools` tests, every phase smoke harness, and the
+four end-to-end GUI benchmarks. It uses the local Flatpak/AppImage
+installations under Xvfb and does not invoke or require GitHub Actions.
 
 The installed Flatpak FreeCAD does not embed pytest. Provision ignored pure-Python
 test dependencies and run native headless tests with:
