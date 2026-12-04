@@ -19,6 +19,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0013](0013-verified-manufacturing-export-rpc.md)                | Verified Manufacturing Export RPC                                 | Accepted | 2026-12-03 | `walter_bridge`, `walter_mcp`, `tests`          |
 | [ADR-0014](0014-fdm-dfm-audit-and-live-highlighting.md)              | FDM DFM Audit and Live Highlighting RPC                            | Accepted | 2026-12-03 | `walter_bridge`, `walter_mcp`, `skills`, `tests` |
 | [ADR-0015](0015-native-fem-rpc-and-solver-lifecycle.md)              | Native FEM RPC and Solver Lifecycle                                | Accepted | 2026-12-03 | `walter_bridge`, `walter_mcp`, `tests`, `skills` |
+| [ADR-0016](0016-techdraw-and-semantic-snapshot-contract.md)          | Native TechDraw and Semantic Snapshot Contract                     | Accepted | 2026-12-04 | `walter_bridge`, `walter_mcp`, `tests`, `skills`, `docs` |
 
 ## Quick Rules
 

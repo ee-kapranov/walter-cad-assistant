@@ -22,6 +22,7 @@ _RETRY_SAFE_METHODS = {
     "get_selection",
     "capture_viewport",
     "audit_geometry",
+    "export_semantic_snapshot",
     "get_fem_capabilities",
 }
 

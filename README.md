@@ -21,6 +21,8 @@ the live FreeCAD viewport without opening a document transaction.
 Native static and modal FEM analyses now use Gmsh and CalculiX through one
 undoable transaction, with bounded solver processes, geometry preflight,
 structured engineering metrics, and optional streamed stress heatmaps.
+Native documentation now publishes deterministic semantic snapshots and creates
+linked three-view TechDraw pages with overall dimensions in the live document.
 Read the binding architecture and acceptance specifications in [AGENTS.md](AGENTS.md) and
 [docs/PLAN.md](docs/PLAN.md) before changing it.
 
@@ -68,6 +70,10 @@ timeout 180 xvfb-run -a \
 timeout 180 xvfb-run -a \
   /home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage \
   "$PWD/tests/gui/run_phase3_fem_smoke.py"
+
+timeout 180 xvfb-run -a \
+  /home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage \
+  "$PWD/tests/gui/run_phase3_documentation_smoke.py"
 ```
 
 The Phase 1 harness verifies 50 rapid native mutations, one-step Undo/Redo, modal
@@ -85,3 +91,6 @@ Undo stack.
 The FEM harness verifies bundled Gmsh/CalculiX capability, native static
 analysis, PNG heatmap capture, exact camera-pose and pre-existing visibility
 restoration, and one-step Undo/Redo of the complete analysis transaction.
+The documentation harness verifies byte-for-byte deterministic semantic
+snapshots, native three-view TechDraw output, linked overall dimensions, source
+camera/visibility preservation, and one-step Undo/Redo of the drawing.
