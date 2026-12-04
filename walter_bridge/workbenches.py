@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
+import math
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 from walter_bridge.inspector import object_summary
@@ -22,10 +28,25 @@ _WORKBENCHS = {
     },
     "sheetmetal": {
         "display_name": "SheetMetal",
-        "modules": ("SheetMetalCmd", "SheetMetalTools"),
+        "modules": (
+            "SheetMetalTools",
+            "SheetMetalBaseCmd",
+            "SheetMetalCmd",
+            "SheetMetalUnfoldCmd",
+        ),
         "guidance": "Install and enable the SheetMetal workbench, then restart FreeCAD once.",
     },
 }
+_EDGE_NAME = re.compile(r"^Edge([1-9][0-9]*)$")
+_FACE_NAME = re.compile(r"^Face([1-9][0-9]*)$")
+
+
+@dataclass(frozen=True)
+class _SheetMetalRuntime:
+    base: Any
+    bend: Any
+    unfold: Any
+    source_path: str | None
 
 
 def _module_available(name: str) -> bool:
@@ -35,16 +56,119 @@ def _module_available(name: str) -> bool:
         return False
 
 
+def _sheetmetal_paths() -> list[Path]:
+    candidates: set[Path] = set()
+    try:
+        import FreeCAD as app
+
+        candidates.add(Path(app.getUserAppDataDir()).resolve())
+    except (AttributeError, ImportError, OSError):
+        pass
+    candidates.add((Path.home() / ".local" / "share" / "FreeCAD").resolve())
+    candidates.add((Path.home() / ".local" / "share" / "freecad").resolve())
+    paths: set[Path] = set()
+    for root in candidates:
+        paths.update(
+            path
+            for pattern in (
+                "*/Mod/sheetmetal",
+                "Mod/sheetmetal",
+                "*/Mod/SheetMetal",
+                "Mod/SheetMetal",
+            )
+            for path in root.glob(pattern)
+            if path.is_dir()
+        )
+    return sorted(paths)
+
+
+def _import_sheetmetal_modules() -> tuple[dict[str, Any], list[dict[str, str]], str | None]:
+    modules: dict[str, Any] = {}
+    errors: list[dict[str, str]] = []
+    source_path: str | None = None
+    names = _WORKBENCHS["sheetmetal"]["modules"]
+    for path in _sheetmetal_paths():
+        if str(path) not in sys.path:
+            sys.path.insert(0, str(path))
+            source_path = str(path)
+        elif source_path is None:
+            source_path = str(path)
+        importlib.invalidate_caches()
+        loaded: dict[str, Any] = {}
+        for name in names:
+            try:
+                loaded[name] = importlib.import_module(name)
+            except (ImportError, AttributeError, OSError, RuntimeError) as exc:
+                errors.append({"module": name, "message": str(exc), "path": str(path)})
+        if all(name in loaded for name in names):
+            modules = loaded
+            break
+        if loaded:
+            modules = loaded
+    if not modules:
+        for name in names:
+            try:
+                modules[name] = importlib.import_module(name)
+            except (ImportError, AttributeError, OSError, RuntimeError) as exc:
+                errors.append({"module": name, "message": str(exc), "path": "sys.path"})
+    return modules, errors, source_path
+
+
+def _sheetmetal_runtime() -> tuple[_SheetMetalRuntime | None, dict[str, Any]]:
+    modules, errors, source_path = _import_sheetmetal_modules()
+    entry_points = {
+        "base_wall": ("SheetMetalBaseCmd", "SMBaseBend"),
+        "bend": ("SheetMetalCmd", "SMBendWall"),
+        "unfold": ("SheetMetalUnfoldCmd", "SMUnfold"),
+    }
+    missing_entry_points = [
+        f"{module_name}.{attribute}"
+        for module_name, attribute in entry_points.values()
+        if not hasattr(modules.get(module_name), attribute)
+    ]
+    found_modules = [
+        name for name in _WORKBENCHS["sheetmetal"]["modules"] if name in modules
+    ]
+    details = {
+        "display_name": "SheetMetal",
+        "modules": list(_WORKBENCHS["sheetmetal"]["modules"]),
+        "found_modules": found_modules,
+        "entry_points": {
+            operation: f"{module_name}.{attribute}"
+            for operation, (module_name, attribute) in entry_points.items()
+        },
+        "missing_entry_points": missing_entry_points,
+        "source_path": source_path,
+        "errors": errors,
+        "guidance": _WORKBENCHS["sheetmetal"]["guidance"],
+    }
+    if not found_modules:
+        details["status"] = "unavailable"
+    elif len(found_modules) != len(_WORKBENCHS["sheetmetal"]["modules"]) or missing_entry_points:
+        details["status"] = "unverified"
+    else:
+        details["status"] = "available"
+    if details["status"] != "available":
+        return None, details
+    return (
+        _SheetMetalRuntime(
+            base=modules["SheetMetalBaseCmd"].SMBaseBend,
+            bend=modules["SheetMetalCmd"].SMBendWall,
+            unfold=modules["SheetMetalUnfoldCmd"].SMUnfold,
+            source_path=source_path,
+        ),
+        details,
+    )
+
+
 def _capability(key: str) -> dict[str, Any]:
+    if key == "sheetmetal":
+        _runtime, capability = _sheetmetal_runtime()
+        return capability
     definition = _WORKBENCHS[key]
     modules = definition["modules"]
     found = [module for module in modules if _module_available(module)]
-    if len(found) == len(modules) and key == "assembly":
-        status = "available"
-    elif found and key == "sheetmetal":
-        status = "unverified"
-    else:
-        status = "unavailable"
+    status = "available" if len(found) == len(modules) and key == "assembly" else "unavailable"
     return {
         "status": status,
         "display_name": definition["display_name"],
@@ -89,6 +213,119 @@ def _object(document: Any, name: str) -> Any:
     if obj is None:
         raise WalterRpcError("INVALID_REQUEST", f"Object {name!r} was not found")
     return obj
+
+
+def _finite_number(
+    params: dict[str, Any],
+    key: str,
+    *,
+    default: float | None = None,
+    positive: bool = False,
+) -> float:
+    value = params.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise WalterRpcError("INVALID_REQUEST", f"{key} must be a number")
+    result = float(value)
+    if not math.isfinite(result) or (positive and result <= 0):
+        qualifier = "finite" if not positive else "finite and greater than zero"
+        raise WalterRpcError("INVALID_REQUEST", f"{key} must be {qualifier}")
+    return result
+
+
+def _optional_name(params: dict[str, Any], key: str) -> str | None:
+    value = params.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise WalterRpcError("INVALID_REQUEST", f"{key} must be a non-empty string")
+    return value.strip()
+
+
+def _require_property(obj: Any, property_name: str) -> None:
+    if property_name not in obj.PropertiesList:
+        raise WalterRpcError(
+            "WORKBENCH_UNAVAILABLE",
+            f"SheetMetal object {obj.Name!r} is missing property {property_name!r}",
+            data={"object_name": obj.Name, "property": property_name},
+        )
+
+
+def _assign_feature_value(obj: Any, property_name: str, value: float) -> None:
+    _require_property(obj, property_name)
+    try:
+        setattr(obj, property_name, value)
+    except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"SheetMetal property {property_name!r} rejected value {value!r}",
+            data={"object_name": obj.Name, "property": property_name, "value": value},
+        ) from exc
+
+
+def _set_sheetmetal_expression(obj: Any, property_name: str, expression: Any) -> None:
+    if expression is None:
+        return
+    if not isinstance(expression, str) or not expression.strip():
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"{property_name.lower()}_expression must be a non-empty string",
+        )
+    _require_property(obj, property_name)
+    try:
+        obj.setExpression(property_name, expression.strip())
+    except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Expression for SheetMetal property {property_name!r} is invalid",
+            data={"object_name": obj.Name, "property": property_name, "expression": expression},
+        ) from exc
+
+
+def _new_feature(document: Any, body: Any | None, object_name: str) -> Any:
+    if document.getObject(object_name) is not None:
+        raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} already exists")
+    if body is not None:
+        return body.newObject("PartDesign::FeaturePython", object_name)
+    return document.addObject("Part::FeaturePython", object_name)
+
+
+def _parent_body(obj: Any) -> Any | None:
+    parent = obj.getParentGeoFeatureGroup()
+    if parent is None or parent.TypeId != "PartDesign::Body":
+        return None
+    return parent
+
+
+def _require_valid_single_solid(document: Any, obj: Any) -> None:
+    document.recompute()
+    shape = getattr(obj, "Shape", None)
+    if shape is None or shape.isNull():
+        raise WalterRpcError(
+            "RECOMPUTE_FAILED",
+            f"SheetMetal object {obj.Name!r} produced no shape",
+            data={"object_name": obj.Name},
+        )
+    if len(shape.Solids) != 1 or not shape.isValid():
+        raise WalterRpcError(
+            "RECOMPUTE_FAILED",
+            f"SheetMetal object {obj.Name!r} must produce one valid solid",
+            data={
+                "object_name": obj.Name,
+                "solid_count": len(shape.Solids),
+                "valid": bool(shape.isValid()),
+            },
+        )
+
+
+def _require_sheetmetal_runtime() -> _SheetMetalRuntime:
+    runtime, capability = _sheetmetal_runtime()
+    if runtime is None:
+        raise WalterRpcError(
+            "WORKBENCH_UNAVAILABLE",
+            "The native SheetMetal API is not available or was not verified",
+            data={"workbench": "sheetmetal", "capability": capability},
+        )
+    return runtime
 
 
 def create_assembly(document: Any, params: dict[str, Any]) -> dict[str, Any]:
@@ -240,34 +477,152 @@ def add_assembly_joint(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _sheetmetal_unavailable(operation: str) -> None:
-    capability = _capability("sheetmetal")
-    raise WalterRpcError(
-        "WORKBENCH_UNAVAILABLE",
-        f"SheetMetal operation {operation!r} is not available in this FreeCAD session",
-        data={
-            "workbench": "sheetmetal",
-            "operation": operation,
-            "capability": capability,
-        },
-    )
-
-
 def add_sheetmetal_base_wall(
     document: Any, params: dict[str, Any]
 ) -> dict[str, Any]:
-    del document, params
-    _sheetmetal_unavailable("base_wall")
+    runtime = _require_sheetmetal_runtime()
+    body = _object(document, _name(params, "body_name"))
+    if body.TypeId != "PartDesign::Body":
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Object {body.Name!r} is not a PartDesign Body",
+            data={"object_type": body.TypeId},
+        )
+    sketch = _object(document, _name(params, "sketch_name"))
+    if sketch.TypeId != "Sketcher::SketchObject":
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Object {sketch.Name!r} is not a native Sketch",
+            data={"object_type": sketch.TypeId},
+        )
+    if _parent_body(sketch) is not body:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Sketch {sketch.Name!r} must belong to Body {body.Name!r}",
+            data={"body_name": body.Name, "sketch_name": sketch.Name},
+        )
+    feature = _new_feature(
+        document,
+        body,
+        _name(params, "object_name", "BaseWall"),
+    )
+    feature.Label = _optional_name(params, "label") or feature.Name
+    runtime.base(feature, sketch)
+    _assign_feature_value(
+        feature,
+        "Thickness",
+        _finite_number(params, "thickness", positive=True),
+    )
+    _assign_feature_value(
+        feature,
+        "Radius",
+        _finite_number(params, "radius", default=1.0, positive=True),
+    )
+    _assign_feature_value(
+        feature,
+        "Length",
+        _finite_number(params, "length", default=100.0, positive=True),
+    )
+    _set_sheetmetal_expression(feature, "Thickness", params.get("thickness_expression"))
+    _set_sheetmetal_expression(feature, "Radius", params.get("radius_expression"))
+    _set_sheetmetal_expression(feature, "Length", params.get("length_expression"))
+    body.Tip = feature
+    _require_valid_single_solid(document, feature)
+    return {
+        "object": object_summary(feature, include_visibility=False),
+        "body": object_summary(body, include_visibility=False),
+        "sketch": object_summary(sketch, include_visibility=False),
+        "source_operation": "base_wall",
+    }
 
 
 def add_sheetmetal_bend(document: Any, params: dict[str, Any]) -> dict[str, Any]:
-    del document, params
-    _sheetmetal_unavailable("bend")
+    runtime = _require_sheetmetal_runtime()
+    base = _object(document, _name(params, "base_name"))
+    body = _parent_body(base)
+    if body is None:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Base object {base.Name!r} must belong to a PartDesign Body",
+            data={"base_name": base.Name},
+        )
+    sub_element = _name(params, "sub_element")
+    if _EDGE_NAME.fullmatch(sub_element) is None:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "sub_element must identify an edge such as Edge4",
+            data={"sub_element": sub_element},
+        )
+    try:
+        base.Shape.getElement(sub_element)
+    except (AttributeError, IndexError, ValueError, RuntimeError) as exc:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Edge {sub_element!r} was not found on {base.Name!r}",
+            data={"base_name": base.Name, "sub_element": sub_element},
+        ) from exc
+    feature = _new_feature(document, body, _name(params, "object_name", "Bend"))
+    feature.Label = _optional_name(params, "label") or feature.Name
+    runtime.bend(feature, base, [sub_element])
+    _assign_feature_value(feature, "radius", _finite_number(params, "radius", positive=True))
+    _assign_feature_value(feature, "angle", _finite_number(params, "angle"))
+    _assign_feature_value(
+        feature,
+        "length",
+        _finite_number(params, "length", default=10.0, positive=True),
+    )
+    _set_sheetmetal_expression(feature, "radius", params.get("radius_expression"))
+    _set_sheetmetal_expression(feature, "angle", params.get("angle_expression"))
+    _set_sheetmetal_expression(feature, "length", params.get("length_expression"))
+    body.Tip = feature
+    _require_valid_single_solid(document, feature)
+    return {
+        "object": object_summary(feature, include_visibility=False),
+        "body": object_summary(body, include_visibility=False),
+        "base": object_summary(base, include_visibility=False),
+        "sub_element": sub_element,
+        "source_operation": "bend",
+    }
 
 
 def unfold_sheetmetal(document: Any, params: dict[str, Any]) -> dict[str, Any]:
-    del document, params
-    _sheetmetal_unavailable("unfold")
+    runtime = _require_sheetmetal_runtime()
+    source = _object(document, _name(params, "object_name"))
+    sub_element = _name(params, "face_sub_element")
+    if _FACE_NAME.fullmatch(sub_element) is None:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "face_sub_element must identify a face such as Face6",
+            data={"face_sub_element": sub_element},
+        )
+    try:
+        face = source.Shape.getElement(sub_element)
+    except (AttributeError, IndexError, ValueError, RuntimeError) as exc:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Face {sub_element!r} was not found on {source.Name!r}",
+            data={"object_name": source.Name, "face_sub_element": sub_element},
+        ) from exc
+    if getattr(getattr(face, "Surface", None), "TypeId", None) != "Part::GeomPlane":
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Face {sub_element!r} is not planar",
+            data={"object_name": source.Name, "face_sub_element": sub_element},
+        )
+    feature = _new_feature(
+        document,
+        None,
+        _optional_name(params, "unfold_object_name") or f"{source.Name}Unfold",
+    )
+    feature.Label = _optional_name(params, "label") or f"{source.Label} Unfold"
+    runtime.unfold(feature, source, [sub_element])
+    _require_valid_single_solid(document, feature)
+    return {
+        "object": object_summary(feature, include_visibility=False),
+        "source": object_summary(source, include_visibility=False),
+        "face_sub_element": sub_element,
+        "source_operation": "unfold",
+    }
 
 
 WORKBENCH_WRITE_METHODS: dict[str, Any] = {

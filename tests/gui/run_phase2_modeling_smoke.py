@@ -424,6 +424,96 @@ def run_smoke() -> None:
         capabilities = rpc(client, "get_workbench_capabilities", {})
         geometry_audit = False
         geometry_audit_read_only = False
+        sheetmetal_verified = False
+        if capabilities["workbenches"]["sheetmetal"]["status"] == "available":
+            _sheet_body, revision = write(
+                client,
+                revision,
+                "create_body",
+                {"body_name": "SheetBody", "label": "Sheet Metal Body"},
+            )
+            _sheet_sketch, revision = write(
+                client,
+                revision,
+                "create_sketch",
+                {
+                    "body_name": "SheetBody",
+                    "object_name": "SheetSketch",
+                    "support_name": "XY_Plane",
+                },
+            )
+            constrained, revision = write(
+                client,
+                revision,
+                "add_sketch_geometry_and_constraints",
+                {
+                    "object_name": "SheetSketch",
+                    "geometry": rectangle_geometry(),
+                    "constraints": rectangle_constraints(),
+                },
+            )
+            if not constrained["sketch"]["fully_constrained"]:
+                raise AssertionError("SheetMetal base sketch is not fully constrained")
+            _base_wall, revision = write(
+                client,
+                revision,
+                "add_sheetmetal_base_wall",
+                {
+                    "body_name": "SheetBody",
+                    "sketch_name": "SheetSketch",
+                    "thickness": 1,
+                    "object_name": "BaseWall",
+                },
+            )
+            _bend, revision = write(
+                client,
+                revision,
+                "add_sheetmetal_bend",
+                {
+                    "base_name": "BaseWall",
+                    "sub_element": "Edge1",
+                    "angle": 90,
+                    "radius": 1,
+                    "length": 20,
+                    "object_name": "Bend",
+                },
+            )
+            if (
+                document.SheetBody.Tip is not document.Bend
+                or len(document.SheetBody.Shape.Solids) != 1
+                or not document.SheetBody.Shape.isValid()
+            ):
+                raise AssertionError("Live SheetMetal bend is not one valid native solid")
+            Gui.runCommand("Std_Undo")
+            Gui.updateGui()
+            if (
+                document.getObject("Bend") is not None
+                or document.SheetBody.Tip is not document.BaseWall
+            ):
+                raise AssertionError("One Undo did not roll back the live SheetMetal bend")
+            Gui.runCommand("Std_Redo")
+            Gui.updateGui()
+            if document.getObject("Bend") is None or document.SheetBody.Tip is not document.Bend:
+                raise AssertionError("Redo did not restore the live SheetMetal bend")
+            post_sheetmetal = rpc(client, "inspect_document", {"doc_name": document.Name})
+            revision = int(post_sheetmetal["state_revision"])
+            _unfold, revision = write(
+                client,
+                revision,
+                "unfold_sheetmetal",
+                {
+                    "object_name": "Bend",
+                    "face_sub_element": "Face5",
+                    "unfold_object_name": "FlatPattern",
+                },
+            )
+            sheetmetal_verified = (
+                document.FlatPattern.TypeId == "Part::FeaturePython"
+                and len(document.FlatPattern.Shape.Solids) == 1
+                and document.FlatPattern.Shape.isValid()
+            )
+            if not sheetmetal_verified:
+                raise AssertionError("Live SheetMetal unfold did not create a valid native flat")
         if capabilities["workbenches"]["assembly"]["status"] == "available":
             _second, revision = write(
                 client,
@@ -529,6 +619,7 @@ def run_smoke() -> None:
                 "four_hole_pattern": holes["center_count"] == 4,
                 "assembly_capability": capabilities["workbenches"]["assembly"]["status"],
                 "sheetmetal_capability": capabilities["workbenches"]["sheetmetal"]["status"],
+                "sheetmetal_verified": sheetmetal_verified,
                 "one_solid": len(document.Body.Shape.Solids) == 1,
                 "valid_bop": document.Body.Shape.isValid(),
                 "geometry_audit": geometry_audit,

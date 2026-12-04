@@ -917,7 +917,8 @@ def test_countersunk_pattern_and_capability_contract(
     build_bracket(model)
     capabilities = bridge.execute("get_workbench_capabilities", {})
 
-    assert capabilities["workbenches"]["sheetmetal"]["status"] == "unavailable"
+    sheetmetal = capabilities["workbenches"]["sheetmetal"]
+    assert sheetmetal["status"] in {"available", "unavailable", "unverified"}
 
     model.call(
         "create_varset",
@@ -974,17 +975,185 @@ def test_countersunk_pattern_and_capability_contract(
     assert document.Body.Shape.isValid()
     assert float(document.Body.Shape.Volume) < before_volume
 
-    revision = model.revision
-    with pytest.raises(WalterRpcError) as rejected:
-        bridge.execute(
-            "add_sheetmetal_base_wall",
+    if sheetmetal["status"] != "available":
+        revision = model.revision
+        with pytest.raises(WalterRpcError) as rejected:
+            bridge.execute(
+                "add_sheetmetal_base_wall",
+                {
+                    "expected_revision": revision,
+                    "body_name": "Body",
+                    "sketch_name": "BaseSketch",
+                    "thickness": 1,
+                },
+            )
+        assert rejected.value.error_code == "WORKBENCH_UNAVAILABLE"
+        assert rejected.value.data["capability"]["status"] == sheetmetal["status"]
+        assert bridge.revisions.revision(document) == revision
+
+
+def test_native_sheetmetal_base_bend_unfold_and_verified_export(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    capability = bridge.execute("get_workbench_capabilities", {})["workbenches"][
+        "sheetmetal"
+    ]
+    if capability["status"] != "available":
+        pytest.skip(f"SheetMetal is {capability['status']}")
+
+    model = Model(bridge)
+    model.call(
+        "create_body",
+        {"body_name": "SheetBody", "label": "Sheet Metal Body"},
+    )
+    model.call(
+        "create_varset",
+        {
+            "varset_name": "SheetParameters",
+            "parameters": [
+                {"name": "Thickness", "type": "length", "value": 1},
+                {"name": "WallLength", "type": "length", "value": 20},
+                {"name": "BendRadius", "type": "length", "value": 1},
+                {"name": "BendAngle", "type": "angle", "value": 90},
+            ],
+        },
+    )
+    model.call(
+        "create_sketch",
+        {
+            "body_name": "SheetBody",
+            "object_name": "SheetSketch",
+            "support_name": "XY_Plane",
+        },
+    )
+    model.call(
+        "add_sketch_geometry_and_constraints",
+        {
+            "object_name": "SheetSketch",
+            "geometry": rectangle_geometry(20, 10),
+            "constraints": rectangle_constraints(20, 10, expressions=False),
+        },
+    )
+    base = model.call(
+        "add_sheetmetal_base_wall",
+        {
+            "body_name": "SheetBody",
+            "sketch_name": "SheetSketch",
+            "thickness": 1,
+            "thickness_expression": "SheetParameters.Thickness",
+            "length": 50,
+            "radius": 1,
+            "radius_expression": "SheetParameters.BendRadius",
+            "object_name": "BaseWall",
+            "label": "Native Base Wall",
+        },
+    )
+
+    assert base["source_operation"] == "base_wall"
+    assert document.BaseWall.TypeId == "PartDesign::FeaturePython"
+    assert document.BaseWall.Proxy.__class__.__name__ == "SMBaseBend"
+    assert ("Thickness", "SheetParameters.Thickness") in document.BaseWall.ExpressionEngine
+    assert len(document.BaseWall.Shape.Solids) == 1
+    assert document.BaseWall.Shape.isValid()
+
+    bend = model.call(
+        "add_sheetmetal_bend",
+        {
+            "base_name": "BaseWall",
+            "sub_element": "Edge1",
+            "angle": 90,
+            "angle_expression": "SheetParameters.BendAngle",
+            "radius": 1,
+            "radius_expression": "SheetParameters.BendRadius",
+            "length": 20,
+            "length_expression": "SheetParameters.WallLength",
+            "object_name": "Bend",
+            "label": "Native Bend",
+        },
+    )
+
+    assert bend["source_operation"] == "bend"
+    assert document.Bend.Proxy.__class__.__name__ == "SMBendWall"
+    assert ("angle", "SheetParameters.BendAngle") in document.Bend.ExpressionEngine
+    assert ("radius", "SheetParameters.BendRadius") in document.Bend.ExpressionEngine
+    assert ("length", "SheetParameters.WallLength") in document.Bend.ExpressionEngine
+    assert document.SheetBody.Tip is document.Bend
+    assert len(document.SheetBody.Shape.Solids) == 1
+    assert document.SheetBody.Shape.isValid()
+
+    model.call(
+        "set_parameter",
+        {
+            "container_name": "SheetParameters",
+            "parameter_name": "Thickness",
+            "value": 1.2,
+        },
+    )
+    assert document.BaseWall.Thickness.Value == pytest.approx(1.2)
+    assert document.SheetBody.Shape.isValid()
+
+    unfold = model.call(
+        "unfold_sheetmetal",
+        {
+            "object_name": "Bend",
+            "face_sub_element": "Face5",
+            "unfold_object_name": "FlatPattern",
+            "label": "Verified Flat Pattern",
+        },
+    )
+
+    assert unfold["source_operation"] == "unfold"
+    assert document.FlatPattern.TypeId == "Part::FeaturePython"
+    assert document.FlatPattern.Proxy.__class__.__name__ == "SMUnfold"
+    assert document.FlatPattern.baseObject[0] is document.SheetBody
+    assert list(document.FlatPattern.baseObject[1]) == ["Bend.Face5"]
+    assert len(document.FlatPattern.Shape.Solids) == 1
+    assert document.FlatPattern.Shape.isValid()
+    assert document.FlatPattern.Shape.Volume == pytest.approx(document.Bend.Shape.Volume)
+
+    planar_faces = [
+        (index, face)
+        for index, face in enumerate(document.FlatPattern.Shape.Faces, start=1)
+        if face.Surface.TypeId == "Part::GeomPlane"
+        and abs(float(face.normalAt(0, 0).z)) > 0.999
+    ]
+    export_face_index, _export_face = max(
+        planar_faces,
+        key=lambda item: float(item[1].Area),
+    )
+    with tempfile.TemporaryDirectory(prefix="walter-sheetmetal-") as directory:
+        output_path = f"{directory}/flat-pattern.dxf"
+        exported = bridge.execute(
+            "export_manufacturing",
             {
-                "expected_revision": revision,
-                "body_name": "Body",
-                "sketch_name": "BaseSketch",
-                "thickness": 1,
+                "format": "dxf",
+                "object_names": ["FlatPattern"],
+                "face_sub_element": f"Face{export_face_index}",
+                "output_path": output_path,
+                "dimensional_tolerance": 0.005,
             },
         )
-    assert rejected.value.error_code == "WORKBENCH_UNAVAILABLE"
-    assert rejected.value.data["capability"]["status"] == "unavailable"
-    assert bridge.revisions.revision(document) == revision
+        assert exported["verified"] is True
+        assert exported["verification"]["scale"] == 1.0
+        assert exported["verification"]["max_bounding_box_delta"] <= 0.005
+
+    names_before = {obj.Name for obj in document.Objects}
+    revision_before = model.revision
+    tip_before = document.SheetBody.Tip
+    with pytest.raises(WalterRpcError):
+        bridge.execute(
+            "add_sheetmetal_bend",
+            {
+                "expected_revision": revision_before,
+                "base_name": "Bend",
+                "sub_element": "Edge1",
+                "angle": 90,
+                "radius": 1,
+                "angle_expression": "MissingParameters.Angle",
+                "object_name": "BrokenBend",
+            },
+        )
+    assert {obj.Name for obj in document.Objects} == names_before
+    assert document.SheetBody.Tip is tip_before
+    assert bridge.revisions.revision(document) == revision_before

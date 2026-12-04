@@ -355,6 +355,14 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "thickness",
         "expected_revision",
     ]
+    assert "thickness_expression" in tools["add_sheetmetal_base_wall"].input_schema[
+        "properties"
+    ]
+    assert tools["unfold_sheetmetal"].input_schema["required"] == [
+        "object_name",
+        "face_sub_element",
+        "expected_revision",
+    ]
     assert tools["execute_freecad_python"].input_schema["required"] == [
         "code",
         "reason",

@@ -946,7 +946,13 @@ def add_sheetmetal_base_wall(
     sketch_name: str,
     thickness: Annotated[float, Field(gt=0)],
     expected_revision: Annotated[int, Field(ge=0)],
+    radius: Annotated[float, Field(gt=0)] = 1.0,
+    length: Annotated[float, Field(gt=0)] = 100.0,
+    thickness_expression: str | None = None,
+    radius_expression: str | None = None,
+    length_expression: str | None = None,
     object_name: str = "BaseWall",
+    label: str | None = None,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
     """Create a native SheetMetal base wall when the installed workbench is verified."""
@@ -957,7 +963,13 @@ def add_sheetmetal_base_wall(
             body_name=body_name,
             sketch_name=sketch_name,
             thickness=thickness,
+            radius=radius,
+            length=length,
+            thickness_expression=thickness_expression,
+            radius_expression=radius_expression,
+            length_expression=length_expression,
             object_name=object_name,
+            label=label,
             doc_name=doc_name,
         ),
     )
@@ -970,7 +982,12 @@ def add_sheetmetal_bend(
     angle: float,
     radius: Annotated[float, Field(gt=0)],
     expected_revision: Annotated[int, Field(ge=0)],
+    length: Annotated[float, Field(gt=0)] = 10.0,
+    angle_expression: str | None = None,
+    radius_expression: str | None = None,
+    length_expression: str | None = None,
     object_name: str = "Bend",
+    label: str | None = None,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
     """Create a native SheetMetal bend when the installed workbench is verified."""
@@ -982,7 +999,12 @@ def add_sheetmetal_bend(
             sub_element=sub_element,
             angle=angle,
             radius=radius,
+            length=length,
+            angle_expression=angle_expression,
+            radius_expression=radius_expression,
+            length_expression=length_expression,
             object_name=object_name,
+            label=label,
             doc_name=doc_name,
         ),
     )
@@ -991,7 +1013,10 @@ def add_sheetmetal_bend(
 @server.tool()
 def unfold_sheetmetal(
     object_name: str,
+    face_sub_element: str,
     expected_revision: Annotated[int, Field(ge=0)],
+    unfold_object_name: str | None = None,
+    label: str | None = None,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
     """Create a native SheetMetal unfold when the installed workbench is verified."""
@@ -1000,6 +1025,9 @@ def unfold_sheetmetal(
         _params(
             expected_revision=expected_revision,
             object_name=object_name,
+            face_sub_element=face_sub_element,
+            unfold_object_name=unfold_object_name,
+            label=label,
             doc_name=doc_name,
         ),
     )
