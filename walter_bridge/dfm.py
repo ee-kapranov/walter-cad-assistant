@@ -17,6 +17,7 @@ DEFAULT_MIN_BEND_FEATURE_CLEARANCE = 1.0
 DEFAULT_MIN_K_FACTOR = 0.0
 DEFAULT_MAX_K_FACTOR = 1.0
 DEFAULT_MIN_INTERNAL_CORNER_RADIUS = 1.0
+DEFAULT_MAX_TOOL_REACH = 50.0
 _PLANAR_FACE_TYPE = "Part::GeomPlane"
 _CYLINDER_FACE_TYPE = "Part::GeomCylinder"
 _LINE_CURVE_TYPE = "Part::GeomLine"
@@ -623,14 +624,82 @@ def _cnc_fillet_corner_violations(
     return violations
 
 
+def _cnc_reach_violations(
+    object_name: str,
+    shape: Any,
+    maximum: float,
+) -> list[dict[str, Any]]:
+    violations: list[dict[str, Any]] = []
+    box = shape.BoundBox
+    top_z = float(box.ZMax)
+    probe = _probe_distance(shape)
+    for index, face, normal in _planar_faces(shape):
+        if float(normal.z) < _VERTICAL_AXIS_TOLERANCE:
+            continue
+        point = getattr(face, "CenterOfMass", None)
+        if point is None:
+            continue
+        floor_z = float(point.z)
+        depth = top_z - floor_z
+        if not math.isfinite(depth) or depth <= probe:
+            continue
+        ray_steps = max(2, math.ceil(depth / max(probe * 20.0, 0.1)))
+        obstruction_z: float | None = None
+        for step in range(1, ray_steps + 1):
+            sample = point + type(point)(0.0, 0.0, depth * step / ray_steps)
+            if shape.isInside(sample, _DISTANCE_EPSILON, True):
+                obstruction_z = float(sample.z)
+                break
+        sub_element = f"Face{index}"
+        if obstruction_z is not None:
+            clearance = obstruction_z - floor_z
+            violations.append(
+                {
+                    "code": "TOOL_AXIS_OBSTRUCTION",
+                    "object_name": object_name,
+                    "sub_elements": [sub_element],
+                    "measured": clearance,
+                    "threshold": 0.0,
+                    "unit": "mm",
+                    "tool_axis": [0.0, 0.0, 1.0],
+                    "message": (
+                        f"Upward-facing internal floor {sub_element} is obstructed "
+                        f"after {clearance:g} mm along global +Z."
+                    ),
+                }
+            )
+        if maximum > 0 and depth > maximum:
+            violations.append(
+                {
+                    "code": "MAX_TOOL_REACH",
+                    "object_name": object_name,
+                    "sub_elements": [sub_element],
+                    "measured": depth,
+                    "threshold": maximum,
+                    "unit": "mm",
+                    "tool_axis": [0.0, 0.0, 1.0],
+                    "message": (
+                        f"Upward-facing internal floor {sub_element} requires "
+                        f"{depth:g} mm of global +Z tool reach, above the "
+                        f"{maximum:g} mm maximum."
+                    ),
+                }
+            )
+    return violations
+
+
 def _cnc_violations(
     shapes: list[tuple[Any, Any]],
     minimum: float,
+    maximum_reach: float,
 ) -> list[dict[str, Any]]:
     violations: list[dict[str, Any]] = []
     for obj, shape in shapes:
         violations.extend(_cnc_sharp_corner_violations(obj.Name, shape, minimum))
         violations.extend(_cnc_fillet_corner_violations(obj.Name, shape, minimum))
+        violations.extend(
+            _cnc_reach_violations(obj.Name, shape, maximum_reach),
+        )
     return violations
 
 
@@ -848,9 +917,16 @@ def audit_dfm(
             DEFAULT_MIN_INTERNAL_CORNER_RADIUS,
             allow_zero=True,
         )
-        violations.extend(_cnc_violations(shapes, minimum))
+        maximum_reach = _finite_number(
+            params,
+            "max_tool_reach",
+            DEFAULT_MAX_TOOL_REACH,
+            allow_zero=True,
+        )
+        violations.extend(_cnc_violations(shapes, minimum, maximum_reach))
         rules = {
             "min_internal_corner_radius": minimum,
+            "max_tool_reach": maximum_reach,
             "interference_threshold": geometry_audit["interference_threshold"],
         }
         scope_limitations = _cnc_scope_limitations(shapes)

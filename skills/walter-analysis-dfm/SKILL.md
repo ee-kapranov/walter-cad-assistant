@@ -11,8 +11,9 @@ description: Run native FEM, FDM, SheetMetal, or CNC DFM checks, structural stre
    planar-face wall distances and planar downward overhangs. SheetMetal checks
    native bend radius, K-factor, and bend-to-feature clearance. CNC checks
    Z-accessible concave vertical corner radii on sharp planar `EdgeN` topology
-   and partial cylindrical `FaceN` fillets. Every process includes collision
-   findings from `audit_geometry`.
+   and partial cylindrical `FaceN` fillets, then screens upward-facing internal
+   floors for `max_tool_reach` and global +Z obstruction. Every process
+   includes collision findings from `audit_geometry`.
 4. Treat `scope_limitations` as explicit uncertainty. A non-planar face outside the current rule scope is not evidence that the part passes.
 5. Use `highlight: true` only when live exact-sub-element feedback is useful. It adds native FreeCAD selections without opening an Undo transaction or changing the model, camera, or visibility.
 6. Repair a violation with a native parametric edit, re-inspect the live DAG, and rerun `audit_dfm`; never overwrite a human edit merely to satisfy a threshold.
@@ -24,9 +25,10 @@ description: Run native FEM, FDM, SheetMetal, or CNC DFM checks, structural stre
     and explicit output path. Require the native STEP, 3MF, STL, or face-normal
     DXF round-trip verification result before reporting success; do not describe
     an unverified file as ready to manufacture.
-12. Keep CNC claims within the native radius rule scope. Do not infer cutter
-    reach, depth, holder/fixture collision, undercuts, setup count, or arbitrary
-    curved-surface accessibility from `MIN_INTERNAL_CORNER_RADIUS`.
+12. Keep CNC claims within the native radius and center-line global +Z reach
+    screen. Do not infer full cutter/holder/fixture swept collision, setup
+    count, arbitrary tool orientation, or complete curved-surface accessibility
+    from these findings.
 
 This skill does not define revision handling, geometry construction, visual QA
 framing, TechDraw, semantic snapshots, or tool-registry promotion.

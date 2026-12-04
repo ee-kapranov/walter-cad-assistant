@@ -26,6 +26,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0020](0020-native-sheetmetal-workflow-and-unfold-contract.md)   | Native SheetMetal Workflow and Unfold Contract                       | Accepted | 2026-12-04 | `walter_bridge`, `walter_mcp`, `tests`, `docs`          |
 | [ADR-0021](0021-sheetmetal-dfm-rule-contract.md)                      | SheetMetal DFM Rule Contract                                         | Accepted | 2026-12-04 | `walter_bridge`, `walter_mcp`, `tests`, `docs`          |
 | [ADR-0022](0022-cnc-internal-corner-dfm-contract.md)                  | CNC Internal-Corner DFM Contract                                     | Accepted | 2026-12-04 | `walter_bridge`, `walter_mcp`, `tests`, `skills`, `docs` |
+| [ADR-0023](0023-cnc-z-axis-tool-reach-contract.md)                     | CNC Z-Axis Tool-Reach Contract                                       | Accepted | 2026-12-04 | `walter_bridge`, `walter_mcp`, `tests`, `skills`, `docs` |
 
 ## Quick Rules
 

@@ -358,6 +358,7 @@ def audit_dfm(
         float,
         Field(ge=0, allow_inf_nan=False),
     ] = 1.0,
+    max_tool_reach: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 50.0,
     interference_threshold: Annotated[
         float,
         Field(ge=0, allow_inf_nan=False),
@@ -379,6 +380,7 @@ def audit_dfm(
         },
         "cnc": {
             "min_internal_corner_radius": min_internal_corner_radius,
+            "max_tool_reach": max_tool_reach,
         },
     }[process]
     return client.call(

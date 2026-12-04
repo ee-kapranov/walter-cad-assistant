@@ -207,6 +207,35 @@ class FakeCncDocument(FakeDocument):
         self.Objects = [self.obj]
 
 
+class FakeReachFace(FakeFace):
+    def __init__(self, z: float) -> None:
+        super().__init__(FakeVector(0.0, 0.0, 1.0))
+        self.CenterOfMass = FakeVector(5.0, 5.0, z)
+
+
+class FakeReachShape(FakeShape):
+    def __init__(self, floor_z: float, obstruction_z: float | None = None) -> None:
+        super().__init__()
+        self.BoundBox.ZMax = 20.0
+        self.BoundBox.ZLength = 20.0
+        self.Faces = [FakeReachFace(floor_z)]
+        self.obstruction_z = obstruction_z
+
+    def isInside(
+        self,
+        point: FakeVector,
+        _tolerance: float,
+        _strict: bool,
+    ) -> bool:
+        return self.obstruction_z is not None and point.z >= self.obstruction_z
+
+
+class FakeReachDocument(FakeDocument):
+    def __init__(self, floor_z: float, obstruction_z: float | None = None) -> None:
+        super().__init__()
+        self.obj.Shape = FakeReachShape(floor_z, obstruction_z)
+
+
 def test_audit_dfm_reports_planar_wall_overhang_and_highlights_exact_faces() -> None:
     document = FakeDocument()
     gui = SimpleNamespace(Selection=FakeSelection())
@@ -440,6 +469,60 @@ def test_audit_cnc_dfm_classifies_partial_concave_cylinders_only(
         assert result["violations"][0]["sub_elements"] == ["Face1"]
         assert result["violations"][0]["measured"] == 0.5
         assert result["violations"][0]["corner_type"] == "filleted_cylindrical"
+
+
+def test_audit_cnc_dfm_reports_tool_reach_and_axis_obstruction() -> None:
+    document = FakeReachDocument(4.0, obstruction_z=8.0)
+    gui = SimpleNamespace(Selection=FakeSelection())
+
+    result = audit_dfm(
+        gui,
+        document,
+        9,
+        {
+            "process": "cnc",
+            "object_names": ["ThinBox"],
+            "min_internal_corner_radius": 0,
+            "max_tool_reach": 12.0,
+            "highlight": True,
+        },
+    )
+
+    assert result["rules"] == {
+        "min_internal_corner_radius": 0.0,
+        "max_tool_reach": 12.0,
+        "interference_threshold": 0.05,
+    }
+    assert [
+        (item["code"], item["sub_elements"], item["tool_axis"])
+        for item in result["violations"]
+    ] == [
+        ("MAX_TOOL_REACH", ["Face1"], [0.0, 0.0, 1.0]),
+        ("TOOL_AXIS_OBSTRUCTION", ["Face1"], [0.0, 0.0, 1.0]),
+    ]
+    assert result["violations"][0]["measured"] == 16.0
+    assert result["violations"][1]["measured"] == pytest.approx(4.0, abs=0.5)
+    assert result["highlighted"] == [
+        {
+            "doc_name": "DfmDocument",
+            "object_name": "ThinBox",
+            "sub_element": "Face1",
+        }
+    ]
+
+
+def test_audit_cnc_dfm_rejects_negative_tool_reach() -> None:
+    with pytest.raises(WalterRpcError, match="max_tool_reach"):
+        audit_dfm(
+            None,
+            FakeReachDocument(10.0),
+            0,
+            {
+                "process": "cnc",
+                "object_names": ["ThinBox"],
+                "max_tool_reach": -1.0,
+            },
+        )
 
 
 def test_audit_dfm_propagates_collision_findings(

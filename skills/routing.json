@@ -64,6 +64,7 @@
       "triggers": [
         "fdm dfm",
         "cnc dfm",
+        "tool reach",
         "thin wall",
         "overhang",
         "static fem",
@@ -150,7 +151,7 @@
       ]
     },
     {
-      "prompt": "Review the part for FDM DFM or CNC DFM, including thin walls, overhangs, and internal corners.",
+      "prompt": "Review the part for FDM DFM or CNC DFM, including thin walls, overhangs, tool reach, and internal corners.",
       "expected": [
         "walter-analysis-dfm"
       ]
