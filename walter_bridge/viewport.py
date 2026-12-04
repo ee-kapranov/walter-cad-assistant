@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -28,6 +29,74 @@ _CAMERA_FIELDS = (
     "height",
     "heightAngle",
 )
+
+
+def _normalize_clip_plane(value: Any) -> dict[str, list[float]]:
+    if not isinstance(value, dict) or set(value) != {"point", "normal"}:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "clip_plane must contain exactly point and normal",
+        )
+
+    def vector(name: str) -> list[float]:
+        raw = value[name]
+        if (
+            not isinstance(raw, (list, tuple))
+            or len(raw) != 3
+            or any(
+                isinstance(item, bool)
+                or not isinstance(item, (int, float))
+                or not math.isfinite(item)
+                for item in raw
+            )
+        ):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"clip_plane.{name} must contain three finite numbers",
+            )
+        return [float(item) for item in raw]
+
+    point = vector("point")
+    normal = vector("normal")
+    magnitude = math.hypot(*normal)
+    if magnitude <= 1e-12:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "clip_plane.normal must not be a zero vector",
+        )
+    return {
+        "point": point,
+        "normal": [component / magnitude for component in normal],
+    }
+
+
+def _enable_clip_plane(view: Any, clip_plane: dict[str, list[float]]) -> None:
+    try:
+        import FreeCAD as App
+
+        view.toggleClippingPlane(
+            1,
+            False,
+            True,
+            App.Placement(
+                App.Vector(*clip_plane["point"]),
+                App.Rotation(
+                    App.Vector(0.0, 0.0, 1.0),
+                    App.Vector(*clip_plane["normal"]),
+                ),
+            ),
+        )
+    except (AttributeError, ImportError, RuntimeError, TypeError) as exc:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "Temporary viewport clipping is unavailable in this FreeCAD runtime",
+        ) from exc
+    if not bool(view.hasClippingPlane()):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "FreeCAD did not activate the requested clipping plane",
+        )
+    view.redraw()
 
 
 def _snapshot_camera(view: Any) -> dict[str, Any]:
@@ -96,11 +165,9 @@ def capture_viewport(
     resolution: Any = None,
 ) -> dict[str, Any]:
     """Capture PNGs while restoring the user's camera and visual state."""
-    if clip_plane is not None:
-        raise WalterRpcError(
-            "INVALID_REQUEST",
-            "Cross-section clipping is reserved for a later Sprint 1 extension",
-        )
+    normalized_clip_plane = (
+        None if clip_plane is None else _normalize_clip_plane(clip_plane)
+    )
     view_names = ["iso"] if views is None else views
     if (
         not isinstance(view_names, list)
@@ -141,15 +208,32 @@ def capture_viewport(
     if target is None or target.ActiveView is None:
         raise WalterRpcError("INVALID_REQUEST", f"Document {target_name!r} has no active view")
     view = target.ActiveView
+    if normalized_clip_plane is not None:
+        has_clipping_plane = getattr(view, "hasClippingPlane", None)
+        if not callable(has_clipping_plane):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "Temporary viewport clipping is unavailable in this FreeCAD runtime",
+            )
+        if bool(has_clipping_plane()):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "Disable the active viewport clipping plane before requesting "
+                "a W.A.L.T.E.R. section",
+            )
     original_camera = _snapshot_camera(view)
     animation_enabled = bool(view.isAnimationEnabled())
     view.stopAnimating()
     view.setAnimationEnabled(False)
     display_states: list[tuple[Any, bool, str]] = []
     active_document_name = active.Document.Name if active is not None else None
+    temporary_clip_attempted = False
 
     try:
         gui.setActiveDocument(target_name)
+        if normalized_clip_plane is not None:
+            temporary_clip_attempted = True
+            _enable_clip_plane(view, normalized_clip_plane)
         for obj in target.Document.Objects:
             view_object = getattr(obj, "ViewObject", None)
             if view_object is None:
@@ -184,7 +268,12 @@ def capture_viewport(
                     "sha256": hashlib.sha256(payload).hexdigest(),
                 }
             )
-        result = {"doc_name": target_name, "display_mode": display_mode, "images": images}
+        result = {
+            "doc_name": target_name,
+            "display_mode": display_mode,
+            "clip_plane": normalized_clip_plane,
+            "images": images,
+        }
         try:
             encode_message({"jsonrpc": "2.0", "id": 0, "result": result})
         except ProtocolViolation as exc:
@@ -194,15 +283,28 @@ def capture_viewport(
             ) from exc
         return result
     finally:
-        for view_object, visibility, original_mode in display_states:
-            view_object.DisplayMode = original_mode
-            view_object.Visibility = visibility
-        if active_document_name is not None:
-            gui.setActiveDocument(active_document_name)
-        from PySide import QtCore
+        try:
+            if temporary_clip_attempted and view.hasClippingPlane():
+                view.toggleClippingPlane(0, False, True)
+                view.redraw()
+        finally:
+            try:
+                for view_object, visibility, original_mode in display_states:
+                    view_object.DisplayMode = original_mode
+                    view_object.Visibility = visibility
+            finally:
+                try:
+                    if active_document_name is not None:
+                        gui.setActiveDocument(active_document_name)
+                finally:
+                    try:
+                        from PySide import QtCore
 
-        application = QtCore.QCoreApplication.instance()
-        if application is not None:
-            application.processEvents()
-        _restore_camera(view, original_camera)
-        view.setAnimationEnabled(animation_enabled)
+                        application = QtCore.QCoreApplication.instance()
+                        if application is not None:
+                            application.processEvents()
+                    finally:
+                        try:
+                            _restore_camera(view, original_camera)
+                        finally:
+                            view.setAnimationEnabled(animation_enabled)

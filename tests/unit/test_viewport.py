@@ -1,0 +1,248 @@
+from __future__ import annotations
+
+import sys
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from walter_bridge.protocol import WalterRpcError
+from walter_bridge.viewport import _normalize_clip_plane, capture_viewport
+
+
+class _View:
+    def __init__(self) -> None:
+        self.active_clip = False
+        self.clip_calls: list[int] = []
+        self.animation_enabled = True
+        self.restored_redraws = 0
+        self.save_error: BaseException | None = None
+
+    def hasClippingPlane(self) -> bool:
+        return self.active_clip
+
+    def toggleClippingPlane(
+        self,
+        toggle: int,
+        before_editing: bool,
+        no_manip: bool,
+        placement: Any = None,
+    ) -> None:
+        del before_editing, no_manip, placement
+        self.clip_calls.append(toggle)
+        self.active_clip = bool(toggle)
+
+    def isAnimationEnabled(self) -> bool:
+        return self.animation_enabled
+
+    def stopAnimating(self) -> None:
+        return None
+
+    def setAnimationEnabled(self, enabled: bool) -> None:
+        self.animation_enabled = enabled
+
+    def redraw(self) -> None:
+        self.restored_redraws += 1
+
+    def viewAxonometric(self) -> None:
+        return None
+
+    def viewFront(self) -> None:
+        return None
+
+    def viewTop(self) -> None:
+        return None
+
+    def viewRight(self) -> None:
+        return None
+
+    def fitAll(self) -> None:
+        return None
+
+    def saveImage(self, path: str, width: int, height: int, background: str) -> None:
+        del width, height, background
+        if self.save_error is not None:
+            raise self.save_error
+        with open(path, "wb") as stream:
+            stream.write(b"png")
+
+
+class _ViewObject:
+    def __init__(self) -> None:
+        self.Visibility = True
+        self.DisplayMode = "Flat Lines"
+
+    def listDisplayModes(self) -> list[str]:
+        return ["Flat Lines", "Wireframe"]
+
+
+class _FailingRestoreViewObject(_ViewObject):
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name == "DisplayMode" and hasattr(self, "DisplayMode"):
+            raise RuntimeError("display restore failed")
+        super().__setattr__(name, value)
+
+
+class _Document:
+    def __init__(self, view: _View) -> None:
+        self.Name = "Document"
+        self.Objects = [SimpleNamespace(ViewObject=_ViewObject())]
+        self.ActiveView = view
+
+
+class _Gui:
+    def __init__(self, view: _View) -> None:
+        self.target = SimpleNamespace(Document=_Document(view), ActiveView=view)
+        self.ActiveDocument = self.target
+        self.active_name = self.target.Document.Name
+
+    def getDocument(self, name: str) -> Any:
+        assert name == self.target.Document.Name
+        return self.target
+
+    def setActiveDocument(self, name: str) -> None:
+        self.active_name = name
+
+
+@pytest.fixture(autouse=True)
+def mock_gui_dependencies(monkeypatch: pytest.MonkeyPatch) -> None:
+    qtcore = SimpleNamespace(
+        QCoreApplication=SimpleNamespace(instance=lambda: None),
+    )
+    monkeypatch.setitem(sys.modules, "PySide", SimpleNamespace(QtCore=qtcore))
+
+
+def _mock_camera(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    restored: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "walter_bridge.viewport._snapshot_camera",
+        lambda _view: {"camera": "original"},
+    )
+    monkeypatch.setattr(
+        "walter_bridge.viewport._restore_camera",
+        lambda _view, state: restored.append(state),
+    )
+    return restored
+
+
+def test_normalize_clip_plane_normalizes_normal() -> None:
+    assert _normalize_clip_plane(
+        {"point": [1, 2, 3], "normal": [0, 0, 2]}
+    ) == {
+        "point": [1.0, 2.0, 3.0],
+        "normal": [0.0, 0.0, 1.0],
+    }
+
+
+@pytest.mark.parametrize(
+    "clip_plane",
+    [
+        None,
+        [],
+        {},
+        {"point": [0, 0, 0]},
+        {"point": [0, 0, 0], "normal": [0, 0, 0]},
+        {"point": [0, 0], "normal": [0, 0, 1]},
+        {"point": [0, False, 0], "normal": [0, 0, 1]},
+        {"point": [0, 0, 0], "normal": [0, float("inf"), 1]},
+        {
+            "point": [0, 0, 0],
+            "normal": [0, 0, 1],
+            "unexpected": True,
+        },
+    ],
+)
+def test_normalize_clip_plane_rejects_invalid_values(clip_plane: Any) -> None:
+    with pytest.raises(WalterRpcError) as exc_info:
+        _normalize_clip_plane(clip_plane)
+    assert exc_info.value.error_code == "INVALID_REQUEST"
+
+
+def test_capture_viewport_enables_and_removes_temporary_plane(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    restored = _mock_camera(monkeypatch)
+    view = _View()
+    gui = _Gui(view)
+    monkeypatch.setattr(
+        "walter_bridge.viewport._enable_clip_plane",
+        lambda active_view, _clip: (
+            active_view.clip_calls.append(1),
+            setattr(active_view, "active_clip", True),
+        ),
+    )
+
+    result = capture_viewport(
+        gui,
+        views=["front"],
+        display_mode="rendered",
+        clip_plane={"point": [5, 2, 0], "normal": [2, 0, 0]},
+        resolution=[4, 3],
+    )
+
+    assert view.clip_calls == [1, 0]
+    assert view.active_clip is False
+    assert result["clip_plane"] == {
+        "point": [5.0, 2.0, 0.0],
+        "normal": [1.0, 0.0, 0.0],
+    }
+    assert result["images"][0]["width"] == 4
+    assert restored == [{"camera": "original"}]
+
+
+def test_capture_viewport_refuses_to_replace_active_plane(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _mock_camera(monkeypatch)
+    view = _View()
+    view.active_clip = True
+
+    with pytest.raises(WalterRpcError) as exc_info:
+        capture_viewport(
+            _Gui(view),
+            clip_plane={"point": [0, 0, 0], "normal": [0, 0, 1]},
+        )
+
+    assert exc_info.value.error_code == "INVALID_REQUEST"
+    assert view.active_clip is True
+    assert view.clip_calls == []
+
+
+def test_capture_viewport_restores_plane_after_image_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    restored = _mock_camera(monkeypatch)
+    view = _View()
+    view.save_error = RuntimeError("save failed")
+    monkeypatch.setattr(
+        "walter_bridge.viewport._enable_clip_plane",
+        lambda active_view, _clip: setattr(active_view, "active_clip", True),
+    )
+
+    with pytest.raises(RuntimeError, match="save failed"):
+        capture_viewport(
+            _Gui(view),
+            clip_plane={"point": [0, 0, 0], "normal": [0, 0, 1]},
+        )
+
+    assert view.active_clip is False
+    assert view.clip_calls == [0]
+    assert restored == [{"camera": "original"}]
+
+
+def test_capture_viewport_restores_camera_after_display_restore_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    restored = _mock_camera(monkeypatch)
+    view = _View()
+    view.setAnimationEnabled(False)
+    gui = _Gui(view)
+    gui.target.Document.Objects = [
+        SimpleNamespace(ViewObject=_FailingRestoreViewObject())
+    ]
+
+    with pytest.raises(RuntimeError, match="display restore failed"):
+        capture_viewport(gui)
+
+    assert restored == [{"camera": "original"}]
+    assert view.animation_enabled is False

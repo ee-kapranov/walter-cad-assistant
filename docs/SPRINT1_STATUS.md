@@ -13,7 +13,8 @@ Completed increments:
 - Qt main-thread queue marshaling with atomic FreeCAD transactions.
 - Optimistic `state_revision` checks and modal edit protection.
 - Compact live DAG inspection, parameter discovery, and selection provenance.
-- Native multi-view viewport capture with exact camera-state restoration.
+- Native multi-view and world-space section viewport capture with exact
+  camera-state and engineer-owned clip-plane preservation.
 - Sprint 2 native PartDesign modeling, VarSet expressions, fully constrained
   sketches, TNP-aware supports, patterns, dress-ups, and countersunk holes.
 - Capability-gated Assembly component links and supported joint types.
@@ -39,7 +40,6 @@ The following plan items remain outside the completed scope:
 
 - SheetMetal modeling operations, SheetMetal/CNC DFM, and arbitrary curved B-Rep
   DFM.
-- Cross-section viewport capture.
 - A live MCP endpoint for promoting arbitrary candidate source. Candidate
   registration and evidence-bound stabilization remain local maintainer
   operations so tools cannot self-certify through the running GUI bridge.
@@ -62,7 +62,7 @@ python3 scripts/check_adr_append_only.py
 
 Latest results:
 
-- Unit tests: `85 passed`.
+- Unit tests: `100 passed`.
 - Flatpak FreeCAD headless tests: `37 passed` across `tests/headless/` and
   `walter_tools/tests/`.
 - Ruff: all checks passed.

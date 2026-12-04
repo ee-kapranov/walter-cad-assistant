@@ -29,6 +29,9 @@ patterns, wall thickness, assembly clearance, enclosure lip/groove, verified DXF
 export, and a promoted VarSet-driven cantilever snap-fit; untested candidates
 require source-hash-bound promotion evidence before fresh sessions can discover
 and reuse them.
+Viewport capture supports standard and optional world-space section views while
+restoring the exact camera and refusing to replace an engineer-owned active clip
+plane.
 Read the binding architecture and acceptance specifications in [AGENTS.md](AGENTS.md) and
 [docs/PLAN.md](docs/PLAN.md) before changing it.
 
@@ -103,8 +106,9 @@ timeout 180 xvfb-run -a \
 ```
 
 The Phase 1 harness verifies 50 rapid native mutations, one-step Undo/Redo, modal
-edit protection, native selection provenance, and exact camera restoration. The
-Phase 2 harness verifies VarSet-driven native modeling, fully constrained
+edit protection, native selection provenance, section capture, active clip-plane
+preservation, and exact camera restoration. The Phase 2 harness verifies
+VarSet-driven native modeling, fully constrained
 sketches, human co-edit conflict detection, explicit selected-face mapping with a
 TNP warning, a four-hole native countersunk pattern, one-step Undo/Redo, Assembly
 component links, and all four supported joint types without an implicit solver

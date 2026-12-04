@@ -216,6 +216,85 @@ def run_smoke() -> None:
         if application is not None:
             application.processEvents()
         camera_before = view.getCamera()
+        revision_before_capture = current_revision(client, document.Name)
+        object_names_before_capture = sorted(obj.Name for obj in document.Objects)
+        unclipped, _elapsed = rpc(
+            client,
+            "capture_viewport",
+            {
+                "doc_name": document.Name,
+                "views": ["front"],
+                "display_mode": "rendered",
+                "resolution": [320, 240],
+            },
+        )
+        sectioned, section_elapsed = rpc(
+            client,
+            "capture_viewport",
+            {
+                "doc_name": document.Name,
+                "views": ["front"],
+                "display_mode": "rendered",
+                "clip_plane": {
+                    "point": [document.Box.Length.Value / 2.0, 0.0, 0.0],
+                    "normal": [1.0, 0.0, 0.0],
+                },
+                "resolution": [320, 240],
+            },
+        )
+        if view.hasClippingPlane():
+            raise AssertionError("capture_viewport left its temporary clipping plane active")
+        if view.getCamera() != camera_before:
+            raise AssertionError("section capture did not restore the exact camera")
+        if (
+            unclipped["images"][0]["sha256"]
+            == sectioned["images"][0]["sha256"]
+        ):
+            raise AssertionError("section capture did not change the rendered image")
+        if sectioned["clip_plane"]["normal"] != [1.0, 0.0, 0.0]:
+            raise AssertionError("section capture did not return normalized clip metadata")
+        if current_revision(client, document.Name) != revision_before_capture:
+            raise AssertionError("section capture changed state_revision")
+        if sorted(obj.Name for obj in document.Objects) != object_names_before_capture:
+            raise AssertionError("section capture changed the document DAG")
+
+        existing_plane = App.Placement(
+            App.Vector(0.0, 0.0, 0.0),
+            App.Rotation(App.Vector(0.0, 0.0, 1.0), App.Vector(0.0, 1.0, 0.0)),
+        )
+        view.toggleClippingPlane(1, False, True, existing_plane)
+        try:
+            if not view.hasClippingPlane():
+                raise AssertionError("Failed to establish the engineer's active clip plane")
+            try:
+                rpc(
+                    client,
+                    "capture_viewport",
+                    {
+                        "doc_name": document.Name,
+                        "clip_plane": {
+                            "point": [0.0, 0.0, 0.0],
+                            "normal": [1.0, 0.0, 0.0],
+                        },
+                    },
+                )
+            except WalterClientError as exc:
+                if exc.error_code != "INVALID_REQUEST":
+                    raise AssertionError(
+                        f"Expected INVALID_REQUEST, got {exc.error_code}"
+                    ) from exc
+            else:
+                raise AssertionError(
+                    "capture_viewport replaced an engineer-owned active clip plane"
+                )
+            if not view.hasClippingPlane():
+                raise AssertionError("capture_viewport disabled the engineer's active clip plane")
+            if view.getCamera() != camera_before:
+                raise AssertionError("active-plane rejection changed the camera")
+        finally:
+            view.toggleClippingPlane(0, False, True)
+            view.redraw()
+
         captured, capture_elapsed = rpc(
             client,
             "capture_viewport",
@@ -237,6 +316,11 @@ def run_smoke() -> None:
         report["checks"]["camera_restore"] = {
             "views": 4,
             "capture_ms": round(capture_elapsed * 1000, 2),
+        }
+        report["checks"]["section_capture_restore"] = {
+            "capture_ms": round(section_elapsed * 1000, 2),
+            "clip_plane": sectioned["clip_plane"],
+            "active_plane_preserved": True,
         }
         report["state_revision"] = current_revision(client, document.Name)
     except BaseException as exc:

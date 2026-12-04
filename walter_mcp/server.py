@@ -58,6 +58,15 @@ class AssemblyReferenceInput(_StrictModel):
     vertex: str = ""
 
 
+FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
+Vector3Input = tuple[FiniteFloat, FiniteFloat, FiniteFloat]
+
+
+class ClipPlaneInput(_StrictModel):
+    point: Vector3Input
+    normal: Vector3Input
+
+
 class FemForceLoad(_StrictModel):
     type: Literal["force"]
     references: Annotated[
@@ -444,15 +453,17 @@ def capture_viewport(
     doc_name: str | None = None,
     views: list[str] | None = None,
     display_mode: str = "rendered",
+    clip_plane: ClipPlaneInput | None = None,
     resolution: list[int] | None = None,
 ) -> list[Any]:
-    """Capture standard native FreeCAD views as MCP images without moving the final camera."""
+    """Capture native FreeCAD views, optionally clipped, without moving the final camera."""
     result = client.call(
         "capture_viewport",
         _params(
             doc_name=doc_name,
             views=views if views is not None else ["iso"],
             display_mode=display_mode,
+            clip_plane=clip_plane,
             resolution=resolution if resolution is not None else [1024, 768],
         ),
     )
