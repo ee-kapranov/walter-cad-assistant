@@ -32,6 +32,10 @@ and reuse them.
 Viewport capture supports standard and optional world-space section views while
 restoring the exact camera and refusing to replace an engineer-owned active clip
 plane.
+The five W.A.L.T.E.R. skills use a machine-checked Phase 5 routing contract with
+15 representative prompts, exclusive ownership boundaries, synchronized
+frontmatter descriptions, and verified export ownership in the analysis/DFM
+workflow.
 Read the binding architecture and acceptance specifications in [AGENTS.md](AGENTS.md) and
 [docs/PLAN.md](docs/PLAN.md) before changing it.
 

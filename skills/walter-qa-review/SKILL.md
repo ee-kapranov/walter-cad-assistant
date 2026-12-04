@@ -1,6 +1,6 @@
 ---
 name: walter-qa-review
-description: Verify live FreeCAD models with native geometry audits and multi-view visual inspection.
+description: Review native geometry with BOP and collision audits, multi-view or section visual checks, semantic snapshots, and TechDraw pages.
 ---
 
 # Native QA review
@@ -12,6 +12,8 @@ description: Verify live FreeCAD models with native geometry audits and multi-vi
 5. Preserve the engineer's camera and selection unless an explicit DFM highlighting operation is requested.
 6. Use `export_semantic_snapshot` for deterministic, human-readable DAG diffs. For saved documents, omit `output_path`; for unsaved documents, require an explicit path ending in `.fcstd.snapshot.json`. Never treat snapshot success as proof of geometric validity.
 7. Use `create_techdraw_page` only after geometric review. Pass the latest `expected_revision`; verify the returned page contains native Front/Top/Right projections and linked overall dimensions, and use one-step Undo to check rollback when running a live acceptance harness.
-8. Hand process-specific fabrication checks to the analysis/DFM workflow and export verification to the export workflow; do not duplicate their rules here.
+8. Hand process-specific fabrication checks and verified manufacturing exports to the
+   analysis/DFM workflow; do not duplicate their rules here.
 
-This skill does not define geometry creation, process-specific DFM thresholds, FEM behavior, or reusable-tool promotion.
+This skill does not define geometry creation, process-specific DFM thresholds,
+FEM behavior, manufacturing export verification, or reusable-tool promotion.

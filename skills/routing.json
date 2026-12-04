@@ -1,0 +1,202 @@
+{
+  "version": 1,
+  "skills": {
+    "walter-live-workflow": {
+      "description": "Inspect or safely edit the live FreeCAD document, resolve selected-face references, preserve revisions, handle modal edit state, and keep native writes atomic and undoable.",
+      "triggers": [
+        "live document",
+        "selected face",
+        "revision mismatch",
+        "busy in edit mode",
+        "stale operation",
+        "single-step undo"
+      ],
+      "owns": [
+        "live document coordination",
+        "selection provenance",
+        "revision locking",
+        "modal edit protection",
+        "atomic Undo"
+      ]
+    },
+    "walter-native-modeling": {
+      "description": "Create or change parametric FreeCAD bodies, VarSets, fully constrained sketches, native pads, pockets, dress-ups, and TNP-resistant datum references.",
+      "triggers": [
+        "parametric body",
+        "fully constrained sketch",
+        "varset",
+        "native pad",
+        "native pocket",
+        "countersunk holes",
+        "datum plane",
+        "dress-up",
+        "gusset"
+      ],
+      "owns": [
+        "native geometry construction",
+        "Sketcher constraints",
+        "VarSet modeling",
+        "TNP mitigation",
+        "feature ordering"
+      ]
+    },
+    "walter-qa-review": {
+      "description": "Review native geometry with BOP and collision audits, multi-view or section visual checks, semantic snapshots, and TechDraw pages.",
+      "triggers": [
+        "geometry audit",
+        "bop check",
+        "collision audit",
+        "multi-view",
+        "visual review",
+        "section visual check",
+        "semantic snapshot",
+        "techdraw"
+      ],
+      "owns": [
+        "geometry audit",
+        "visual review",
+        "semantic snapshots",
+        "TechDraw"
+      ]
+    },
+    "walter-analysis-dfm": {
+      "description": "Run native FEM, FDM checks, structural stress or vibration analysis, and round-trip-verified STEP, 3MF, STL, or DXF manufacturing exports.",
+      "triggers": [
+        "fdm dfm",
+        "thin wall",
+        "overhang",
+        "static fem",
+        "fem stress",
+        "fem vibration",
+        "modal frequency",
+        "round-trip export",
+        "export step",
+        "export 3mf",
+        "export stl",
+        "export dxf"
+      ],
+      "owns": [
+        "FEM",
+        "process-specific DFM",
+        "manufacturing export verification"
+      ]
+    },
+    "walter-tool-evolution": {
+      "description": "Search, reuse, execute, or safely promote reusable FreeCAD tools through the validated registry and AST-gated promotion workflow.",
+      "triggers": [
+        "search reusable tools",
+        "reuse the existing tool",
+        "execute custom python",
+        "promote tool",
+        "ast-gated promotion",
+        "tool registry"
+      ],
+      "owns": [
+        "reusable tool discovery",
+        "tool execution",
+        "tool promotion"
+      ]
+    }
+  },
+  "cases": [
+    {
+      "prompt": "Inspect the live document and resolve the selected face.",
+      "expected": [
+        "walter-live-workflow"
+      ]
+    },
+    {
+      "prompt": "A revision mismatch rejected my stale operation; inspect before retrying.",
+      "expected": [
+        "walter-live-workflow"
+      ]
+    },
+    {
+      "prompt": "Create a parametric body with a VarSet and a fully constrained sketch.",
+      "expected": [
+        "walter-native-modeling"
+      ]
+    },
+    {
+      "prompt": "Add countersunk holes on this selected face.",
+      "expected": [
+        "walter-live-workflow",
+        "walter-native-modeling"
+      ]
+    },
+    {
+      "prompt": "Add a native pocket and datum plane, then keep every dress-up last.",
+      "expected": [
+        "walter-native-modeling"
+      ]
+    },
+    {
+      "prompt": "Run a geometry audit and BOP check for collisions.",
+      "expected": [
+        "walter-qa-review"
+      ]
+    },
+    {
+      "prompt": "Capture multi-view images for a visual review.",
+      "expected": [
+        "walter-qa-review"
+      ]
+    },
+    {
+      "prompt": "Create a TechDraw sheet after exporting a semantic snapshot.",
+      "expected": [
+        "walter-qa-review"
+      ]
+    },
+    {
+      "prompt": "Review the part for FDM DFM, thin wall, and overhang limits.",
+      "expected": [
+        "walter-analysis-dfm"
+      ]
+    },
+    {
+      "prompt": "Run static FEM and report FEM stress and displacement.",
+      "expected": [
+        "walter-analysis-dfm"
+      ]
+    },
+    {
+      "prompt": "Run FEM vibration analysis and report the first modal frequency.",
+      "expected": [
+        "walter-analysis-dfm"
+      ]
+    },
+    {
+      "prompt": "Export STEP and export DXF only after round-trip export verification.",
+      "expected": [
+        "walter-analysis-dfm"
+      ]
+    },
+    {
+      "prompt": "Search reusable tools before writing a clearance helper.",
+      "expected": [
+        "walter-tool-evolution"
+      ]
+    },
+    {
+      "prompt": "Execute custom Python, then promote tool after AST-gated promotion tests.",
+      "expected": [
+        "walter-tool-evolution"
+      ]
+    },
+    {
+      "prompt": "Reuse the existing tool to add a gusset on this selected face.",
+      "expected": [
+        "walter-live-workflow",
+        "walter-native-modeling",
+        "walter-tool-evolution"
+      ]
+    }
+  ],
+  "forbidden_legacy": [
+    "build123d",
+    "cadquery",
+    "excalidraw",
+    "external viewer"
+  ]
+}

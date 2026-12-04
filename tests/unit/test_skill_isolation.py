@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+SKILLS = ROOT / "skills"
+CONTRACT = json.loads((SKILLS / "routing.json").read_text(encoding="utf-8"))
+
+
+def _frontmatter(path: Path) -> dict[str, str]:
+    text = path.read_text(encoding="utf-8")
+    if not text.startswith("---\n"):
+        raise AssertionError(f"{path} has no YAML frontmatter")
+    _, raw, _body = text.split("---", maxsplit=2)
+    result: dict[str, str] = {}
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        key, separator, value = line.partition(":")
+        if not separator:
+            raise AssertionError(f"Malformed frontmatter line in {path}: {line}")
+        result[key.strip()] = value.strip()
+    return result
+
+
+def _route(prompt: str) -> set[str]:
+    normalized = prompt.casefold()
+    return {
+        name
+        for name, definition in CONTRACT["skills"].items()
+        if any(trigger.casefold() in normalized for trigger in definition["triggers"])
+    }
+
+
+@pytest.mark.parametrize(
+    "case",
+    CONTRACT["cases"],
+    ids=[f"prompt-{index:02d}" for index in range(1, 16)],
+)
+def test_skill_prompt_routing(case: dict[str, Any]) -> None:
+    assert _route(case["prompt"]) == set(case["expected"])
+
+
+def test_routing_contract_matches_the_five_skill_files() -> None:
+    skill_files = sorted(SKILLS.glob("*/SKILL.md"))
+    expected_names = set(CONTRACT["skills"])
+    actual_names = {path.parent.name for path in skill_files}
+
+    assert len(skill_files) == 5
+    assert actual_names == expected_names
+    for path in skill_files:
+        definition = CONTRACT["skills"][path.parent.name]
+        frontmatter = _frontmatter(path)
+        assert frontmatter["name"] == path.parent.name
+        assert frontmatter["description"] == definition["description"]
+
+
+def test_skill_trigger_phrases_are_unambiguous_and_complete() -> None:
+    assert len(CONTRACT["cases"]) == 15
+    prompts = [case["prompt"] for case in CONTRACT["cases"]]
+    assert len(prompts) == len(set(prompts))
+    owners: dict[str, str] = {}
+    for name, definition in CONTRACT["skills"].items():
+        assert definition["triggers"]
+        assert definition["owns"]
+        for raw_trigger in definition["triggers"]:
+            trigger = raw_trigger.casefold()
+            assert trigger not in owners, (
+                f"Trigger {raw_trigger!r} is owned by both "
+                f"{owners[trigger]!r} and {name!r}"
+            )
+            owners[trigger] = name
+
+    activated = {
+        skill
+        for case in CONTRACT["cases"]
+        for skill in case["expected"]
+    }
+    assert activated == set(CONTRACT["skills"])
+
+
+def test_skill_ownership_has_no_contradictory_export_boundary() -> None:
+    owners: dict[str, str] = {}
+    for name, definition in CONTRACT["skills"].items():
+        for domain in definition["owns"]:
+            assert domain not in owners, (
+                f"Ownership {domain!r} is shared by "
+                f"{owners[domain]!r} and {name!r}"
+            )
+            owners[domain] = name
+
+    assert owners["manufacturing export verification"] == "walter-analysis-dfm"
+    qa = (SKILLS / "walter-qa-review" / "SKILL.md").read_text(encoding="utf-8")
+    analysis = (
+        SKILLS / "walter-analysis-dfm" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+    assert "export verification" in qa
+    assert "analysis/DFM workflow" in qa
+    assert "`export_manufacturing`" in analysis
+    assert "round-trip verification" in analysis
+
+
+def test_skill_files_have_no_forbidden_legacy_references() -> None:
+    content = "\n".join(
+        path.read_text(encoding="utf-8").casefold()
+        for path in SKILLS.glob("*/SKILL.md")
+    )
+    found = [
+        forbidden
+        for forbidden in CONTRACT["forbidden_legacy"]
+        if forbidden.casefold() in content
+    ]
+    assert found == []
