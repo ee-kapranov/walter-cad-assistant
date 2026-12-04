@@ -97,6 +97,192 @@
       "test_status": "passing",
       "module": "walter_tools.tools.modeling.bolt_pattern_holes",
       "entrypoint": "run"
+    },
+    {
+      "id": "wall_thickness_analyzer",
+      "version": "1.0.0",
+      "category": "analysis",
+      "description": "Analyze opposing planar faces for FDM wall-thickness violations.",
+      "tags": ["wall", "thickness", "fdm", "dfm", "analysis"],
+      "min_freecad_version": "1.0",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["object_name", "minimum"],
+        "properties": {
+          "object_name": {"type": "string", "minLength": 1},
+          "minimum": {"type": "number", "minimum": 0.001}
+        }
+      },
+      "returns": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "object_name",
+          "minimum",
+          "violations",
+          "violation_count",
+          "scope_limitations",
+          "valid"
+        ],
+        "properties": {
+          "object_name": {"type": "string", "minLength": 1},
+          "minimum": {"type": "number", "minimum": 0.001},
+          "violations": {"type": "array", "items": {"type": "object"}},
+          "violation_count": {"type": "integer", "minimum": 0},
+          "scope_limitations": {"type": "array", "items": {"type": "object"}},
+          "valid": {"type": "boolean"}
+        }
+      },
+      "native_objects_created": [],
+      "usage_count": 0,
+      "test_status": "passing",
+      "module": "walter_tools.tools.analysis.wall_thickness_analyzer",
+      "entrypoint": "run"
+    },
+    {
+      "id": "assembly_clearance_matrix",
+      "version": "1.0.0",
+      "category": "analysis",
+      "description": "Report pairwise world-space clearances and interference volumes.",
+      "tags": ["assembly", "clearance", "interference", "collision", "analysis"],
+      "min_freecad_version": "1.0",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["object_names", "interference_threshold"],
+        "properties": {
+          "object_names": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 64,
+            "items": {"type": "string", "minLength": 1}
+          },
+          "interference_threshold": {"type": "number", "minimum": 0}
+        }
+      },
+      "returns": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["pairs", "pair_count", "valid_geometry", "interference"],
+        "properties": {
+          "pairs": {"type": "array", "items": {"type": "object"}},
+          "pair_count": {"type": "integer", "minimum": 1},
+          "valid_geometry": {"type": "boolean"},
+          "interference": {"type": "boolean"}
+        }
+      },
+      "native_objects_created": [],
+      "usage_count": 0,
+      "test_status": "passing",
+      "module": "walter_tools.tools.analysis.assembly_clearance_matrix",
+      "entrypoint": "run"
+    },
+    {
+      "id": "enclosure_lip_and_groove",
+      "version": "1.0.0",
+      "category": "modeling",
+      "description": "Create native PartDesign additive lip and subtractive mating groove boxes.",
+      "tags": ["enclosure", "lip", "groove", "clearance", "partdesign"],
+      "min_freecad_version": "1.0",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lip_body_name",
+          "groove_body_name",
+          "position",
+          "length",
+          "width",
+          "height",
+          "clearance"
+        ],
+        "properties": {
+          "lip_body_name": {"type": "string", "minLength": 1},
+          "groove_body_name": {"type": "string", "minLength": 1},
+          "position": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {"type": "number"}
+          },
+          "length": {"type": "number", "minimum": 0.001},
+          "width": {"type": "number", "minimum": 0.001},
+          "height": {"type": "number", "minimum": 0.001},
+          "clearance": {"type": "number", "minimum": 0},
+          "lip_name": {"type": "string", "minLength": 1},
+          "groove_name": {"type": "string", "minLength": 1}
+        }
+      },
+      "returns": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["lip_name", "groove_name", "clearance", "native_objects_created"],
+        "properties": {
+          "lip_name": {"type": "string", "minLength": 1},
+          "groove_name": {"type": "string", "minLength": 1},
+          "clearance": {"type": "number", "minimum": 0},
+          "native_objects_created": {
+            "type": "array",
+            "minItems": 2,
+            "items": {"type": "string", "minLength": 1}
+          }
+        }
+      },
+      "native_objects_created": [
+        "PartDesign::AdditiveBox",
+        "PartDesign::SubtractiveBox"
+      ],
+      "usage_count": 0,
+      "test_status": "passing",
+      "module": "walter_tools.tools.modeling.enclosure_lip_and_groove",
+      "entrypoint": "run"
+    },
+    {
+      "id": "verified_dxf_sheet_export",
+      "version": "1.0.0",
+      "category": "export",
+      "description": "Export a planar native face to DXF with face-normal round-trip checks.",
+      "tags": ["dxf", "sheet", "export", "verified", "face"],
+      "min_freecad_version": "1.0",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["object_name", "face_sub_element", "output_path"],
+        "properties": {
+          "object_name": {"type": "string", "minLength": 1},
+          "face_sub_element": {
+            "type": "string",
+            "pattern": "Face[1-9][0-9]*"
+          },
+          "output_path": {"type": "string", "minLength": 1},
+          "overwrite": {"type": "boolean"},
+          "dimensional_tolerance": {"type": "number", "minimum": 0.000001}
+        }
+      },
+      "returns": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "output_path",
+          "byte_size",
+          "sha256",
+          "verified",
+          "face_sub_element"
+        ],
+        "properties": {
+          "output_path": {"type": "string", "minLength": 1},
+          "byte_size": {"type": "integer", "minimum": 1},
+          "sha256": {"type": "string", "minLength": 64},
+          "verified": {"type": "boolean"},
+          "face_sub_element": {"type": "string", "minLength": 1}
+        }
+      },
+      "native_objects_created": [],
+      "usage_count": 0,
+      "test_status": "passing",
+      "module": "walter_tools.tools.export.verified_dxf_sheet_export",
+      "entrypoint": "run"
     }
   ]
 }

@@ -29,8 +29,9 @@ Completed increments:
 - Deterministic, atomically published semantic `.fcstd.snapshot.json` exports
   containing the live DAG, expressions, parameters, constraints, and bounds.
 - A validated `walter_tools/` registry with hot-reloaded modules, AST policy,
-  schema checks, usage telemetry with failed-transaction rollback, and the
-  native `bolt_pattern_holes` seed tool.
+  schema checks, usage telemetry with failed-transaction rollback, auditable
+  untested-candidate registration, source-hash-bound promotion evidence, and
+  five stable native seed tools.
 
 ## Explicitly not implemented
 
@@ -39,9 +40,12 @@ The following plan items remain outside the completed scope:
 - SheetMetal modeling operations, SheetMetal/CNC DFM, and arbitrary curved B-Rep
   DFM.
 - Cross-section viewport capture.
-- The remainder of Phase 4: multi-session promotion workflow, additional seed
-  tools, and E2E-4. The registry foundation, hot reload, AST/schema gate, first
-  seed tool, and fifth skill are implemented.
+- A live MCP endpoint for promoting arbitrary candidate source. Candidate
+  registration and evidence-bound stabilization remain local maintainer
+  operations so tools cannot self-certify through the running GUI bridge.
+- The formal E2E-4 snap-fit scenario remains a user-level benchmark; the local
+  live-GUI Phase 4 harness now exercises the same two-session promotion and
+  reuse contract with a native PartDesign candidate.
 - Automatic structural-feature insertion before an existing dress-up.
 
 SheetMetal MCP tools currently expose the intended future API shape but return a
@@ -61,13 +65,13 @@ python3 scripts/check_adr_append_only.py
 
 Latest results:
 
-- Unit tests: `81 passed`.
-- Flatpak FreeCAD headless tests: `31 passed` across `tests/headless/` and
+- Unit tests: `84 passed`.
+- Flatpak FreeCAD headless tests: `36 passed` across `tests/headless/` and
   `walter_tools/tests/`.
 - Ruff: all checks passed.
 - ADR append-only checker: passed.
 - Configured pre-commit hook: passed.
-- All six live GUI smoke harnesses passed.
+- All seven live GUI smoke harnesses passed.
 
 The headless command is:
 
@@ -98,6 +102,9 @@ The live GUI commands are documented in
 - Phase 3 documentation: deterministic semantic snapshots, linked native
   three-view TechDraw dimensions, and camera, visibility, revision, and
   one-step Undo/Redo preservation passed.
+- Phase 4 promotion: untested candidates remain undiscoverable, source-bound
+  promotion is visible to a fresh bridge session, and execution is atomically
+  undoable in one step.
 
 ## Environment
 

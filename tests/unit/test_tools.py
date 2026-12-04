@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -178,3 +179,100 @@ def test_tool_result_must_match_declared_schema(tmp_path: Path) -> None:
             freecad_version="1.1.4",
         )
     assert loader.search()["tools"][0]["usage_count"] == 0
+
+
+def test_promotion_candidate_is_validated_and_remains_unstable(tmp_path: Path) -> None:
+    loader = _write_fixture(
+        tmp_path,
+        "def run(document, params):\n    return {'value': params['value']}\n",
+    )
+    entry = json.loads((tmp_path / "registry.json").read_text(encoding="utf-8"))["tools"][0]
+    entry.update(
+        {
+            "id": "promoted_tool",
+            "test_status": "passing",
+            "usage_count": 9,
+            "module": "walter_tools.tools.inspection.promoted_tool",
+        }
+    )
+
+    result = loader.register_candidate(
+        entry,
+        "def run(document, params):\n    return {'value': params['value']}\n",
+    )
+
+    assert result["stable"] is False
+    assert result["test_status"] == "untested"
+    assert loader.search("promoted_tool")["count"] == 0
+    registered = json.loads((tmp_path / "registry.json").read_text(encoding="utf-8"))["tools"]
+    assert registered[-1]["test_status"] == "untested"
+    assert registered[-1]["usage_count"] == 0
+    assert Path(result["source_path"]).is_file()
+
+
+def test_promotion_rejects_duplicates_and_policy_violations_without_mutation(
+    tmp_path: Path,
+) -> None:
+    loader = _write_fixture(
+        tmp_path,
+        "def run(document, params):\n    return {'value': params['value']}\n",
+    )
+    entry = json.loads((tmp_path / "registry.json").read_text(encoding="utf-8"))["tools"][0]
+    before = (tmp_path / "registry.json").read_text(encoding="utf-8")
+
+    with pytest.raises(WalterRpcError, match="already exists"):
+        loader.register_candidate(
+            entry,
+            "def run(document, params):\n    return {'value': params['value']}\n",
+        )
+    assert (tmp_path / "registry.json").read_text(encoding="utf-8") == before
+
+    entry["id"] = "unsafe_candidate"
+    entry["module"] = "walter_tools.tools.inspection.unsafe_candidate"
+    with pytest.raises(WalterRpcError) as exc_info:
+        loader.register_candidate(entry, "eval('1 + 1')\n")
+    assert exc_info.value.data["policy"] == "forbidden_call"
+    assert not (tmp_path / "tools" / "inspection" / "unsafe_candidate.py").exists()
+
+
+def test_promoted_tool_is_discovered_and_reused_by_a_new_loader(tmp_path: Path) -> None:
+    session_one = _write_fixture(
+        tmp_path,
+        "def run(document, params):\n    return {'value': params['value']}\n",
+    )
+    entry = json.loads((tmp_path / "registry.json").read_text(encoding="utf-8"))["tools"][0]
+    entry.update(
+        {
+            "id": "snap_fit_clip",
+            "module": "walter_tools.tools.modeling.snap_fit_clip",
+            "description": "Create a native parametric snap-fit clip.",
+            "tags": ["snap", "clip", "enclosure"],
+            "category": "modeling",
+        }
+    )
+    source = "def run(document, params):\n    return {'value': params['value']}\n"
+    registered = session_one.register_candidate(entry, source)
+    test_path = tmp_path / "tests" / "test_snap_fit_clip.py"
+    test_path.parent.mkdir()
+    test_path.write_text("def test_snap_fit_clip():\n    assert True\n", encoding="utf-8")
+    evidence = {
+        "tool_id": "snap_fit_clip",
+        "passed": True,
+        "test_path": str(test_path),
+        "source_sha256": hashlib.sha256(
+            Path(registered["source_path"]).read_bytes()
+        ).hexdigest(),
+    }
+
+    session_one.promote_candidate("snap_fit_clip", evidence)
+    session_two = ToolLoader(tmp_path)
+    assert session_two.search("snap")["tools"][0]["id"] == "snap_fit_clip"
+    result, token = session_two.run(
+        document=object(),
+        tool_id="snap_fit_clip",
+        params={"value": 3},
+        freecad_version="1.1.4",
+    )
+
+    assert result == {"value": 3}
+    assert token.previous_count == 0

@@ -24,8 +24,10 @@ structured engineering metrics, and optional streamed stress heatmaps.
 Native documentation now publishes deterministic semantic snapshots and creates
 linked three-view TechDraw pages with overall dimensions in the live document.
 The local `walter_tools/` registry now exposes schema-validated, AST-checked
-native tools through search and atomic execution, including a fully constrained
-bolt-pattern pocket generator that hot-reloads without restarting FreeCAD.
+native tools through search and atomic execution. Its five stable seeds cover
+bolt patterns, wall thickness, assembly clearance, enclosure lip/groove, and
+verified DXF export; untested candidates require source-hash-bound promotion
+evidence before fresh sessions can discover and reuse them.
 Read the binding architecture and acceptance specifications in [AGENTS.md](AGENTS.md) and
 [docs/PLAN.md](docs/PLAN.md) before changing it.
 
@@ -77,6 +79,10 @@ timeout 180 xvfb-run -a \
 timeout 180 xvfb-run -a \
   /home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage \
   "$PWD/tests/gui/run_phase3_documentation_smoke.py"
+
+timeout 180 xvfb-run -a \
+  /home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage \
+  "$PWD/tests/gui/run_phase4_promotion_smoke.py"
 ```
 
 The Phase 1 harness verifies 50 rapid native mutations, one-step Undo/Redo, modal
@@ -97,3 +103,6 @@ restoration, and one-step Undo/Redo of the complete analysis transaction.
 The documentation harness verifies byte-for-byte deterministic semantic
 snapshots, native three-view TechDraw output, linked overall dimensions, source
 camera/visibility preservation, and one-step Undo/Redo of the drawing.
+The Phase 4 harness verifies that an untested candidate remains undiscoverable,
+source-bound promotion exposes it to a fresh session, and atomic native execution
+can be undone in one step.
