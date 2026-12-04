@@ -77,6 +77,32 @@ def _bounding_box(shape: Any) -> dict[str, float]:
     }
 
 
+def _center_of_mass(shape: Any) -> Any:
+    center = getattr(shape, "CenterOfMass", None)
+    if center is not None:
+        return center
+    solids = list(getattr(shape, "Solids", []))
+    total_volume = sum(float(solid.Volume) for solid in solids)
+    if not solids or total_volume <= 0.0:
+        raise ValueError("shape does not expose a measurable center of mass")
+    weighted = [
+        sum(
+            float(solid.Volume) * float(getattr(solid.CenterOfMass, axis))
+            for solid in solids
+        )
+        / total_volume
+        for axis in ("x", "y", "z")
+    ]
+    return SimpleVector(*weighted)
+
+
+class SimpleVector:
+    def __init__(self, x: float, y: float, z: float) -> None:
+        self.x = x
+        self.y = y
+        self.z = z
+
+
 def world_shape_copy(obj: Any) -> Any:
     shape = getattr(obj, "Shape", None)
     if shape is None or getattr(shape, "isNull", lambda: True)():
@@ -108,7 +134,7 @@ def _shape_result(obj: Any, shape: Any) -> dict[str, Any]:
         valid = bool(shape.isValid())
         closed = bool(shape.isClosed())
         volume = float(shape.Volume)
-        center = shape.CenterOfMass
+        center = _center_of_mass(shape)
         result = {
             **object_summary(obj, include_visibility=False),
             "bop_check": {

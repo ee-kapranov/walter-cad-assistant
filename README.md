@@ -91,6 +91,10 @@ timeout 180 xvfb-run -a \
 timeout 180 xvfb-run -a \
   /home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage \
   "$PWD/tests/gui/run_e2e2_assembly_dfm_smoke.py"
+
+timeout 300 xvfb-run -a \
+  /home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage \
+  "$PWD/tests/gui/run_e2e3_structural_reinforcement_smoke.py"
 ```
 
 The Phase 1 harness verifies 50 rapid native mutations, one-step Undo/Redo, modal
@@ -122,3 +126,8 @@ The E2E-2 harness creates a native three-component Assembly, detects a known
 `11.2 mm³` PCB/boss collision and a `0.5 mm` wall, highlights exact wall faces,
 corrects both issues through `VarSet` values, re-audits, publishes verified `3MF`,
 and checks native Undo/Redo plus camera and visibility preservation.
+The E2E-3 harness solves a native servo mounting bracket in static and modal
+FEM, maps the fixed and loaded faces by world-space geometry, adds a fully
+constrained VarSet-driven gusset, re-solves both studies, and verifies
+quantitative stress/deflection improvement, PNG heatmaps, BOP preflight,
+camera/visibility preservation, and one-step Undo/Redo.
