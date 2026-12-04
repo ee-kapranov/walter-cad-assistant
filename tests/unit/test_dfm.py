@@ -119,6 +119,44 @@ class FakeSelection:
         self.selections.append((doc_name, object_name, sub_element))
 
 
+class FakeCylinderFace:
+    ParameterRange = (0.0, 1.0, 0.0, 1.0)
+
+    def __init__(self, radius: float, distance: float = 10.0) -> None:
+        self.Surface = SimpleNamespace(TypeId="Part::GeomCylinder", Radius=radius)
+        self.distance = distance
+
+    def distToShape(self, _other: FakeCylinderFace) -> tuple[float]:
+        return (self.distance,)
+
+
+class FakeSheetMetalShape(FakeShape):
+    def __init__(self) -> None:
+        super().__init__()
+        self.Faces = [
+            FakeCylinderFace(0.8, distance=0.25),
+            FakeCylinderFace(0.5, distance=0.25),
+        ]
+
+
+class FakeSheetMetalBend(FakeObject):
+    def __init__(self) -> None:
+        super().__init__("Bend")
+        self.TypeId = "PartDesign::FeaturePython"
+        self.Proxy = SimpleNamespace(__class__=SimpleNamespace(__name__="SMBendWall"))
+        self.Thickness = SimpleNamespace(Value=1.0)
+        self.radius = SimpleNamespace(Value=0.8)
+        self.kfactor = 1.6
+        self.KFactorStandard = "din"
+        self.Shape = FakeSheetMetalShape()
+
+
+class FakeSheetMetalDocument(FakeDocument):
+    def __init__(self) -> None:
+        self.obj = FakeSheetMetalBend()
+        self.Objects = [self.obj]
+
+
 def test_audit_dfm_reports_planar_wall_overhang_and_highlights_exact_faces() -> None:
     document = FakeDocument()
     gui = SimpleNamespace(Selection=FakeSelection())
@@ -180,6 +218,100 @@ def test_audit_dfm_rejects_invalid_rules(
             FakeDocument(),
             0,
             {"object_names": ["ThinBox"], **params},
+        )
+
+    assert exc_info.value.error_code == "INVALID_REQUEST"
+
+
+def test_audit_sheetmetal_dfm_reports_radius_k_factor_and_clearance() -> None:
+    document = FakeSheetMetalDocument()
+    gui = SimpleNamespace(Selection=FakeSelection())
+
+    result = audit_dfm(
+        gui,
+        document,
+        11,
+        {
+            "process": "sheet_metal",
+            "object_names": ["Bend"],
+            "min_bend_radius_factor": 1.0,
+            "min_bend_feature_clearance": 0.5,
+            "max_k_factor": 0.7,
+            "highlight": True,
+        },
+    )
+
+    assert result["state_revision"] == 11
+    assert result["rules"] == {
+        "min_bend_radius_factor": 1.0,
+        "min_bend_feature_clearance": 0.5,
+        "min_k_factor": 0.0,
+        "max_k_factor": 0.7,
+        "interference_threshold": 0.05,
+    }
+    assert result["scope_limitations"] == []
+    assert [
+        (item["code"], item["sub_elements"], item["measured"])
+        for item in result["violations"]
+    ] == [
+        ("K_FACTOR_OUT_OF_RANGE", ["Face1"], 0.8),
+        ("MIN_BEND_FEATURE_CLEARANCE", ["Face1", "Face2"], 0.25),
+        ("MIN_BEND_RADIUS", ["Face1"], 0.8),
+    ]
+    assert gui.Selection.selections == [
+        ("DfmDocument", "Bend", "Face1"),
+        ("DfmDocument", "Bend", "Face2"),
+    ]
+
+
+def test_audit_sheetmetal_dfm_reports_missing_native_metadata() -> None:
+    result = audit_dfm(
+        None,
+        FakeDocument(),
+        2,
+        {
+            "process": "sheet_metal",
+            "object_names": ["ThinBox"],
+        },
+    )
+
+    assert result["violations"] == []
+    assert result["valid"] is False
+    assert result["scope_limitations"] == [
+        {
+            "code": "SHEET_THICKNESS_NOT_AVAILABLE",
+            "object_name": "ThinBox",
+            "message": (
+                "Object 'ThinBox' does not expose a positive native Thickness "
+                "property on itself or its base-object chain."
+            ),
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"min_bend_radius_factor": -1},
+        {"min_bend_feature_clearance": -1},
+        {"min_k_factor": 1.1},
+        {"max_k_factor": -0.1},
+        {"min_k_factor": 0.8, "max_k_factor": 0.2},
+    ],
+)
+def test_audit_sheetmetal_dfm_rejects_invalid_rule_ranges(
+    params: dict[str, Any],
+) -> None:
+    with pytest.raises(WalterRpcError, match="factor|clearance") as exc_info:
+        audit_dfm(
+            None,
+            FakeSheetMetalDocument(),
+            0,
+            {
+                "process": "sheet_metal",
+                "object_names": ["Bend"],
+                **params,
+            },
         )
 
     assert exc_info.value.error_code == "INVALID_REQUEST"

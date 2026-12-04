@@ -1082,6 +1082,30 @@ def test_native_sheetmetal_base_bend_unfold_and_verified_export(
     assert len(document.SheetBody.Shape.Solids) == 1
     assert document.SheetBody.Shape.isValid()
 
+    revision_before_dfm = bridge.revisions.revision(document)
+    object_count_before_dfm = len(document.Objects)
+    shape_before_dfm = document.Bend.Shape.copy()
+    sheetmetal_dfm = bridge.execute(
+        "audit_dfm",
+        {
+            "doc_name": document.Name,
+            "process": "sheet_metal",
+            "object_names": ["Bend"],
+            "min_bend_radius_factor": 1.01,
+            "min_bend_feature_clearance": 0.0,
+        },
+    )
+    assert bridge.revisions.revision(document) == revision_before_dfm
+    assert len(document.Objects) == object_count_before_dfm
+    assert document.Bend.Shape.Volume == pytest.approx(shape_before_dfm.Volume)
+    assert not sheetmetal_dfm["scope_limitations"]
+    assert [
+        finding["code"]
+        for finding in sheetmetal_dfm["violations"]
+        if finding["code"] != "INVALID_GEOMETRY"
+    ] == ["MIN_BEND_RADIUS"]
+    assert sheetmetal_dfm["highlighted"] == []
+
     model.call(
         "set_parameter",
         {

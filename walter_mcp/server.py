@@ -338,12 +338,22 @@ def audit_geometry(
 @server.tool()
 def audit_dfm(
     object_names: Annotated[list[str], Field(min_length=1)],
-    process: Literal["fdm"] = "fdm",
+    process: Literal["fdm", "sheet_metal"] = "fdm",
     min_wall_thickness: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 0.8,
     max_overhang_angle: Annotated[
         float,
         Field(ge=0, le=90, allow_inf_nan=False),
     ] = 45.0,
+    min_bend_radius_factor: Annotated[
+        float,
+        Field(ge=0, allow_inf_nan=False),
+    ] = 1.0,
+    min_bend_feature_clearance: Annotated[
+        float,
+        Field(ge=0, allow_inf_nan=False),
+    ] = 1.0,
+    min_k_factor: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)] = 0.0,
+    max_k_factor: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)] = 1.0,
     interference_threshold: Annotated[
         float,
         Field(ge=0, allow_inf_nan=False),
@@ -351,17 +361,29 @@ def audit_dfm(
     highlight: bool = False,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
-    """Audit native FDM walls, planar overhangs, and collisions; optionally highlight faces."""
+    """Audit native FDM or SheetMetal DFM rules; optionally highlight exact faces."""
+    process_params: dict[str, Any] = (
+        {
+            "min_wall_thickness": min_wall_thickness,
+            "max_overhang_angle": max_overhang_angle,
+        }
+        if process == "fdm"
+        else {
+            "min_bend_radius_factor": min_bend_radius_factor,
+            "min_bend_feature_clearance": min_bend_feature_clearance,
+            "min_k_factor": min_k_factor,
+            "max_k_factor": max_k_factor,
+        }
+    )
     return client.call(
         "audit_dfm",
         _params(
             doc_name=doc_name,
             object_names=object_names,
             process=process,
-            min_wall_thickness=min_wall_thickness,
-            max_overhang_angle=max_overhang_angle,
             interference_threshold=interference_threshold,
             highlight=highlight,
+            **process_params,
         ),
     )
 

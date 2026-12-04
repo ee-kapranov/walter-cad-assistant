@@ -26,6 +26,9 @@ Completed increments:
 - Verified STEP, 3MF, STL, and face-normal DXF exports with round-trip checks.
 - Initial planar FDM wall-thickness and overhang auditing with live `FaceN`
   highlighting.
+- SheetMetal bend-radius, ANSI-normalized K-factor, and cylindrical
+  bend-to-feature clearance auditing with exact native face highlighting and
+  conservative missing-metadata diagnostics.
 - Native static and frequency CalculiX analyses with Gmsh, bounded solver
   processes, structured metrics, heatmap streaming, and one-step Undo/Redo.
 - Native TechDraw pages with linked Front/Top/Right projections and overall
@@ -49,8 +52,7 @@ Completed increments:
 
 The following plan items remain outside the completed scope:
 
-- SheetMetal-specific bend-radius/clearance/K-factor DFM, CNC DFM, and arbitrary
-  curved B-Rep DFM.
+- CNC DFM and arbitrary curved B-Rep DFM.
 - A live MCP endpoint for promoting arbitrary candidate source. Candidate
   registration and evidence-bound stabilization remain local maintainer
   operations so tools cannot self-certify through the running GUI bridge.
@@ -72,7 +74,7 @@ python3 scripts/check_adr_append_only.py
 
 Latest results:
 
-- Unit tests: `121 passed`.
+- Unit tests: `128 passed`.
 - Flatpak FreeCAD headless tests: `40 passed` across `tests/headless/` and
   `walter_tools/tests/`.
 - Ruff: all checks passed.
