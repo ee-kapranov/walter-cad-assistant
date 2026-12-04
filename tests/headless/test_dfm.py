@@ -358,3 +358,70 @@ def test_native_cnc_audit_reports_lateral_toolpath_collision_read_only(
         "volume": pocket.Shape.Volume,
         "object_count": len(document.Objects),
     } == state_before
+
+
+def test_native_cnc_audit_reports_oriented_fixture_collision_read_only(
+    dfm_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = dfm_session
+    work_body = document.addObject("PartDesign::Body", "OrientedWorkBody")
+    stock = work_body.newObject("PartDesign::AdditiveBox", "OrientedStock")
+    stock.Length = 20.0
+    stock.Width = 20.0
+    stock.Height = 10.0
+    document.recompute()
+    pocket = work_body.newObject("PartDesign::SubtractiveBox", "OrientedPocket")
+    pocket.Length = 10.0
+    pocket.Width = 10.0
+    pocket.Height = 6.0
+    pocket.Placement.Base = App.Vector(5.0, 5.0, 4.0)
+    document.recompute()
+
+    fixture_body = document.addObject("PartDesign::Body", "OrientedFixtureBody")
+    fixture = fixture_body.newObject("PartDesign::AdditiveBox", "OrientedFixture")
+    fixture.Length = 2.0
+    fixture.Width = 2.0
+    fixture.Height = 8.0
+    fixture.Placement.Base = App.Vector(15.0, 9.0, 9.0)
+    document.recompute()
+    revision = bridge.revisions.revision(document)
+    state_before = {
+        "pocket_hash": pocket.Shape.hashCode(),
+        "fixture_hash": fixture.Shape.hashCode(),
+        "object_count": len(document.Objects),
+    }
+
+    result = bridge.execute(
+        "audit_dfm",
+        {
+            "doc_name": document.Name,
+            "object_names": ["OrientedPocket"],
+            "process": "cnc",
+            "fixture_object_names": ["OrientedFixture"],
+            "tool_diameter": 2.0,
+            "holder_diameter": 4.0,
+            "tool_stickout": 5.0,
+            "tool_axis": [1.0, 0.0, 1.0],
+            "min_internal_corner_radius": 0.0,
+            "max_tool_reach": 0.0,
+        },
+    )
+
+    collision = next(
+        item
+        for item in result["violations"]
+        if item["code"] == "TOOL_HOLDER_COLLISION"
+    )
+    assert collision["related_object_name"] == "OrientedFixture"
+    assert collision["tool_axis"] == pytest.approx(
+        [2.0**-0.5, 0.0, 2.0**-0.5]
+    )
+    assert collision["measured"] > 0.05
+    assert collision["related_sub_elements"]
+    assert result["state_revision"] == revision
+    assert bridge.revisions.revision(document) == revision
+    assert {
+        "pocket_hash": pocket.Shape.hashCode(),
+        "fixture_hash": fixture.Shape.hashCode(),
+        "object_count": len(document.Objects),
+    } == state_before

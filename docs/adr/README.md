@@ -29,6 +29,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0023](0023-cnc-z-axis-tool-reach-contract.md)                     | CNC Z-Axis Tool-Reach Contract                                       | Accepted | 2026-12-04 | `walter_bridge`, `walter_mcp`, `tests`, `skills`, `docs` |
 | [ADR-0024](0024-cnc-fixture-swept-envelope-contract.md)                | CNC Fixture Swept-Envelope Contract                                  | Accepted | 2026-12-04 | `walter_bridge`, `walter_mcp`, `tests`, `skills`, `docs` |
 | [ADR-0025](0025-lateral-cnc-swept-path-contract.md)                     | Lateral CNC Swept-Path Contract                                       | Accepted | 2026-12-04 | `walter_bridge`, `walter_mcp`, `tests`, `skills`, `docs` |
+| [ADR-0026](0026-oriented-cnc-access-contract.md)                 | Oriented CNC Access Contract                                       | Accepted | 2026-12-04 | `walter_bridge`, `walter_mcp`, `tests`, `skills`, `docs` |
 
 ## Quick Rules
 
