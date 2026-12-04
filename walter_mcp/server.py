@@ -359,6 +359,22 @@ def audit_dfm(
         Field(ge=0, allow_inf_nan=False),
     ] = 1.0,
     max_tool_reach: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 50.0,
+    fixture_object_names: Annotated[
+        list[Annotated[str, Field(min_length=1)]] | None,
+        Field(min_length=1),
+    ] = None,
+    tool_diameter: Annotated[
+        float | None,
+        Field(gt=0, allow_inf_nan=False),
+    ] = None,
+    holder_diameter: Annotated[
+        float | None,
+        Field(gt=0, allow_inf_nan=False),
+    ] = None,
+    tool_stickout: Annotated[
+        float | None,
+        Field(gt=0, allow_inf_nan=False),
+    ] = None,
     interference_threshold: Annotated[
         float,
         Field(ge=0, allow_inf_nan=False),
@@ -381,6 +397,10 @@ def audit_dfm(
         "cnc": {
             "min_internal_corner_radius": min_internal_corner_radius,
             "max_tool_reach": max_tool_reach,
+            "fixture_object_names": fixture_object_names,
+            "tool_diameter": tool_diameter,
+            "holder_diameter": holder_diameter,
+            "tool_stickout": tool_stickout,
         },
     }[process]
     return client.call(

@@ -233,3 +233,72 @@ def test_native_cnc_audit_reports_enclosed_floor_axis_obstruction_read_only(
         "edge_count": len(cavity.Shape.Edges),
         "hash": cavity.Shape.hashCode(),
     } == shape_before
+
+
+def test_native_cnc_audit_reports_fixture_holder_swept_collision_read_only(
+    dfm_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = dfm_session
+    work_body = document.addObject("PartDesign::Body", "WorkBody")
+    stock = work_body.newObject("PartDesign::AdditiveBox", "Stock")
+    stock.Length = 20.0
+    stock.Width = 20.0
+    stock.Height = 10.0
+    document.recompute()
+    pocket = work_body.newObject("PartDesign::SubtractiveBox", "Pocket")
+    pocket.Length = 10.0
+    pocket.Width = 10.0
+    pocket.Height = 6.0
+    pocket.Placement.Base = App.Vector(5.0, 5.0, 4.0)
+    document.recompute()
+
+    fixture_body = document.addObject("PartDesign::Body", "FixtureBody")
+    fixture = fixture_body.newObject("PartDesign::AdditiveBox", "Fixture")
+    fixture.Length = 1.0
+    fixture.Width = 1.0
+    fixture.Height = 8.0
+    fixture.Placement.Base = App.Vector(12.0, 10.0, 8.0)
+    document.recompute()
+    revision = bridge.revisions.revision(document)
+    state_before = {
+        "pocket_hash": pocket.Shape.hashCode(),
+        "fixture_hash": fixture.Shape.hashCode(),
+        "object_count": len(document.Objects),
+    }
+
+    result = bridge.execute(
+        "audit_dfm",
+        {
+            "doc_name": document.Name,
+            "object_names": ["Pocket"],
+            "process": "cnc",
+            "fixture_object_names": ["Fixture"],
+            "tool_diameter": 2.0,
+            "holder_diameter": 6.0,
+            "tool_stickout": 5.0,
+            "min_internal_corner_radius": 0.0,
+            "max_tool_reach": 0.0,
+        },
+    )
+
+    holder = next(
+        item
+        for item in result["violations"]
+        if item["code"] == "TOOL_HOLDER_COLLISION"
+    )
+    assert holder["sub_elements"] == ["Face11"]
+    assert holder["related_object_name"] == "Fixture"
+    assert holder["component_diameter"] == 6.0
+    assert holder["measured"] > 0.05
+    assert holder["related_sub_elements"]
+    assert not any(
+        item["code"] == "TOOL_CUTTER_COLLISION"
+        for item in result["violations"]
+    )
+    assert result["state_revision"] == revision
+    assert bridge.revisions.revision(document) == revision
+    assert {
+        "pocket_hash": pocket.Shape.hashCode(),
+        "fixture_hash": fixture.Shape.hashCode(),
+        "object_count": len(document.Objects),
+    } == state_before

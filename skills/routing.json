@@ -65,6 +65,8 @@
         "fdm dfm",
         "cnc dfm",
         "tool reach",
+        "cutter holder collision",
+        "fixture collision",
         "thin wall",
         "overhang",
         "static fem",
