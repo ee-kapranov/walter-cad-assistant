@@ -12,9 +12,15 @@ from walter_bridge.protocol import WalterRpcError
 DEFAULT_INTERFERENCE_THRESHOLD = 0.05
 DEFAULT_MAX_OVERHANG_ANGLE = 45.0
 DEFAULT_MIN_WALL_THICKNESS = 0.8
+DEFAULT_MIN_BEND_RADIUS_FACTOR = 1.0
+DEFAULT_MIN_BEND_FEATURE_CLEARANCE = 1.0
+DEFAULT_MIN_K_FACTOR = 0.0
+DEFAULT_MAX_K_FACTOR = 1.0
 _PLANAR_FACE_TYPE = "Part::GeomPlane"
+_CYLINDER_FACE_TYPE = "Part::GeomCylinder"
 _DISTANCE_EPSILON = 1e-7
 _OPPOSING_NORMAL_TOLERANCE = -0.999
+_PROPERTY_TOLERANCE = 1e-6
 
 
 def _finite_number(
@@ -209,6 +215,257 @@ def _scope_limitations(shapes: list[tuple[Any, Any]]) -> list[dict[str, Any]]:
     return limitations
 
 
+def _native_number(obj: Any, names: tuple[str, ...]) -> float | None:
+    for name in names:
+        if not hasattr(obj, name):
+            continue
+        value = getattr(obj, name)
+        value = getattr(value, "Value", value)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        result = float(value)
+        if math.isfinite(result):
+            return result
+        return None
+    return None
+
+
+def _linked_base(obj: Any) -> Any | None:
+    link = getattr(obj, "baseObject", None)
+    if isinstance(link, tuple) and link:
+        return link[0]
+    return link
+
+
+def _inherited_native_number(
+    obj: Any,
+    names: tuple[str, ...],
+) -> tuple[float | None, str | None]:
+    visited: set[int] = set()
+    current = obj
+    while current is not None and id(current) not in visited:
+        visited.add(id(current))
+        value = _native_number(current, names)
+        if value is not None:
+            return value, str(current.Name)
+        current = _linked_base(current)
+    return None, None
+
+
+def _known_bend_radii(obj: Any, default_thickness: float) -> set[float]:
+    radii: set[float] = set()
+    visited: set[int] = set()
+    current = obj
+    while current is not None and id(current) not in visited:
+        visited.add(id(current))
+        radius = _native_number(current, ("Radius", "radius"))
+        thickness = _native_number(current, ("Thickness", "thickness"))
+        if radius is not None and radius > 0:
+            radii.add(radius)
+            radii.add(radius + (thickness or default_thickness))
+        current = _linked_base(current)
+    return radii
+
+
+def _cylinder_faces(shape: Any) -> list[tuple[int, Any, float]]:
+    result: list[tuple[int, Any, float]] = []
+    for index, face in enumerate(shape.Faces, start=1):
+        surface = getattr(face, "Surface", None)
+        if getattr(surface, "TypeId", None) != _CYLINDER_FACE_TYPE:
+            continue
+        radius = getattr(surface, "Radius", None)
+        if isinstance(radius, bool) or not isinstance(radius, (int, float)):
+            continue
+        radius = float(radius)
+        if math.isfinite(radius) and radius > 0:
+            result.append((index, face, radius))
+    return result
+
+
+def _same_radius(first: float, second: float) -> bool:
+    return math.isclose(
+        first,
+        second,
+        rel_tol=_PROPERTY_TOLERANCE,
+        abs_tol=_PROPERTY_TOLERANCE,
+    )
+
+
+def _sheetmetal_violations(
+    objects_and_shapes: list[tuple[Any, Any]],
+    minimum_radius_factor: float,
+    minimum_clearance: float,
+    minimum_k_factor: float,
+    maximum_k_factor: float,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    violations: list[dict[str, Any]] = []
+    limitations: list[dict[str, Any]] = []
+    for obj, shape in objects_and_shapes:
+        thickness, thickness_source = _inherited_native_number(
+            obj,
+            ("Thickness", "thickness"),
+        )
+        radius = _native_number(obj, ("Radius", "radius"))
+        if thickness is None or thickness <= 0:
+            limitations.append(
+                {
+                    "code": "SHEET_THICKNESS_NOT_AVAILABLE",
+                    "object_name": obj.Name,
+                    "message": (
+                        f"Object {obj.Name!r} does not expose a positive native "
+                        "Thickness property on itself or its base-object chain."
+                    ),
+                }
+            )
+            continue
+        if radius is None or radius <= 0:
+            limitations.append(
+                {
+                    "code": "BEND_RADIUS_NOT_AVAILABLE",
+                    "object_name": obj.Name,
+                    "message": (
+                        f"Object {obj.Name!r} does not expose a positive native "
+                        "Radius property."
+                    ),
+                }
+            )
+            continue
+
+        cylinder_faces = _cylinder_faces(shape)
+        known_bend_radii = _known_bend_radii(obj, thickness)
+        bend_faces = [
+            item
+            for item in cylinder_faces
+            if any(_same_radius(item[2], known) for known in known_bend_radii)
+        ]
+        if not bend_faces:
+            limitations.append(
+                {
+                    "code": "BEND_FACE_NOT_CLASSIFIED",
+                    "object_name": obj.Name,
+                    "message": (
+                        f"No cylindrical face on {obj.Name!r} matches its native "
+                        f"{radius:g} mm radius or {radius + thickness:g} mm outer radius."
+                    ),
+                }
+            )
+
+        required_radius = minimum_radius_factor * thickness
+        if radius < required_radius:
+            violations.append(
+                {
+                    "code": "MIN_BEND_RADIUS",
+                    "object_name": obj.Name,
+                    "sub_elements": [f"Face{index}" for index, _face, _value in bend_faces],
+                    "measured": radius,
+                    "threshold": required_radius,
+                    "unit": "mm",
+                    "radius_factor": radius / thickness,
+                    "minimum_radius_factor": minimum_radius_factor,
+                    "thickness": thickness,
+                    "thickness_source": thickness_source,
+                    "message": (
+                        f"Bend radius {radius:g} mm is below the required "
+                        f"{required_radius:g} mm ({minimum_radius_factor:g} × thickness)."
+                    ),
+                }
+            )
+
+        k_factor = _native_number(obj, ("kfactor", "KFactor"))
+        if k_factor is not None:
+            standard = str(getattr(obj, "KFactorStandard", "ansi")).lower()
+            normalized_k_factor = k_factor / 2.0 if standard == "din" else k_factor
+            if not minimum_k_factor <= normalized_k_factor <= maximum_k_factor:
+                violations.append(
+                    {
+                        "code": "K_FACTOR_OUT_OF_RANGE",
+                        "object_name": obj.Name,
+                        "sub_elements": [
+                            f"Face{index}" for index, _face, _value in bend_faces
+                        ],
+                        "measured": normalized_k_factor,
+                        "threshold": [minimum_k_factor, maximum_k_factor],
+                        "unit": None,
+                        "native_value": k_factor,
+                        "standard": standard,
+                        "message": (
+                            f"Normalized K-factor {normalized_k_factor:g} is outside "
+                            f"[{minimum_k_factor:g}, {maximum_k_factor:g}]."
+                        ),
+                    }
+                )
+        elif getattr(getattr(obj, "Proxy", None), "__class__", type(None)).__name__ in {
+            "SMBendWall",
+        }:
+            limitations.append(
+                {
+                    "code": "K_FACTOR_NOT_AVAILABLE",
+                    "object_name": obj.Name,
+                    "message": (
+                        f"Native bend object {obj.Name!r} does not expose a K-factor "
+                        "property."
+                    ),
+                }
+            )
+
+        bend_face_indexes = {index for index, _face, _radius in bend_faces}
+        feature_faces = [
+            item for item in cylinder_faces if item[0] not in bend_face_indexes
+        ]
+        measured_pairs: list[tuple[float, int, int]] = []
+        for bend_index, bend_face, _bend_radius in bend_faces:
+            for feature_index, feature_face, _feature_radius in feature_faces:
+                try:
+                    distance = float(bend_face.distToShape(feature_face)[0])
+                except Exception as exc:
+                    raise WalterRpcError(
+                        "INVALID_REQUEST",
+                        f"SheetMetal clearance measurement failed for {obj.Name!r}: {exc}",
+                        data={
+                            "object_name": obj.Name,
+                            "sub_elements": [
+                                f"Face{bend_index}",
+                                f"Face{feature_index}",
+                            ],
+                        },
+                    ) from exc
+                if not math.isfinite(distance):
+                    raise WalterRpcError(
+                        "INVALID_REQUEST",
+                        f"SheetMetal clearance measurement failed for {obj.Name!r}",
+                        data={
+                            "object_name": obj.Name,
+                            "sub_elements": [
+                                f"Face{bend_index}",
+                                f"Face{feature_index}",
+                            ],
+                        },
+                    )
+                measured_pairs.append((distance, bend_index, feature_index))
+        if measured_pairs:
+            distance, bend_index, feature_index = min(measured_pairs)
+            if distance < minimum_clearance:
+                violations.append(
+                    {
+                        "code": "MIN_BEND_FEATURE_CLEARANCE",
+                        "object_name": obj.Name,
+                        "sub_elements": [
+                            f"Face{bend_index}",
+                            f"Face{feature_index}",
+                        ],
+                        "measured": distance,
+                        "threshold": minimum_clearance,
+                        "unit": "mm",
+                        "message": (
+                            f"Feature face Face{feature_index} is {distance:g} mm "
+                            f"from bend face Face{bend_index}, below the "
+                            f"{minimum_clearance:g} mm minimum."
+                        ),
+                    }
+                )
+    return violations, limitations
+
+
 def _violation_sort_key(violation: dict[str, Any]) -> tuple[Any, ...]:
     return (
         str(violation["object_name"]),
@@ -254,26 +511,14 @@ def audit_dfm(
     state_revision: int,
     params: dict[str, Any],
 ) -> dict[str, Any]:
-    """Audit native planar FDM geometry without mutating the FreeCAD document."""
+    """Audit native manufacturing geometry without mutating the FreeCAD document."""
     process = params.get("process", "fdm")
-    if process != "fdm":
+    if process not in {"fdm", "sheet_metal"}:
         raise WalterRpcError(
             "INVALID_REQUEST",
-            "process must be 'fdm'",
+            "process must be 'fdm' or 'sheet_metal'",
             data={"process": process},
         )
-    minimum = _finite_number(
-        params,
-        "min_wall_thickness",
-        DEFAULT_MIN_WALL_THICKNESS,
-    )
-    maximum = _finite_number(
-        params,
-        "max_overhang_angle",
-        DEFAULT_MAX_OVERHANG_ANGLE,
-        maximum=90.0,
-        allow_zero=True,
-    )
     highlight = params.get("highlight", False)
     if not isinstance(highlight, bool):
         raise WalterRpcError("INVALID_REQUEST", "highlight must be a boolean")
@@ -302,11 +547,76 @@ def audit_dfm(
         shapes.append((obj, world_shape_copy(obj)))
 
     violations = _geometry_violations(geometry_audit)
-    for obj, shape in shapes:
-        violations.extend(_wall_violations(obj.Name, shape, minimum))
-        violations.extend(_overhang_violations(obj.Name, shape, maximum))
+    if process == "fdm":
+        minimum = _finite_number(
+            params,
+            "min_wall_thickness",
+            DEFAULT_MIN_WALL_THICKNESS,
+        )
+        maximum = _finite_number(
+            params,
+            "max_overhang_angle",
+            DEFAULT_MAX_OVERHANG_ANGLE,
+            maximum=90.0,
+            allow_zero=True,
+        )
+        for obj, shape in shapes:
+            violations.extend(_wall_violations(obj.Name, shape, minimum))
+            violations.extend(_overhang_violations(obj.Name, shape, maximum))
+        rules = {
+            "min_wall_thickness": minimum,
+            "max_overhang_angle": maximum,
+            "interference_threshold": geometry_audit["interference_threshold"],
+        }
+        scope_limitations = _scope_limitations(shapes)
+    else:
+        minimum_radius_factor = _finite_number(
+            params,
+            "min_bend_radius_factor",
+            DEFAULT_MIN_BEND_RADIUS_FACTOR,
+            allow_zero=True,
+        )
+        minimum_clearance = _finite_number(
+            params,
+            "min_bend_feature_clearance",
+            DEFAULT_MIN_BEND_FEATURE_CLEARANCE,
+            allow_zero=True,
+        )
+        minimum_k_factor = _finite_number(
+            params,
+            "min_k_factor",
+            DEFAULT_MIN_K_FACTOR,
+            maximum=1.0,
+            allow_zero=True,
+        )
+        maximum_k_factor = _finite_number(
+            params,
+            "max_k_factor",
+            DEFAULT_MAX_K_FACTOR,
+            maximum=1.0,
+            allow_zero=True,
+        )
+        if minimum_k_factor > maximum_k_factor:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "min_k_factor must be less than or equal to max_k_factor",
+            )
+        sheetmetal_violations, scope_limitations = _sheetmetal_violations(
+            shapes,
+            minimum_radius_factor,
+            minimum_clearance,
+            minimum_k_factor,
+            maximum_k_factor,
+        )
+        violations.extend(sheetmetal_violations)
+        rules = {
+            "min_bend_radius_factor": minimum_radius_factor,
+            "min_bend_feature_clearance": minimum_clearance,
+            "min_k_factor": minimum_k_factor,
+            "max_k_factor": maximum_k_factor,
+            "interference_threshold": geometry_audit["interference_threshold"],
+        }
     violations.sort(key=_violation_sort_key)
-    scope_limitations = _scope_limitations(shapes)
     highlighted = (
         highlight_dfm(gui, document, violations)
         if highlight and gui is not None
@@ -316,11 +626,7 @@ def audit_dfm(
         "doc_name": document.Name,
         "state_revision": state_revision,
         "process": process,
-        "rules": {
-            "min_wall_thickness": minimum,
-            "max_overhang_angle": maximum,
-            "interference_threshold": geometry_audit["interference_threshold"],
-        },
+        "rules": rules,
         "geometry": geometry_audit,
         "violations": violations,
         "violation_count": len(violations),

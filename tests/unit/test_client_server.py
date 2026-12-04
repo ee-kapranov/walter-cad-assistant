@@ -270,7 +270,6 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "interference_threshold"
     ]["minimum"] == 0
     assert tools["audit_dfm"].input_schema["required"] == ["object_names"]
-    assert tools["audit_dfm"].input_schema["properties"]["process"]["const"] == "fdm"
     assert (
         tools["audit_dfm"].input_schema["properties"]["max_overhang_angle"]["maximum"]
         == 90
@@ -349,6 +348,10 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     countersunk = tools["add_countersunk_hole_pattern"].input_schema
     assert countersunk["properties"]["centers"]["minItems"] == 1
     assert countersunk["properties"]["allow_generated_face"]["default"] is False
+    dfm = tools["audit_dfm"].input_schema
+    assert dfm["properties"]["process"]["enum"] == ["fdm", "sheet_metal"]
+    assert dfm["properties"]["min_k_factor"]["maximum"] == 1
+    assert dfm["properties"]["min_bend_feature_clearance"]["minimum"] == 0
     assert tools["add_sheetmetal_base_wall"].input_schema["required"] == [
         "body_name",
         "sketch_name",
