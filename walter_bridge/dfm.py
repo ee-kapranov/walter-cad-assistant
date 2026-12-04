@@ -81,11 +81,61 @@ def _optional_object_names(params: dict[str, Any], name: str) -> list[str]:
     return names
 
 
+def _optional_lateral_toolpath(
+    params: dict[str, Any],
+) -> list[tuple[float, float]]:
+    value = params.get("lateral_toolpath_points")
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) < 2:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "lateral_toolpath_points must contain at least two XY points",
+        )
+    points: list[tuple[float, float]] = []
+    for index, point in enumerate(value):
+        if not isinstance(point, (list, tuple)) or len(point) != 2:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"lateral_toolpath_points[{index}] must contain exactly X and Y",
+            )
+        coordinates: list[float] = []
+        for coordinate, label in zip(point, ("X", "Y"), strict=True):
+            if isinstance(coordinate, bool) or not isinstance(
+                coordinate, (int, float)
+            ):
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    f"lateral_toolpath_points[{index}] {label} must be a number",
+                )
+            result = float(coordinate)
+            if not math.isfinite(result):
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    f"lateral_toolpath_points[{index}] {label} must be finite",
+                )
+            coordinates.append(result)
+        normalized = (coordinates[0], coordinates[1])
+        if points:
+            previous = points[-1]
+            if math.hypot(
+                normalized[0] - previous[0],
+                normalized[1] - previous[1],
+            ) <= _DISTANCE_EPSILON:
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    "lateral_toolpath_points must not contain duplicate "
+                    "consecutive points",
+                )
+        points.append(normalized)
+    return points
+
+
 def _required_positive_number(params: dict[str, Any], name: str) -> float:
     if name not in params:
         raise WalterRpcError(
             "INVALID_REQUEST",
-            f"{name} is required when fixture_object_names is provided",
+            f"{name} is required for CNC swept-envelope checks",
         )
     return _finite_number(params, name, 1.0)
 
@@ -732,15 +782,15 @@ def _cnc_reach_violations(
     return violations
 
 
-def _intersecting_fixture_faces(fixture_shape: Any, envelope: Any) -> list[str]:
+def _intersecting_envelope_faces(shape: Any, envelope: Any) -> list[str]:
     result: list[str] = []
-    for index, face in enumerate(fixture_shape.Faces, start=1):
+    for index, face in enumerate(shape.Faces, start=1):
         try:
             distance = float(face.distToShape(envelope)[0])
         except Exception as exc:
             raise WalterRpcError(
                 "INVALID_REQUEST",
-                f"Unable to classify intersecting fixture Face{index}: {exc}",
+                f"Unable to classify intersecting Face{index}: {exc}",
                 data={"sub_element": f"Face{index}"},
             ) from exc
         if distance <= _DISTANCE_EPSILON:
@@ -803,7 +853,7 @@ def _fixture_envelope_collisions(
             "object_name": workpiece_name,
             "sub_elements": [f"Face{floor_index}"],
             "related_object_name": fixture_object.Name,
-            "related_sub_elements": _intersecting_fixture_faces(
+            "related_sub_elements": _intersecting_envelope_faces(
                 fixture_shape,
                 envelope,
             ),
@@ -871,6 +921,183 @@ def _cnc_fixture_violations(
                         floor_index,
                     )
                 )
+    return violations
+
+
+def _lateral_tool_envelope(
+    floor_point: Any,
+    start: tuple[float, float],
+    end: tuple[float, float],
+    start_z: float,
+    end_z: float,
+    diameter: float,
+) -> Any:
+    """Build a private capsule-shaped sweep for one straight XY path segment."""
+    if end_z <= start_z:
+        raise ValueError("Envelope height must be positive")
+    dx = end[0] - start[0]
+    dy = end[1] - start[1]
+    length = math.hypot(dx, dy)
+    if length <= _DISTANCE_EPSILON:
+        raise ValueError("Path segment length must be positive")
+    try:
+        import Part  # type: ignore[import-not-found]
+
+        radius = diameter / 2.0
+        height = end_z - start_z
+        axis = type(floor_point)(0.0, 0.0, 1.0)
+        start_center = type(floor_point)(start[0], start[1], start_z)
+        end_center = type(floor_point)(end[0], end[1], start_z)
+        start_cap = Part.makeCylinder(radius, height, start_center, axis)
+        end_cap = Part.makeCylinder(radius, height, end_center, axis)
+        center_prism = Part.makeBox(
+            length,
+            diameter,
+            height,
+            type(floor_point)(start[0], start[1] - radius, start_z),
+        )
+        center_prism.rotate(
+            start_center,
+            axis,
+            math.degrees(math.atan2(dy, dx)),
+        )
+        return center_prism.fuse(start_cap).fuse(end_cap)
+    except Exception as exc:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Unable to construct lateral tool envelope: {exc}",
+        ) from exc
+
+
+def _lateral_envelope_collisions(
+    workpiece: Any,
+    floor_index: int,
+    floor_point: Any,
+    path: list[tuple[float, float]],
+    collision_shapes: list[tuple[Any, Any]],
+    start_z: float,
+    end_z: float,
+    diameter: float,
+    component: str,
+    threshold: float,
+) -> list[dict[str, Any]]:
+    if end_z <= start_z:
+        return []
+    violations: list[dict[str, Any]] = []
+    for segment_index in range(1, len(path)):
+        start = path[segment_index - 1]
+        end = path[segment_index]
+        envelope = _lateral_tool_envelope(
+            floor_point,
+            start,
+            end,
+            start_z,
+            end_z,
+            diameter,
+        )
+        for collision_object, collision_shape in collision_shapes:
+            try:
+                common_volume = float(collision_shape.common(envelope).Volume)
+            except Exception as exc:
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    "Unable to evaluate lateral tool envelope against "
+                    f"{collision_object.Name!r}: {exc}",
+                    data={
+                        "object_name": workpiece.Name,
+                        "collision_object_name": collision_object.Name,
+                        "sub_element": f"Face{floor_index}",
+                    },
+                ) from exc
+            if not math.isfinite(common_volume) or common_volume < 0:
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    f"{component.capitalize()} lateral collision volume is invalid",
+                    data={
+                        "object_name": workpiece.Name,
+                        "collision_object_name": collision_object.Name,
+                        "common_volume": common_volume,
+                    },
+                )
+            if common_volume <= threshold:
+                continue
+            violations.append(
+                {
+                    "code": f"TOOLPATH_{component.upper()}_COLLISION",
+                    "object_name": workpiece.Name,
+                    "sub_elements": [f"Face{floor_index}"],
+                    "collision_object_name": collision_object.Name,
+                    "collision_sub_elements": _intersecting_envelope_faces(
+                        collision_shape,
+                        envelope,
+                    ),
+                    "measured": common_volume,
+                    "threshold": threshold,
+                    "unit": "mm^3",
+                    "component": component,
+                    "component_diameter": diameter,
+                    "path_segment": segment_index,
+                    "path_points": [[start[0], start[1]], [end[0], end[1]]],
+                    "envelope_z_min": start_z,
+                    "envelope_z_max": end_z,
+                    "tool_axis": [0.0, 0.0, 1.0],
+                    "message": (
+                        f"{component.capitalize()} lateral envelope segment "
+                        f"{segment_index} for {workpiece.Name!r} collides with "
+                        f"{collision_object.Name!r} by {common_volume:g} mm^3."
+                    ),
+                }
+            )
+    return violations
+
+
+def _cnc_lateral_violations(
+    shapes: list[tuple[Any, Any]],
+    fixtures: list[tuple[Any, Any]],
+    path: list[tuple[float, float]],
+    cutter_diameter: float,
+    holder_diameter: float,
+    tool_stickout: float,
+    threshold: float,
+) -> list[dict[str, Any]]:
+    collision_shapes = [*shapes, *fixtures]
+    access_plane_z = max(
+        float(shape.BoundBox.ZMax) for _obj, shape in collision_shapes
+    )
+    violations: list[dict[str, Any]] = []
+    for obj, shape in shapes:
+        for floor_index, _face, floor_point, _depth in _cnc_internal_floors(shape):
+            floor_z = float(floor_point.z)
+            cutter_end_z = min(floor_z + tool_stickout, access_plane_z)
+            holder_start_z = floor_z + tool_stickout
+            violations.extend(
+                _lateral_envelope_collisions(
+                    obj,
+                    floor_index,
+                    floor_point,
+                    path,
+                    collision_shapes,
+                    floor_z,
+                    cutter_end_z,
+                    cutter_diameter,
+                    "cutter",
+                    threshold,
+                )
+            )
+            violations.extend(
+                _lateral_envelope_collisions(
+                    obj,
+                    floor_index,
+                    floor_point,
+                    path,
+                    collision_shapes,
+                    holder_start_z,
+                    access_plane_z,
+                    holder_diameter,
+                    "holder",
+                    threshold,
+                )
+            )
     return violations
 
 
@@ -1008,6 +1235,7 @@ def audit_dfm(
             "highlight=true requires a running FreeCAD GUI",
         )
     fixture_names = _optional_object_names(params, "fixture_object_names")
+    lateral_toolpath = _optional_lateral_toolpath(params)
     envelope_parameters = {
         name
         for name in ("tool_diameter", "holder_diameter", "tool_stickout")
@@ -1018,17 +1246,22 @@ def audit_dfm(
             "INVALID_REQUEST",
             "fixture_object_names is only supported for process='cnc'",
         )
-    if envelope_parameters and process != "cnc":
+    if (envelope_parameters or lateral_toolpath) and process != "cnc":
         raise WalterRpcError(
             "INVALID_REQUEST",
             "CNC envelope parameters require process='cnc'",
         )
-    if envelope_parameters and not fixture_names:
+    if envelope_parameters and not fixture_names and not lateral_toolpath:
         raise WalterRpcError(
             "INVALID_REQUEST",
-            "fixture_object_names is required for CNC envelope checks",
+            "fixture_object_names or lateral_toolpath_points is required "
+            "for CNC envelope checks",
         )
     object_names = params.get("object_names")
+    if fixture_names or lateral_toolpath:
+        tool_diameter = _required_positive_number(params, "tool_diameter")
+        holder_diameter = _required_positive_number(params, "holder_diameter")
+        tool_stickout = _required_positive_number(params, "tool_stickout")
     if fixture_names:
         overlap = sorted(set(object_names or []).intersection(fixture_names))
         if overlap:
@@ -1037,9 +1270,6 @@ def audit_dfm(
                 "fixture_object_names must be disjoint from object_names",
                 data={"duplicate_object_names": overlap},
             )
-        tool_diameter = _required_positive_number(params, "tool_diameter")
-        holder_diameter = _required_positive_number(params, "holder_diameter")
-        tool_stickout = _required_positive_number(params, "tool_stickout")
     interference_threshold = params.get(
         "interference_threshold",
         DEFAULT_INTERFERENCE_THRESHOLD,
@@ -1168,6 +1398,28 @@ def audit_dfm(
             rules.update(
                 {
                     "fixture_object_names": fixture_names,
+                    "tool_diameter": tool_diameter,
+                    "holder_diameter": holder_diameter,
+                    "tool_stickout": tool_stickout,
+                }
+            )
+        if lateral_toolpath:
+            violations.extend(
+                _cnc_lateral_violations(
+                    shapes,
+                    fixtures,
+                    lateral_toolpath,
+                    tool_diameter,
+                    holder_diameter,
+                    tool_stickout,
+                    geometry_audit["interference_threshold"],
+                )
+            )
+            rules.update(
+                {
+                    "lateral_toolpath_points": [
+                        [point[0], point[1]] for point in lateral_toolpath
+                    ],
                     "tool_diameter": tool_diameter,
                     "holder_diameter": holder_diameter,
                     "tool_stickout": tool_stickout,

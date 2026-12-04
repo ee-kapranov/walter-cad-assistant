@@ -60,6 +60,7 @@ class AssemblyReferenceInput(_StrictModel):
 
 FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
 Vector3Input = tuple[FiniteFloat, FiniteFloat, FiniteFloat]
+Vector2Input = tuple[FiniteFloat, FiniteFloat]
 
 
 class ClipPlaneInput(_StrictModel):
@@ -375,6 +376,10 @@ def audit_dfm(
         float | None,
         Field(gt=0, allow_inf_nan=False),
     ] = None,
+    lateral_toolpath_points: Annotated[
+        list[Vector2Input] | None,
+        Field(min_length=2),
+    ] = None,
     interference_threshold: Annotated[
         float,
         Field(ge=0, allow_inf_nan=False),
@@ -401,6 +406,7 @@ def audit_dfm(
             "tool_diameter": tool_diameter,
             "holder_diameter": holder_diameter,
             "tool_stickout": tool_stickout,
+            "lateral_toolpath_points": lateral_toolpath_points,
         },
     }[process]
     return client.call(

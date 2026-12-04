@@ -358,6 +358,9 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert dfm["properties"]["tool_diameter"]["anyOf"][0]["exclusiveMinimum"] == 0
     assert dfm["properties"]["holder_diameter"]["anyOf"][0]["exclusiveMinimum"] == 0
     assert dfm["properties"]["tool_stickout"]["anyOf"][0]["exclusiveMinimum"] == 0
+    assert (
+        dfm["properties"]["lateral_toolpath_points"]["anyOf"][0]["minItems"] == 2
+    )
     assert tools["add_sheetmetal_base_wall"].input_schema["required"] == [
         "body_name",
         "sketch_name",
@@ -590,6 +593,7 @@ def test_mcp_cnc_dfm_forwards_corner_radius(monkeypatch: pytest.MonkeyPatch) -> 
         tool_diameter=3.0,
         holder_diameter=8.0,
         tool_stickout=12.0,
+        lateral_toolpath_points=[(5.0, 5.0), (15.0, 5.0)],
         doc_name="Document",
     )
 
@@ -607,6 +611,7 @@ def test_mcp_cnc_dfm_forwards_corner_radius(monkeypatch: pytest.MonkeyPatch) -> 
                 "tool_diameter": 3.0,
                 "holder_diameter": 8.0,
                 "tool_stickout": 12.0,
+                "lateral_toolpath_points": [(5.0, 5.0), (15.0, 5.0)],
                 "interference_threshold": 0.05,
                 "highlight": False,
             },

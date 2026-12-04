@@ -14,7 +14,10 @@ description: Run native FEM, FDM, SheetMetal, or CNC DFM checks, structural stre
    and partial cylindrical `FaceN` fillets, then screens upward-facing internal
    floors for `max_tool_reach` and global +Z obstruction. When fixture objects,
    cutter/holder diameters, and tool stickout are explicitly supplied, screen
-   those floors for global +Z swept-envelope fixture collisions. Every process
+   those floors for global +Z swept-envelope fixture collisions. For an
+   explicit absolute-XY `lateral_toolpath_points` polyline, sweep the same
+   dimensions laterally at each detected floor and report cutter or holder
+   collisions with the native workpiece and named fixtures. Every process
    includes collision findings from `audit_geometry`.
 4. Treat `scope_limitations` as explicit uncertainty. A non-planar face outside the current rule scope is not evidence that the part passes.
 5. Use `highlight: true` only when live exact-sub-element feedback is useful. It adds native FreeCAD selections without opening an Undo transaction or changing the model, camera, or visibility.
@@ -27,10 +30,11 @@ description: Run native FEM, FDM, SheetMetal, or CNC DFM checks, structural stre
     and explicit output path. Require the native STEP, 3MF, STL, or face-normal
     DXF round-trip verification result before reporting success; do not describe
     an unverified file as ready to manufacture.
-12. Keep CNC claims within native radius, center-line reach, and explicitly
-    dimensioned global +Z fixture-envelope screening. Do not infer lateral
-    toolpaths, tapered tools, undercuts, setup count, arbitrary tool orientation,
-    or complete curved-surface accessibility from these findings.
+12. Keep CNC claims within native radius, center-line reach, explicitly
+    dimensioned global +Z envelopes, and engineer-supplied straight-segment XY
+    lateral paths. Do not infer CAM toolpaths, tapered tools, stock allowance,
+    undercuts, setup count, arbitrary tool orientation, or complete curved-surface
+    accessibility from these findings.
 
 This skill does not define revision handling, geometry construction, visual QA
 framing, TechDraw, semantic snapshots, or tool-registry promotion.
