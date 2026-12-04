@@ -161,6 +161,7 @@ def test_all_seed_tools_are_stable_searchable_and_deduplicated(
     _bridge, _document, root = tool_session
     loader = ToolLoader(root)
     expected = {
+        "cantilever_snap_fit",
         "bolt_pattern_holes",
         "wall_thickness_analyzer",
         "assembly_clearance_matrix",

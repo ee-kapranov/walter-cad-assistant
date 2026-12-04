@@ -24,10 +24,11 @@ structured engineering metrics, and optional streamed stress heatmaps.
 Native documentation now publishes deterministic semantic snapshots and creates
 linked three-view TechDraw pages with overall dimensions in the live document.
 The local `walter_tools/` registry now exposes schema-validated, AST-checked
-native tools through search and atomic execution. Its five stable seeds cover
-bolt patterns, wall thickness, assembly clearance, enclosure lip/groove, and
-verified DXF export; untested candidates require source-hash-bound promotion
-evidence before fresh sessions can discover and reuse them.
+native tools through search and atomic execution. Its stable library covers bolt
+patterns, wall thickness, assembly clearance, enclosure lip/groove, verified DXF
+export, and a promoted VarSet-driven cantilever snap-fit; untested candidates
+require source-hash-bound promotion evidence before fresh sessions can discover
+and reuse them.
 Read the binding architecture and acceptance specifications in [AGENTS.md](AGENTS.md) and
 [docs/PLAN.md](docs/PLAN.md) before changing it.
 
@@ -95,6 +96,10 @@ timeout 180 xvfb-run -a \
 timeout 300 xvfb-run -a \
   /home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage \
   "$PWD/tests/gui/run_e2e3_structural_reinforcement_smoke.py"
+
+timeout 180 xvfb-run -a \
+  /home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage \
+  "$PWD/tests/gui/run_e2e4_tool_promotion_smoke.py"
 ```
 
 The Phase 1 harness verifies 50 rapid native mutations, one-step Undo/Redo, modal
@@ -131,3 +136,8 @@ FEM, maps the fixed and loaded faces by world-space geometry, adds a fully
 constrained VarSet-driven gusset, re-solves both studies, and verifies
 quantitative stress/deflection improvement, PNG heatmaps, BOP preflight,
 camera/visibility preservation, and one-step Undo/Redo.
+The E2E-4 harness registers a source-bound native cantilever snap-fit as an
+untested candidate, verifies headless-test evidence before promotion, executes
+it in Session 1, then proves semantic discovery and fresh-session reuse on a
+second enclosure. It checks the editable VarSet bindings, one-solid BOP result,
+usage telemetry, and one-step Undo/Redo.

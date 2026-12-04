@@ -2,6 +2,129 @@
   "schema_version": 1,
   "tools": [
     {
+      "id": "cantilever_snap_fit",
+      "version": "1.0.0",
+      "category": "modeling",
+      "description": "Create a VarSet-driven native cantilever beam and integral snap-fit hook on a PartDesign body.",
+      "tags": [
+        "snap-fit",
+        "cantilever",
+        "clip",
+        "enclosure",
+        "native",
+        "parametric"
+      ],
+      "min_freecad_version": "1.0",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "body_name",
+          "origin",
+          "beam_length",
+          "width",
+          "beam_thickness",
+          "hook_depth",
+          "hook_height",
+          "root_overlap"
+        ],
+        "properties": {
+          "body_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "origin": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number"
+            }
+          },
+          "beam_length": {
+            "type": "number",
+            "minimum": 0.001
+          },
+          "width": {
+            "type": "number",
+            "minimum": 0.001
+          },
+          "beam_thickness": {
+            "type": "number",
+            "minimum": 0.001
+          },
+          "hook_depth": {
+            "type": "number",
+            "minimum": 0.001
+          },
+          "hook_height": {
+            "type": "number",
+            "minimum": 0.001
+          },
+          "root_overlap": {
+            "type": "number",
+            "minimum": 0.001
+          },
+          "varset_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "beam_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "hook_name": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "returns": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "body_name",
+          "varset_name",
+          "beam_name",
+          "hook_name",
+          "native_feature",
+          "fully_parametric"
+        ],
+        "properties": {
+          "body_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "varset_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "beam_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "hook_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "native_feature": {
+            "type": "boolean"
+          },
+          "fully_parametric": {
+            "type": "boolean"
+          }
+        }
+      },
+      "native_objects_created": [
+        "App::VarSet",
+        "PartDesign::AdditiveBox"
+      ],
+      "usage_count": 0,
+      "test_status": "passing",
+      "module": "walter_tools.tools.modeling.cantilever_snap_fit",
+      "entrypoint": "run"
+    },
+    {
       "id": "bolt_pattern_holes",
       "version": "1.0.0",
       "category": "modeling",

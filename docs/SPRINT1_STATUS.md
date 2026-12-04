@@ -30,8 +30,8 @@ Completed increments:
   containing the live DAG, expressions, parameters, constraints, and bounds.
 - A validated `walter_tools/` registry with hot-reloaded modules, AST policy,
   schema checks, usage telemetry with failed-transaction rollback, auditable
-  untested-candidate registration, source-hash-bound promotion evidence, and
-  five stable native seed tools.
+  untested-candidate registration, source-hash-bound promotion evidence, five
+  stable seed tools, and a promoted native cantilever snap-fit tool.
 
 ## Explicitly not implemented
 
@@ -43,9 +43,6 @@ The following plan items remain outside the completed scope:
 - A live MCP endpoint for promoting arbitrary candidate source. Candidate
   registration and evidence-bound stabilization remain local maintainer
   operations so tools cannot self-certify through the running GUI bridge.
-- The formal E2E-4 snap-fit scenario remains a user-level benchmark; the local
-  live-GUI Phase 4 harness now exercises the same two-session promotion and
-  reuse contract with a native PartDesign candidate.
 - Automatic structural-feature insertion before an existing dress-up.
 
 SheetMetal MCP tools currently expose the intended future API shape but return a
@@ -66,12 +63,13 @@ python3 scripts/check_adr_append_only.py
 Latest results:
 
 - Unit tests: `85 passed`.
-- Flatpak FreeCAD headless tests: `36 passed` across `tests/headless/` and
+- Flatpak FreeCAD headless tests: `37 passed` across `tests/headless/` and
   `walter_tools/tests/`.
 - Ruff: all checks passed.
 - ADR append-only checker: passed.
 - Configured pre-commit hook: passed.
-- All seven phase smoke harnesses and the E2E-1/E2E-2/E2E-3 benchmarks passed.
+- All seven phase smoke harnesses and the E2E-1/E2E-2/E2E-3/E2E-4 benchmarks
+  passed.
 
 The headless command is:
 
@@ -118,6 +116,11 @@ The live GUI commands are documented in
   The live benchmark verifies 80.2% displacement reduction, 67.5% peak-stress
   reduction, increased first-mode frequency, PNG heatmaps, BOP validity, and
   camera/visibility plus one-step Undo/Redo preservation.
+- E2E-4: a native cantilever snap-fit is registered as an untested candidate,
+  remains hidden, and is promoted only after source-bound headless evidence.
+  Session 1 executes it; a fresh Session 2 discovers and reuses it on a second
+  enclosure with editable VarSet bindings, one valid solid, usage telemetry, and
+  atomic one-step Undo/Redo.
 
 ## Environment
 
