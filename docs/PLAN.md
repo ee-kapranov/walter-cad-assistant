@@ -150,6 +150,10 @@ The original Text-to-CAD workflow relies on an external Python script (`build123
   cutter/holder diameters and fixture objects, and assert the native headless
   audit reports only the colliding cylindrical envelope while preserving the
   document geometry and `state_revision`.
+* **CNC Lateral Sweep Test:** Declare explicit absolute-XY straight path
+  segments at a native pocket floor and assert the audit reports the cutter or
+  holder's volume-thresholded workpiece collision while preserving the live
+  geometry and `state_revision`.
 
 ### Current DFM Scope
 
@@ -161,7 +165,9 @@ The original Text-to-CAD workflow relies on an external Python script (`build123
   screening.
 * [x] CNC global Z cutter/holder swept-envelope versus named fixture collision
   screening.
-* [ ] General CNC lateral swept-path, tapered tool, stock-allowance, undercut,
+* [x] Bounded CNC straight-segment lateral swept-path screening for explicit
+  absolute-XY paths with cylindrical cutter and holder envelopes.
+* [ ] CAM toolpath inference, tapered tool, stock-allowance, undercut,
   multi-setup, and arbitrary tool-orientation accessibility analysis.
 
 ### Acceptance Criteria

@@ -26,8 +26,10 @@ clearance. CNC audits add conservative Z-axis internal-corner radius checks for
 sharp concave edges and partial cylindrical fillets, plus pocket-floor tool
 reach and top-down obstruction screening, with exact `EdgeN`/`FaceN`
 highlighting. Named fixtures can be screened against explicit global-Z cutter
-and holder swept cylinders; lateral toolpaths, arbitrary tool orientation,
-undercuts, and multi-setup planning remain outside scope.
+and holder swept cylinders. Engineer-supplied straight XY toolpath segments can
+also be swept laterally at detected pocket floors against the workpiece and
+fixtures. CAM path inference, tapered tools, arbitrary tool orientation,
+undercuts, stock allowance, and multi-setup planning remain outside scope.
 Native static and modal FEM analyses now use Gmsh and CalculiX through one
 undoable transaction, with bounded solver processes, geometry preflight,
 structured engineering metrics, and optional streamed stress heatmaps.

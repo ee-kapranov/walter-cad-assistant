@@ -65,6 +65,7 @@
         "fdm dfm",
         "cnc dfm",
         "tool reach",
+        "lateral toolpath",
         "cutter holder collision",
         "fixture collision",
         "thin wall",

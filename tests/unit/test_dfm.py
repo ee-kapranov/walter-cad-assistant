@@ -270,6 +270,30 @@ class FakeFixtureDocument(FakeReachDocument):
         return None
 
 
+class FakeLateralEnvelope:
+    def rotate(self, _center: Any, _axis: Any, _angle: float) -> None:
+        return None
+
+    def fuse(self, _other: Any) -> FakeLateralEnvelope:
+        return self
+
+
+class FakeLateralShape(FakeReachShape):
+    def __init__(self, floor_z: float) -> None:
+        super().__init__(floor_z)
+        for face in self.Faces:
+            face.distance = 0.0
+
+    def common(self, _other: Any) -> SimpleNamespace:
+        return SimpleNamespace(Volume=0.25)
+
+
+class FakeLateralDocument(FakeReachDocument):
+    def __init__(self) -> None:
+        super().__init__(4.0)
+        self.obj.Shape = FakeLateralShape(4.0)
+
+
 def test_audit_dfm_reports_planar_wall_overhang_and_highlights_exact_faces() -> None:
     document = FakeDocument()
     gui = SimpleNamespace(Selection=FakeSelection())
@@ -676,6 +700,124 @@ def test_audit_cnc_dfm_rejects_invalid_fixture_envelopes(
                 "process": "cnc",
                 "object_names": ["ThinBox"],
                 **params,
+            },
+        )
+
+    assert exc_info.value.error_code == "INVALID_REQUEST"
+
+
+def test_audit_cnc_dfm_reports_lateral_path_cutter_and_holder_collisions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cylinders: list[tuple[float, float, Any, Any]] = []
+    boxes: list[tuple[float, float, float, Any]] = []
+
+    def make_cylinder(
+        radius: float,
+        height: float,
+        base: Any,
+        direction: Any,
+    ) -> FakeLateralEnvelope:
+        cylinders.append((radius, height, base, direction))
+        return FakeLateralEnvelope()
+
+    def make_box(
+        length: float,
+        width: float,
+        height: float,
+        base: Any,
+    ) -> FakeLateralEnvelope:
+        boxes.append((length, width, height, base))
+        return FakeLateralEnvelope()
+
+    monkeypatch.setitem(
+        sys.modules,
+        "Part",
+        SimpleNamespace(makeCylinder=make_cylinder, makeBox=make_box),
+    )
+
+    result = audit_dfm(
+        None,
+        FakeLateralDocument(),
+        21,
+        {
+            "process": "cnc",
+            "object_names": ["ThinBox"],
+            "tool_diameter": 2.0,
+            "holder_diameter": 6.0,
+            "tool_stickout": 5.0,
+            "lateral_toolpath_points": [[5.0, 5.0], [15.0, 5.0]],
+            "min_internal_corner_radius": 0.0,
+            "max_tool_reach": 0.0,
+        },
+    )
+
+    path_violations = [
+        item for item in result["violations"] if item["code"].startswith("TOOLPATH_")
+    ]
+    assert [
+        (
+            item["code"],
+            item["component_diameter"],
+            item["path_segment"],
+            item["path_points"],
+            item["collision_object_name"],
+            item["collision_sub_elements"],
+        )
+        for item in path_violations
+    ] == [
+        (
+            "TOOLPATH_CUTTER_COLLISION",
+            2.0,
+            1,
+            [[5.0, 5.0], [15.0, 5.0]],
+            "ThinBox",
+            ["Face1"],
+        ),
+        (
+            "TOOLPATH_HOLDER_COLLISION",
+            6.0,
+            1,
+            [[5.0, 5.0], [15.0, 5.0]],
+            "ThinBox",
+            ["Face1"],
+        ),
+    ]
+    assert result["rules"]["lateral_toolpath_points"] == [[5.0, 5.0], [15.0, 5.0]]
+    assert result["state_revision"] == 21
+    assert [item[0:2] for item in cylinders] == [(1.0, 5.0), (1.0, 5.0), (3.0, 11.0), (3.0, 11.0)]
+    assert [item[0:3] for item in boxes] == [(10.0, 2.0, 5.0), (10.0, 6.0, 11.0)]
+
+
+@pytest.mark.parametrize(
+    ("points", "extra", "message"),
+    [
+        ([[1.0, 2.0]], {}, "at least two"),
+        ([[1.0, 2.0], [1.0, 2.0]], {}, "duplicate"),
+        ([[1.0, 2.0, 3.0], [2.0, 3.0, 4.0]], {}, "exactly X and Y"),
+        ([[1.0, float("inf")], [2.0, 3.0]], {}, "finite"),
+        (
+            [[1.0, 2.0], [2.0, 3.0]],
+            {"tool_diameter": 2.0},
+            "holder_diameter",
+        ),
+    ],
+)
+def test_audit_cnc_dfm_rejects_invalid_lateral_paths(
+    points: list[list[float]],
+    extra: dict[str, float],
+    message: str,
+) -> None:
+    with pytest.raises(WalterRpcError, match=message) as exc_info:
+        audit_dfm(
+            None,
+            FakeReachDocument(4.0),
+            0,
+            {
+                "process": "cnc",
+                "object_names": ["ThinBox"],
+                "lateral_toolpath_points": points,
+                **extra,
             },
         )
 
