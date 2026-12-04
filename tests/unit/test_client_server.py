@@ -12,6 +12,7 @@ import pytest
 
 from walter_bridge.server import WalterBridgeServer
 from walter_mcp.client import WalterClient, WalterClientError
+from walter_mcp.server import ClipPlaneInput
 from walter_mcp.server import audit_dfm as audit_dfm_tool
 from walter_mcp.server import capture_viewport as capture_viewport_tool
 from walter_mcp.server import create_techdraw_page as create_techdraw_page_tool
@@ -319,6 +320,10 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "items": {"type": "string"},
         "type": "array",
     }
+    clip_schema = tools["capture_viewport"].input_schema
+    clip_plane = clip_schema["$defs"]["ClipPlaneInput"]
+    assert clip_plane["additionalProperties"] is False
+    assert clip_plane["required"] == ["point", "normal"]
     modeling = tools["add_sketch_geometry_and_constraints"].input_schema
     assert modeling["required"] == ["object_name", "expected_revision", "geometry", "constraints"]
     assert modeling["properties"]["geometry"]["items"]["discriminator"] == {
@@ -403,6 +408,36 @@ def test_mcp_viewport_preserves_image_metadata(monkeypatch: pytest.MonkeyPatch) 
         "sha256": "digest",
     }
     assert getattr(content[1], "data", None) == b"png"
+
+
+def test_mcp_viewport_forwards_clip_plane(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+    response = {
+        "doc_name": "Document",
+        "display_mode": "rendered",
+        "clip_plane": {
+            "point": [5.0, 0.0, 0.0],
+            "normal": [1.0, 0.0, 0.0],
+        },
+        "images": [],
+    }
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda method, params: calls.append((method, params)) or response,
+    )
+
+    capture_viewport_tool(
+        clip_plane=ClipPlaneInput(
+            point=(5.0, 0.0, 0.0),
+            normal=(2.0, 0.0, 0.0),
+        )
+    )
+
+    assert calls[0][0] == "capture_viewport"
+    assert calls[0][1]["clip_plane"] == {
+        "point": (5.0, 0.0, 0.0),
+        "normal": (2.0, 0.0, 0.0),
+    }
 
 
 def test_mcp_export_forwards_strict_options(monkeypatch: pytest.MonkeyPatch) -> None:
