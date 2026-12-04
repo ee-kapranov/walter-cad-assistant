@@ -71,7 +71,7 @@ Latest results:
 - Ruff: all checks passed.
 - ADR append-only checker: passed.
 - Configured pre-commit hook: passed.
-- All seven live GUI smoke harnesses passed.
+- All seven phase smoke harnesses and the E2E-2 benchmark passed.
 
 The headless command is:
 
@@ -105,6 +105,9 @@ The live GUI commands are documented in
 - Phase 4 promotion: untested candidates remain undiscoverable, source-bound
   promotion is visible to a fresh bridge session, and execution is atomically
   undoable in one step.
+- E2E-2: a `11.2 mm³` PCB/boss collision and `0.5 mm` wall are detected and
+  highlighted, corrected through native VarSet updates, cleared by re-audit,
+  and exported to round-trip-verified 3MF.
 
 ## Environment
 
