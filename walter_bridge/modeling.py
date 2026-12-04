@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Any
 
 from walter_bridge.inspector import compact_value, object_summary
@@ -22,6 +23,16 @@ _DRESSUP_TYPES = {"PartDesign::Fillet", "PartDesign::Chamfer", "PartDesign::Draf
 _PARAMETER_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _FACE_NAME = re.compile(r"^Face([1-9][0-9]*)$")
 _EDGE_NAME = re.compile(r"^Edge([1-9][0-9]*)$")
+_SUB_ELEMENT_NAMES = {"Edge": _EDGE_NAME, "Face": _FACE_NAME}
+
+
+@dataclass(frozen=True)
+class _DressupInsertion:
+    structural_base: Any
+    final_tip: Any
+    first_dressup: Any
+    dressups: tuple[Any, ...]
+    sub_elements: tuple[str, ...]
 
 
 def _name(params: dict[str, Any], key: str, default: str | None = None) -> str:
@@ -270,15 +281,191 @@ def set_parameter(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     return _result(container, parameter=parameter_name, value=compact_value(value))
 
 
-def _require_no_dressup_tip(body: Any) -> None:
+def _dressup_insertion(document: Any, body: Any) -> _DressupInsertion | None:
     tip = getattr(body, "Tip", None)
-    if tip is not None and tip.TypeId in _DRESSUP_TYPES:
+    if tip is None or tip.TypeId not in _DRESSUP_TYPES:
+        return None
+
+    dressups: list[Any] = []
+    current = tip
+    first_base: Any | None = None
+    first_sub_elements: tuple[str, ...] = ()
+    visited: set[str] = set()
+    while current is not None and current.TypeId in _DRESSUP_TYPES:
+        if current.Name in visited:
+            raise WalterRpcError(
+                "RECOMPUTE_FAILED",
+                f"Body {body.Name!r} contains a cyclic dress-up chain",
+                data={"body_name": body.Name, "dressup_name": current.Name},
+            )
+        visited.add(current.Name)
+        base_link = getattr(current, "Base", None)
+        if (
+            not isinstance(base_link, tuple)
+            or len(base_link) != 2
+            or base_link[0] is None
+            or not isinstance(base_link[1], (list, tuple))
+        ):
+            raise WalterRpcError(
+                "RECOMPUTE_FAILED",
+                f"Dress-up {current.Name!r} does not expose a supported Base link",
+                data={"body_name": body.Name, "dressup_name": current.Name},
+            )
+        base = base_link[0]
+        sub_elements = tuple(str(item) for item in base_link[1])
+        dressups.append(current)
+        first_base = base
+        first_sub_elements = sub_elements
+        current = base
+
+    if first_base is None or not dressups:
+        raise WalterRpcError(
+            "RECOMPUTE_FAILED",
+            f"Body {body.Name!r} has an invalid dress-up tail",
+            data={"body_name": body.Name},
+        )
+    body.Tip = first_base
+    document.recompute()
+    return _DressupInsertion(
+        structural_base=first_base,
+        final_tip=tip,
+        first_dressup=dressups[-1],
+        dressups=tuple(reversed(dressups)),
+        sub_elements=first_sub_elements,
+    )
+
+
+def _reject_dressup_dependency(
+    obj: Any, insertion: _DressupInsertion | None, *, role: str
+) -> None:
+    if insertion is None:
+        return
+    attachment = getattr(obj, "AttachmentSupport", None)
+    support = attachment[0] if isinstance(attachment, tuple) and attachment else None
+    if support is not None and support in insertion.dressups:
         raise WalterRpcError(
             "INVALID_REQUEST",
-            f"Body {body.Name!r} ends in dress-up {tip.Name!r}; "
-            "structural features cannot be appended silently",
-            data={"body_name": body.Name, "dressup_name": tip.Name, "dressup_type": tip.TypeId},
+            f"{role} {obj.Name!r} depends on a trailing dress-up and cannot be inserted before it",
+            data={
+                "object_name": obj.Name,
+                "dressup_name": support.Name,
+                "dressup_names": [item.Name for item in insertion.dressups],
+            },
         )
+    if obj in insertion.dressups:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"{role} {obj.Name!r} is a trailing dress-up and cannot seed a new structural feature",
+            data={"object_name": obj.Name},
+        )
+
+
+def _sub_element_shape(shape: Any, sub_element: str) -> tuple[str, Any]:
+    canonical_name = sub_element.removeprefix("?")
+    for kind, pattern in _SUB_ELEMENT_NAMES.items():
+        match = pattern.fullmatch(canonical_name)
+        if match is None:
+            continue
+        index = int(match.group(1)) - 1
+        elements = list(getattr(shape, f"{kind}s", []))
+        if index >= len(elements):
+            break
+        return kind, elements[index]
+    raise WalterRpcError(
+        "RECOMPUTE_FAILED",
+        f"Sub-element {sub_element!r} cannot be resolved on the dress-up base",
+        data={"sub_element": sub_element},
+    )
+
+
+def _map_sub_elements(
+    old_shape: Any,
+    new_shape: Any,
+    sub_elements: tuple[str, ...],
+    *,
+    tolerance: float = 1.0e-7,
+) -> tuple[list[str], list[dict[str, str]]]:
+    mapped: list[str] = []
+    mappings: list[dict[str, str]] = []
+    for old_name in sub_elements:
+        kind, old_element = _sub_element_shape(old_shape, old_name)
+        old_size = float(getattr(old_element, "Length" if kind == "Edge" else "Area"))
+        old_center = old_element.CenterOfMass
+        old_box = old_element.BoundBox
+        candidates: list[str] = []
+        for index, candidate in enumerate(getattr(new_shape, f"{kind}s", []), start=1):
+            new_size = float(getattr(candidate, "Length" if kind == "Edge" else "Area"))
+            if abs(new_size - old_size) > tolerance:
+                continue
+            if float(old_center.distanceToPoint(candidate.CenterOfMass)) > tolerance:
+                continue
+            candidate_box = candidate.BoundBox
+            bounds_delta = max(
+                abs(float(old_box.XMin) - float(candidate_box.XMin)),
+                abs(float(old_box.YMin) - float(candidate_box.YMin)),
+                abs(float(old_box.ZMin) - float(candidate_box.ZMin)),
+                abs(float(old_box.XMax) - float(candidate_box.XMax)),
+                abs(float(old_box.YMax) - float(candidate_box.YMax)),
+                abs(float(old_box.ZMax) - float(candidate_box.ZMax)),
+            )
+            if bounds_delta > tolerance:
+                continue
+            if kind == "Edge":
+                old_vertices = list(old_element.Vertexes)
+                new_vertices = list(candidate.Vertexes)
+                if len(old_vertices) != len(new_vertices):
+                    continue
+                vertex_distances = [
+                    min(
+                        float(vertex.Point.distanceToPoint(other.Point))
+                        for other in new_vertices
+                    )
+                    for vertex in old_vertices
+                ]
+                if vertex_distances and max(vertex_distances) > tolerance:
+                    continue
+            distance = float(old_element.distToShape(candidate)[0])
+            if distance <= tolerance and f"{kind}{index}" not in mapped:
+                candidates.append(f"{kind}{index}")
+        if len(candidates) != 1:
+            raise WalterRpcError(
+                "RECOMPUTE_FAILED",
+                f"Cannot safely rebase dress-up sub-element {old_name!r}",
+                data={
+                    "sub_element": old_name,
+                    "candidate_sub_elements": candidates,
+                    "mapping_tolerance": tolerance,
+                },
+            )
+        mapped.append(candidates[0])
+        mappings.append({"before": old_name, "after": candidates[0]})
+    return mapped, mappings
+
+
+def _finish_dressup_insertion(
+    document: Any,
+    body: Any,
+    inserted_feature: Any,
+    insertion: _DressupInsertion | None,
+) -> dict[str, Any] | None:
+    if insertion is None:
+        return None
+    old_shape = insertion.structural_base.Shape
+    new_shape = inserted_feature.Shape
+    mapped, mappings = _map_sub_elements(
+        old_shape,
+        new_shape,
+        insertion.sub_elements,
+    )
+    insertion.first_dressup.Base = (inserted_feature, mapped)
+    body.Tip = insertion.final_tip
+    document.recompute()
+    _assert_single_solid(document, body)
+    return {
+        "inserted_before": [item.Name for item in insertion.dressups],
+        "restored_tip": insertion.final_tip.Name,
+        "sub_elements": mappings,
+    }
 
 
 def _resolve_axis(document: Any, axis_name: str) -> Any:
@@ -597,7 +784,6 @@ def add_datum_plane(document: Any, params: dict[str, Any]) -> dict[str, Any]:
 
 def _add_feature(document: Any, params: dict[str, Any], type_id: str) -> dict[str, Any]:
     body = _body(document, params)
-    _require_no_dressup_tip(body)
     sketch = _object(document, _name(params, "sketch_name"), {"Sketcher::SketchObject"})
     if body not in sketch.InList:
         raise WalterRpcError(
@@ -613,6 +799,8 @@ def _add_feature(document: Any, params: dict[str, Any], type_id: str) -> dict[st
     object_name = _name(params, "object_name")
     if document.getObject(object_name) is not None:
         raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} already exists")
+    insertion = _dressup_insertion(document, body)
+    _reject_dressup_dependency(sketch, insertion, role="Sketch")
     feature = body.newObject(type_id, object_name)
     feature.Label = _label(params, object_name)
     feature.Profile = sketch
@@ -627,7 +815,13 @@ def _add_feature(document: Any, params: dict[str, Any], type_id: str) -> dict[st
     body.Tip = feature
     document.recompute()
     _assert_single_solid(document, body)
-    return _result(feature, body={"Name": body.Name, "Label": body.Label}, sketch=diagnostics)
+    dressup_insertion = _finish_dressup_insertion(document, body, feature, insertion)
+    return _result(
+        feature,
+        body={"Name": body.Name, "Label": body.Label},
+        sketch=diagnostics,
+        dressup_insertion=dressup_insertion,
+    )
 
 
 def add_pad(document: Any, params: dict[str, Any]) -> dict[str, Any]:
@@ -652,7 +846,6 @@ def _constrained_sketch(document: Any, name: str) -> Any:
 
 def add_revolution(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     body = _body(document, params)
-    _require_no_dressup_tip(body)
     sketch = _constrained_sketch(document, _name(params, "sketch_name"))
     if body not in sketch.InList:
         raise WalterRpcError(
@@ -667,6 +860,8 @@ def add_revolution(document: Any, params: dict[str, Any]) -> dict[str, Any]:
             "INVALID_REQUEST",
             "axis_name must be H_Axis, V_Axis, or N_Axis",
         )
+    insertion = _dressup_insertion(document, body)
+    _reject_dressup_dependency(sketch, insertion, role="Sketch")
     revolution = body.newObject("PartDesign::Revolution", object_name)
     revolution.Label = _label(params, object_name)
     revolution.Profile = sketch
@@ -685,17 +880,18 @@ def add_revolution(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     body.Tip = revolution
     document.recompute()
     _assert_single_solid(document, body)
+    dressup_insertion = _finish_dressup_insertion(document, body, revolution, insertion)
     return _result(
         revolution,
         body={"Name": body.Name, "Label": body.Label},
         sketch=_sketch_diagnostics(sketch),
         axis=axis_name,
+        dressup_insertion=dressup_insertion,
     )
 
 
 def add_pattern(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     body = _body(document, params)
-    _require_no_dressup_tip(body)
     original = _object(document, _name(params, "original_name"))
     if body not in original.InList:
         raise WalterRpcError(
@@ -713,6 +909,8 @@ def add_pattern(document: Any, params: dict[str, Any]) -> dict[str, Any]:
         raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} already exists")
     occurrences = _index(params.get("occurrences", 2), "occurrences", minimum=2)
     axis = _resolve_axis(document, _name(params, "axis_name", "X_Axis"))
+    insertion = _dressup_insertion(document, body)
+    _reject_dressup_dependency(original, insertion, role="Original feature")
     type_id = (
         "PartDesign::LinearPattern" if pattern_type == "linear" else "PartDesign::PolarPattern"
     )
@@ -746,12 +944,14 @@ def add_pattern(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     body.Tip = pattern
     document.recompute()
     _assert_single_solid(document, body)
+    dressup_insertion = _finish_dressup_insertion(document, body, pattern, insertion)
     return _result(
         pattern,
         body={"Name": body.Name, "Label": body.Label},
         original={"Name": original.Name, "Label": original.Label},
         pattern_type=pattern_type,
         axis={"Name": axis.Name, "TypeId": axis.TypeId},
+        dressup_insertion=dressup_insertion,
     )
 
 
@@ -927,7 +1127,6 @@ def add_countersunk_hole_pattern(
     document: Any, params: dict[str, Any]
 ) -> dict[str, Any]:
     body = _body(document, params)
-    _require_no_dressup_tip(body)
     centers = _circle_centers(params)
     hole_diameter = _number(params, "hole_diameter", positive=True)
     countersink_diameter = _number(params, "countersink_diameter", positive=True)
@@ -958,6 +1157,8 @@ def add_countersunk_hole_pattern(
         support_sub_element=support_sub_element,
         allow_generated_face=bool(params.get("allow_generated_face", False)),
     )
+    insertion = _dressup_insertion(document, body)
+    _reject_dressup_dependency(support, insertion, role="Support")
     prefix = _name(params, "object_name", "CountersunkHoles")
     through_sketch = _create_circle_sketch(
         document,
@@ -995,6 +1196,12 @@ def add_countersunk_hole_pattern(
         length=countersink_depth,
         length_expression=params.get("countersink_depth_expression"),
     )
+    dressup_insertion = _finish_dressup_insertion(
+        document,
+        body,
+        countersink_pocket,
+        insertion,
+    )
     return {
         "body": object_summary(body, include_visibility=False),
         "through_sketch": object_summary(through_sketch, include_visibility=False),
@@ -1007,6 +1214,7 @@ def add_countersunk_hole_pattern(
             _sketch_diagnostics(through_sketch),
             _sketch_diagnostics(countersink_sketch),
         ],
+        "dressup_insertion": dressup_insertion,
     }
 
 

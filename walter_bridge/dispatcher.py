@@ -292,6 +292,19 @@ class BridgeDispatcher:
             for obj in document.Objects
             if obj.TypeId == "PartDesign::Body"
         }
+        dressup_bases_before = {
+            obj.Name: (obj.Base[0], list(obj.Base[1]))
+            for obj in document.Objects
+            if obj.TypeId
+            in {
+                "PartDesign::Fillet",
+                "PartDesign::Chamfer",
+                "PartDesign::Draft",
+            }
+            and isinstance(obj.Base, tuple)
+            and len(obj.Base) == 2
+            and obj.Base[0] is not None
+        }
         fem_visual_state = (
             _snapshot_visual_state(self.gui, document)
             if method == "run_fem_analysis"
@@ -334,6 +347,10 @@ class BridgeDispatcher:
                 ]:
                     if document.getObject(obj_name) is not None:
                         document.removeObject(obj_name)
+                for obj_name, (base, sub_elements) in dressup_bases_before.items():
+                    dressup = document.getObject(obj_name)
+                    if dressup is not None and document.getObject(base.Name) is base:
+                        dressup.Base = (base, sub_elements)
                 for body_name, tip in body_tips_before.items():
                     body = document.getObject(body_name)
                     if body is not None and tip is not None:
