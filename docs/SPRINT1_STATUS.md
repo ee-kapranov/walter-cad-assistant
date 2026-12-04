@@ -65,13 +65,13 @@ python3 scripts/check_adr_append_only.py
 
 Latest results:
 
-- Unit tests: `84 passed`.
+- Unit tests: `85 passed`.
 - Flatpak FreeCAD headless tests: `36 passed` across `tests/headless/` and
   `walter_tools/tests/`.
 - Ruff: all checks passed.
 - ADR append-only checker: passed.
 - Configured pre-commit hook: passed.
-- All seven phase smoke harnesses and the E2E-1/E2E-2 benchmarks passed.
+- All seven phase smoke harnesses and the E2E-1/E2E-2/E2E-3 benchmarks passed.
 
 The headless command is:
 
@@ -113,6 +113,11 @@ The live GUI commands are documented in
 - E2E-2: a `11.2 mm³` PCB/boss collision and `0.5 mm` wall are detected and
   highlighted, corrected through native VarSet updates, cleared by re-audit,
   and exported to round-trip-verified 3MF.
+- E2E-3: a native VarSet-driven bracket receives matched static and modal
+  baseline solves, a fully constrained parametric gusset, and reinforced solves.
+  The live benchmark verifies 80.2% displacement reduction, 67.5% peak-stress
+  reduction, increased first-mode frequency, PNG heatmaps, BOP validity, and
+  camera/visibility plus one-step Undo/Redo preservation.
 
 ## Environment
 

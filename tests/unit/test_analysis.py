@@ -125,6 +125,34 @@ def test_audit_geometry_classifies_common_volume(
     assert document.mutation_count == 0
 
 
+def test_audit_geometry_computes_compound_center_of_mass_from_solids() -> None:
+    shape = FakeShape("Compound")
+    del shape.CenterOfMass
+    shape.ShapeType = "CompSolid"
+    shape.Volume = 300.0
+    shape.Solids = [
+        SimpleNamespace(
+            Volume=100.0,
+            CenterOfMass=SimpleNamespace(x=0.0, y=0.0, z=0.0),
+        ),
+        SimpleNamespace(
+            Volume=200.0,
+            CenterOfMass=SimpleNamespace(x=9.0, y=6.0, z=3.0),
+        ),
+    ]
+    document = FakeDocument([FakeObject("Compound", shape)])
+
+    result = audit_geometry(
+        document,
+        9,
+        {"object_names": ["Compound"], "interference_threshold": 0.05},
+    )
+
+    assert result["objects"][0]["center_of_mass"] == [6.0, 4.0, 2.0]
+    assert result["objects"][0]["solid_count"] == 2
+    assert result["state_revision"] == 9
+
+
 @pytest.mark.parametrize("threshold", [-1, True, float("inf"), float("nan"), "0.05"])
 def test_audit_geometry_rejects_invalid_threshold(threshold: Any) -> None:
     document = FakeDocument([FakeObject("First", FakeShape("First"))])
