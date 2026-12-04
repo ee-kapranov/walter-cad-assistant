@@ -18,6 +18,9 @@ Completed increments:
 - Sprint 2 native PartDesign modeling, VarSet expressions, fully constrained
   sketches, TNP-aware supports, patterns, dress-ups, and countersunk holes.
 - Capability-gated Assembly component links and supported joint types.
+- Capability-verified native SheetMetal base walls, bends, and flat-pattern
+  unfolds, including VarSet expressions and structured missing/incompatible
+  workbench diagnostics.
 - Restricted Python escape hatch with transaction and AST policy protection.
 - Read-only world-space geometry and volume-thresholded interference audits.
 - Verified STEP, 3MF, STL, and face-normal DXF exports with round-trip checks.
@@ -46,15 +49,15 @@ Completed increments:
 
 The following plan items remain outside the completed scope:
 
-- SheetMetal modeling operations, SheetMetal/CNC DFM, and arbitrary curved B-Rep
-  DFM.
+- SheetMetal-specific bend-radius/clearance/K-factor DFM, CNC DFM, and arbitrary
+  curved B-Rep DFM.
 - A live MCP endpoint for promoting arbitrary candidate source. Candidate
   registration and evidence-bound stabilization remain local maintainer
   operations so tools cannot self-certify through the running GUI bridge.
 
-SheetMetal MCP tools currently expose the intended future API shape but return a
-structured `WORKBENCH_UNAVAILABLE` result. They must not be treated as an
-implemented SheetMetal workflow.
+SheetMetal MCP tools require an installed workbench whose native entry points
+can be verified. They otherwise return a structured `WORKBENCH_UNAVAILABLE`
+result with missing-module and missing-entry-point diagnostics.
 
 ## Automated verification
 
@@ -69,8 +72,8 @@ python3 scripts/check_adr_append_only.py
 
 Latest results:
 
-- Unit tests: `119 passed`.
-- Flatpak FreeCAD headless tests: `39 passed` across `tests/headless/` and
+- Unit tests: `121 passed`.
+- Flatpak FreeCAD headless tests: `40 passed` across `tests/headless/` and
   `walter_tools/tests/`.
 - Ruff: all checks passed.
 - ADR append-only checker: passed.
@@ -99,7 +102,9 @@ The live GUI commands are documented in
   selection provenance, and four-view exact camera restoration passed.
 - Phase 2: native Parametric/VarSet flow, fully constrained sketches, revision
   conflict handling, TNP warning, four-hole countersunk pattern, Assembly
-  capability, and one-step Undo/Redo passed.
+  capability, and one-step Undo/Redo passed. With the installed native
+  SheetMetal workbench, expression-driven base wall/bend creation, native
+  unfold, and one-step bend Undo/Redo also passed.
 - Phase 3 export: verified STEP publication, temporary-document cleanup, and
   source camera, revision, and Undo-history preservation passed.
 - Phase 3 DFM: exact face highlighting, thin-wall and overhang findings, and

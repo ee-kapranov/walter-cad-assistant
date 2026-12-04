@@ -7,9 +7,12 @@ inside FreeCAD, a thin MCP proxy, and native PartDesign modeling operations back
 by `App::VarSet`, fully constrained sketches, DatumPlanes, Pads, Pockets,
 Revolutions, Patterns, dress-ups, and expression-driven countersunk patterns.
 Native Assembly component links and Fixed/Revolute/Cylindrical/Slider joints are
-capability-gated; SheetMetal operations return an actionable structured error
-when the optional workbench is not installed. A restricted Python escape hatch
-covers one-off gaps without bypassing transactions or revision checks.
+capability-gated. The optional SheetMetal workbench is capability-verified
+through its native base-wall, bend, and unfold entry points; missing or
+incompatible installations return structured errors without changing the
+document. Verified installations support expression-driven native base walls,
+bends, and flat-pattern objects. A restricted Python escape hatch covers
+one-off gaps without bypassing transactions or revision checks.
 Read-only geometry audits validate native world-space shapes, report bounds and
 mass properties, and classify pairwise interference with a configurable volume
 threshold without changing the document revision. Manufacturing exports publish
@@ -116,8 +119,9 @@ VarSet-driven native modeling, fully constrained
 sketches, human co-edit conflict detection, explicit selected-face mapping with a
 TNP warning, a four-hole native countersunk pattern, one-step Undo/Redo, Assembly
 component links, and all four supported joint types without an implicit solver
-pass. It also verifies the installed SheetMetal capability result and read-only
-The Phase 3 harness verifies atomic verified STEP
+pass. It verifies the installed SheetMetal capability result and, when available,
+native base-wall, bend, one-step Undo/Redo, and unfold behavior, plus the
+read-only geometry audit. The Phase 3 harness verifies atomic verified STEP
 publication plus camera, revision, temporary-document, and Undo-stack
 preservation through the live loopback bridge. The DFM harness verifies exact
 native face highlighting with unchanged camera, visibility, revision, DAG, and
