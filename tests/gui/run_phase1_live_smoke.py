@@ -313,6 +313,10 @@ def run_smoke() -> None:
         if view.isAnimationEnabled():
             raise AssertionError("capture_viewport did not restore animation state")
         view.setAnimationEnabled(animation_enabled)
+        if capture_elapsed >= 1.5:
+            raise AssertionError(
+                f"Four-view capture exceeded 1.5 s: {capture_elapsed:.3f} s"
+            )
         report["checks"]["camera_restore"] = {
             "views": 4,
             "capture_ms": round(capture_elapsed * 1000, 2),
