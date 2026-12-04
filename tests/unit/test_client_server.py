@@ -257,6 +257,8 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "add_sheetmetal_bend",
         "unfold_sheetmetal",
         "execute_freecad_python",
+        "search_reusable_tools",
+        "run_reusable_tool",
     }
     assert tools["create_box"].input_schema["required"] == ["expected_revision"]
     assert tools["audit_geometry"].input_schema["required"] == ["object_names"]
@@ -351,6 +353,14 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert tools["execute_freecad_python"].input_schema["required"] == [
         "code",
         "reason",
+        "expected_revision",
+    ]
+    assert tools["search_reusable_tools"].input_schema["properties"]["category"]["anyOf"][0][
+        "enum"
+    ] == ["modeling", "analysis", "dfm", "export", "inspection"]
+    assert tools["run_reusable_tool"].input_schema["required"] == [
+        "tool_id",
+        "params",
         "expected_revision",
     ]
     fem = tools["run_fem_analysis"].input_schema

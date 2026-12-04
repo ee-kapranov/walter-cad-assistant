@@ -31,6 +31,7 @@ from walter_bridge.workbenches import (
     execute_workbench,
     get_workbench_capabilities,
 )
+from walter_tools.loader import ToolLoader, UsageToken
 
 _TIMER_INTERVAL_MS = 25
 _READ_METHODS = {
@@ -44,6 +45,7 @@ _READ_METHODS = {
     "export_semantic_snapshot",
     "get_workbench_capabilities",
     "get_fem_capabilities",
+    "search_reusable_tools",
 }
 _MODELING_WRITE_METHODS = {
     "create_body",
@@ -65,6 +67,7 @@ _WRITE_METHODS = {
     "execute_freecad_python",
     "run_fem_analysis",
     "create_techdraw_page",
+    "run_reusable_tool",
 } | _MODELING_WRITE_METHODS | set(WORKBENCH_WRITE_METHODS)
 
 
@@ -99,10 +102,17 @@ def _object_name(params: dict[str, Any], name: str, default: str) -> str:
 class BridgeDispatcher:
     """Marshal calls from a network thread onto FreeCAD's Qt GUI thread."""
 
-    def __init__(self, app: Any, gui: Any | None = None) -> None:
+    def __init__(
+        self,
+        app: Any,
+        gui: Any | None = None,
+        *,
+        tool_loader: ToolLoader | None = None,
+    ) -> None:
         self.app = app
         self.gui = gui
         self.revisions = RevisionObserver()
+        self.tool_loader = tool_loader or ToolLoader()
         self._queue: Queue[QueuedCall] = Queue()
         self._timer: Any | None = None
         self._main_thread_id: int | None = None
@@ -170,6 +180,11 @@ class BridgeDispatcher:
             return get_workbench_capabilities()
         if method == "get_fem_capabilities":
             return get_fem_capabilities()
+        if method == "search_reusable_tools":
+            return self.tool_loader.search(
+                query=params.get("query", ""),
+                category=params.get("category"),
+            )
         document = resolve_document(self.app, params.get("doc_name"))
         if method == "audit_geometry":
             return audit_geometry(
@@ -269,6 +284,7 @@ class BridgeDispatcher:
             "execute_freecad_python": "Execute controlled Python",
             "run_fem_analysis": "Run native FEM analysis",
             "create_techdraw_page": "Create native TechDraw page",
+            "run_reusable_tool": "Run reusable FreeCAD tool",
         }[method]
         object_names_before = {obj.Name for obj in document.Objects}
         body_tips_before = {
@@ -281,10 +297,12 @@ class BridgeDispatcher:
             if method == "run_fem_analysis"
             else None
         )
+        usage_token: UsageToken | None = None
         with self.revisions.managed_write(document), capture_console(self.app) as console:
             document.openTransaction(f"WALTER: {action}")
             try:
                 result = self._mutate(method, params, document)
+                usage_token = result.pop("_walter_usage_token", None)
                 document.recompute()
                 failures = [
                     {
@@ -322,6 +340,8 @@ class BridgeDispatcher:
                         body.Tip = tip
                 document.recompute()
                 _restore_visual_state(self.gui, document, fem_visual_state)
+                if usage_token is not None:
+                    self.tool_loader.rollback_usage(usage_token)
                 raise
         if self.gui is not None:
             self.gui.updateGui()
@@ -356,6 +376,19 @@ class BridgeDispatcher:
                 document,
                 params,
             )
+        if method == "run_reusable_tool":
+            tool_id = _object_name(params, "tool_id", "")
+            tool_params = params.get("params")
+            if not isinstance(tool_params, dict):
+                raise WalterRpcError("INVALID_REQUEST", "params must be an object")
+            freecad_version = ".".join(str(part) for part in self.app.Version()[:3])
+            result, usage_token = self.tool_loader.run(
+                document=document,
+                tool_id=tool_id,
+                params=tool_params,
+                freecad_version=freecad_version,
+            )
+            return {**result, "_walter_usage_token": usage_token}
         if method == "create_box":
             return self._create_box(params, document)
         if method == "resize_box":

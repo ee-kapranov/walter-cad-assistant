@@ -24,6 +24,7 @@ _RETRY_SAFE_METHODS = {
     "audit_geometry",
     "export_semantic_snapshot",
     "get_fem_capabilities",
+    "search_reusable_tools",
 }
 
 

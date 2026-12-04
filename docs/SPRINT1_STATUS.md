@@ -28,6 +28,9 @@ Completed increments:
   dimensions.
 - Deterministic, atomically published semantic `.fcstd.snapshot.json` exports
   containing the live DAG, expressions, parameters, constraints, and bounds.
+- A validated `walter_tools/` registry with hot-reloaded modules, AST policy,
+  schema checks, usage telemetry with failed-transaction rollback, and the
+  native `bolt_pattern_holes` seed tool.
 
 ## Explicitly not implemented
 
@@ -36,8 +39,9 @@ The following plan items remain outside the completed scope:
 - SheetMetal modeling operations, SheetMetal/CNC DFM, and arbitrary curved B-Rep
   DFM.
 - Cross-section viewport capture.
-- Phase 4 reusable-tool registry, promotion, hot reload, AST registry gate, seed
-  tools, fifth skill, and E2E-4.
+- The remainder of Phase 4: multi-session promotion workflow, additional seed
+  tools, and E2E-4. The registry foundation, hot reload, AST/schema gate, first
+  seed tool, and fifth skill are implemented.
 - Automatic structural-feature insertion before an existing dress-up.
 
 SheetMetal MCP tools currently expose the intended future API shape but return a
@@ -50,15 +54,16 @@ Current commands:
 
 ```bash
 .venv/bin/pytest -q tests/unit/
-.venv/bin/ruff check walter_bridge walter_mcp tests scripts
+.venv/bin/ruff check walter_bridge walter_mcp walter_tools tests scripts
 python3 scripts/check_adr_append_only.py
 .githooks/pre-commit
 ```
 
 Latest results:
 
-- Unit tests: `69 passed`.
-- Flatpak FreeCAD headless tests: `30 passed`.
+- Unit tests: `81 passed`.
+- Flatpak FreeCAD headless tests: `31 passed` across `tests/headless/` and
+  `walter_tools/tests/`.
 - Ruff: all checks passed.
 - ADR append-only checker: passed.
 - Configured pre-commit hook: passed.
@@ -69,7 +74,7 @@ The headless command is:
 ```bash
 printf '%s\n' \
   "import sys; sys.path[:0] = [r'$PWD', r'$PWD/.freecad-test-deps']" \
-  "import pytest; raise SystemExit(pytest.main(['-q', 'tests/headless/']))" \
+  "import pytest; raise SystemExit(pytest.main(['-q', 'tests/headless/', 'walter_tools/tests/']))" \
   | flatpak run --filesystem=host --command=/app/bin/FreeCADCmd org.freecad.FreeCAD -c
 ```
 
