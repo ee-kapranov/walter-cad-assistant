@@ -49,7 +49,11 @@ def test_bolt_pattern_tool_creates_native_fully_constrained_pocket(
     initial_registry = json.loads(
         (temporary_root / "registry.json").read_text(encoding="utf-8")
     )
-    initial_usage = initial_registry["tools"][0]["usage_count"]
+    initial_usage = next(
+        item["usage_count"]
+        for item in initial_registry["tools"]
+        if item["id"] == "bolt_pattern_holes"
+    )
     result = bridge.execute(
         "run_reusable_tool",
         {
@@ -76,4 +80,7 @@ def test_bolt_pattern_tool_creates_native_fully_constrained_pocket(
     registry = json.loads(
         (temporary_root / "registry.json").read_text(encoding="utf-8")
     )
-    assert registry["tools"][0]["usage_count"] == initial_usage + 1
+    bolt_pattern = next(
+        item for item in registry["tools"] if item["id"] == "bolt_pattern_holes"
+    )
+    assert bolt_pattern["usage_count"] == initial_usage + 1
