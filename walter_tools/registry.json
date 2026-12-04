@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "tools": [
+    {
+      "id": "bolt_pattern_holes",
+      "version": "1.0.0",
+      "category": "modeling",
+      "description": "Create a native fully constrained sketch and PartDesign pocket for a rectangular-coordinate bolt pattern.",
+      "tags": [
+        "bolt",
+        "holes",
+        "pattern",
+        "pocket",
+        "native"
+      ],
+      "min_freecad_version": "1.0",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "body_name",
+          "centers",
+          "diameter",
+          "depth"
+        ],
+        "properties": {
+          "body_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "centers": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "diameter": {
+            "type": "number",
+            "minimum": 0.001
+          },
+          "depth": {
+            "type": "number",
+            "minimum": 0.001
+          },
+          "sketch_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "pocket_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reversed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "returns": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sketch_name",
+          "pocket_name",
+          "fully_constrained",
+          "hole_count"
+        ],
+        "properties": {
+          "sketch_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "pocket_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "fully_constrained": {
+            "type": "boolean"
+          },
+          "hole_count": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "native_objects_created": [
+        "Sketcher::SketchObject",
+        "PartDesign::Pocket"
+      ],
+      "usage_count": 0,
+      "test_status": "passing",
+      "module": "walter_tools.tools.modeling.bolt_pattern_holes",
+      "entrypoint": "run"
+    }
+  ]
+}

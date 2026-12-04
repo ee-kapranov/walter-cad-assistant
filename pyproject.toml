@@ -23,7 +23,7 @@ dev = [
 walter-mcp = "walter_mcp.server:main"
 
 [tool.setuptools.packages.find]
-include = ["walter_bridge*", "walter_mcp*"]
+include = ["walter_bridge*", "walter_mcp*", "walter_tools*"]
 
 [tool.pytest.ini_options]
 addopts = "-ra"

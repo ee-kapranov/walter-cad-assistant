@@ -1013,6 +1013,40 @@ def execute_freecad_python(
     )
 
 
+@server.tool()
+def search_reusable_tools(
+    query: str = "",
+    category: Literal["modeling", "analysis", "dfm", "export", "inspection"] | None = None,
+) -> dict[str, Any]:
+    """Search stable local W.A.L.T.E.R. tools before writing custom Python."""
+    return client.call(
+        "search_reusable_tools",
+        _params(
+            query=query,
+            category=category,
+        ),
+    )
+
+
+@server.tool()
+def run_reusable_tool(
+    tool_id: Annotated[str, Field(min_length=1, pattern=r"^[a-z][a-z0-9_-]*$")],
+    params: dict[str, Any],
+    expected_revision: Annotated[int, Field(ge=0)],
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Run one stable native tool inside the standard atomic FreeCAD transaction."""
+    return client.call(
+        "run_reusable_tool",
+        _params(
+            expected_revision=expected_revision,
+            tool_id=tool_id,
+            params=params,
+            doc_name=doc_name,
+        ),
+    )
+
+
 def main() -> None:
     server.run("stdio")
 

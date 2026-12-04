@@ -23,6 +23,9 @@ undoable transaction, with bounded solver processes, geometry preflight,
 structured engineering metrics, and optional streamed stress heatmaps.
 Native documentation now publishes deterministic semantic snapshots and creates
 linked three-view TechDraw pages with overall dimensions in the live document.
+The local `walter_tools/` registry now exposes schema-validated, AST-checked
+native tools through search and atomic execution, including a fully constrained
+bolt-pattern pocket generator that hot-reloads without restarting FreeCAD.
 Read the binding architecture and acceptance specifications in [AGENTS.md](AGENTS.md) and
 [docs/PLAN.md](docs/PLAN.md) before changing it.
 
@@ -43,7 +46,7 @@ test dependencies and run native headless tests with:
 uv pip install --target .freecad-test-deps --python 3.13 'pytest>=8,<10'
 printf '%s\n' \
   "import sys; sys.path[:0] = [r'$PWD', r'$PWD/.freecad-test-deps']" \
-  "import pytest; raise SystemExit(pytest.main(['-q', 'tests/headless/']))" \
+  "import pytest; raise SystemExit(pytest.main(['-q', 'tests/headless/', 'walter_tools/tests/']))" \
   | flatpak run --filesystem=host --command=/app/bin/FreeCADCmd org.freecad.FreeCAD -c
 ```
 

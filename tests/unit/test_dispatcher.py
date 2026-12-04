@@ -9,6 +9,7 @@ import pytest
 from walter_bridge.dispatcher import BridgeDispatcher
 from walter_bridge.inspector import object_summary
 from walter_bridge.protocol import WalterRpcError
+from walter_tools.loader import UsageToken
 
 
 @dataclass
@@ -292,6 +293,67 @@ def test_controlled_python_executes_inside_atomic_transaction() -> None:
     assert document.open_count == document.commit_count == 1
     assert document.abort_count == 0
     assert gui.update_count == 1
+
+
+def test_reusable_tool_runs_inside_atomic_transaction(monkeypatch: pytest.MonkeyPatch) -> None:
+    bridge, document, gui = dispatcher()
+    token = UsageToken("test_tool", 0, 1)
+    received: dict[str, Any] = {}
+
+    def fake_run(**kwargs: Any) -> tuple[dict[str, Any], UsageToken]:
+        received.update(kwargs)
+        return {"ran": True}, token
+
+    monkeypatch.setattr(bridge.tool_loader, "run", fake_run)
+    result = bridge.execute(
+        "run_reusable_tool",
+        {
+            "expected_revision": 0,
+            "tool_id": "test_tool",
+            "params": {"value": 1},
+        },
+    )
+
+    assert result["ran"] is True
+    assert "_walter_usage_token" not in result
+    assert received["document"] is document
+    assert received["freecad_version"] == "1.1.4"
+    assert document.open_count == document.commit_count == 1
+    assert gui.update_count == 1
+
+
+def test_reusable_tool_recompute_failure_rolls_back_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bridge, document, _gui = dispatcher()
+    token = UsageToken("test_tool", 0, 1)
+    rolled_back: list[UsageToken] = []
+    document.addObject("PartDesign::Body", "Body").newObject(
+        "PartDesign::AdditiveBox",
+        "Box",
+    )
+    document.force_recompute_error = True
+    monkeypatch.setattr(
+        bridge.tool_loader,
+        "run",
+        lambda **_kwargs: ({"ran": True}, token),
+    )
+    monkeypatch.setattr(bridge.tool_loader, "rollback_usage", rolled_back.append)
+
+    with pytest.raises(WalterRpcError) as exc_info:
+        bridge.execute(
+            "run_reusable_tool",
+            {
+                "expected_revision": bridge.revisions.revision(document),
+                "tool_id": "test_tool",
+                "params": {},
+            },
+        )
+
+    assert exc_info.value.error_code == "RECOMPUTE_FAILED"
+    assert rolled_back == [token]
+    assert document.abort_count == 1
+    assert document.commit_count == 0
 
 
 def test_fem_analysis_is_one_atomic_transaction(
