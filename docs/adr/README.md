@@ -21,6 +21,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0015](0015-native-fem-rpc-and-solver-lifecycle.md)              | Native FEM RPC and Solver Lifecycle                                | Accepted | 2026-12-03 | `walter_bridge`, `walter_mcp`, `tests`, `skills` |
 | [ADR-0016](0016-techdraw-and-semantic-snapshot-contract.md)          | Native TechDraw and Semantic Snapshot Contract                     | Accepted | 2026-12-04 | `walter_bridge`, `walter_mcp`, `tests`, `skills`, `docs` |
 | [ADR-0017](0017-viewport-cross-section-contract.md)                  | Viewport Cross-Section Capture Contract                            | Accepted | 2026-12-04 | `walter_bridge`, `walter_mcp`, `tests`, `docs`          |
+| [ADR-0018](0018-skill-routing-and-export-ownership.md)               | Skill Routing Isolation and Export Ownership                       | Accepted | 2026-12-04 | `skills`, `tests`, `docs`                               |
 
 ## Quick Rules
 

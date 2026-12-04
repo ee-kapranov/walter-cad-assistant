@@ -1,6 +1,6 @@
 ---
 name: walter-native-modeling
-description: Build native, fully constrained, TNP-resistant FreeCAD PartDesign models with W.A.L.T.E.R.
+description: Create or change parametric FreeCAD bodies, VarSets, fully constrained sketches, native pads, pockets, dress-ups, and TNP-resistant datum references.
 ---
 
 # Native modeling

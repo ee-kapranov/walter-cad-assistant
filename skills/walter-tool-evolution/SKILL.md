@@ -1,6 +1,6 @@
 ---
 name: walter-tool-evolution
-description: Discover, reuse, and safely promote native reusable FreeCAD tools.
+description: Search, reuse, execute, or safely promote reusable FreeCAD tools through the validated registry and AST-gated promotion workflow.
 ---
 
 # Reusable tool evolution

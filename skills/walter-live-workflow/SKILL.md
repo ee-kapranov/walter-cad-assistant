@@ -1,6 +1,6 @@
 ---
 name: walter-live-workflow
-description: Inspect and safely co-edit the live FreeCAD document through W.A.L.T.E.R.
+description: Inspect or safely edit the live FreeCAD document, resolve selected-face references, preserve revisions, handle modal edit state, and keep native writes atomic and undoable.
 ---
 
 # Live FreeCAD workflow

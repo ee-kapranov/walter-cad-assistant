@@ -1,6 +1,6 @@
 ---
 name: walter-analysis-dfm
-description: Run native W.A.L.T.E.R. DFM checks and act on exact live FreeCAD sub-elements.
+description: Run native FEM, FDM checks, structural stress or vibration analysis, and round-trip-verified STEP, 3MF, STL, or DXF manufacturing exports.
 ---
 
 # Native analysis and DFM
@@ -15,6 +15,13 @@ description: Run native W.A.L.T.E.R. DFM checks and act on exact live FreeCAD su
 8. Pass the latest `expected_revision` to `run_fem_analysis`. Static and frequency solves are atomic native writes; never retry a timed-out mutation because its outcome is uncertain.
 9. Require `audit_geometry` validity before interpreting FEM metrics. Report maximum displacement and von Mises stress for static solves and ordered modal frequencies for frequency solves.
 10. Request a heatmap only for static GUI analysis. Do not infer structural safety from the image alone; use the structured numerical results and the supplied safety-factor input.
-11. Do not claim SheetMetal, CNC, or curved-surface DFM support from the current FDM audit. Stop with an explicit capability limitation until those native workflows exist.
+11. For manufacturing output, call `export_manufacturing` with the target format
+    and explicit output path. Require the native STEP, 3MF, STL, or face-normal
+    DXF round-trip verification result before reporting success; do not describe
+    an unverified file as ready to manufacture.
+12. Do not claim SheetMetal, CNC, or curved-surface DFM support from the current
+    FDM audit. Stop with an explicit capability limitation until those native
+    workflows exist.
 
-This skill does not define revision handling, geometry construction, visual QA framing, verified export mechanics, or tool-registry promotion.
+This skill does not define revision handling, geometry construction, visual QA
+framing, TechDraw, semantic snapshots, or tool-registry promotion.
