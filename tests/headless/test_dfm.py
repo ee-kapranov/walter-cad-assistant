@@ -89,3 +89,78 @@ def test_native_dfm_audit_reports_thin_wall_and_overhang_read_only(
                 "highlight": True,
             },
         )
+
+
+def test_native_cnc_audit_reports_concave_vertical_edges_read_only(
+    dfm_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = dfm_session
+    body = document.addObject("PartDesign::Body", "Body")
+    stock = body.newObject("PartDesign::AdditiveBox", "Stock")
+    stock.Length = 20.0
+    stock.Width = 20.0
+    stock.Height = 10.0
+    stock.Label = "CNC Stock"
+    document.recompute()
+
+    convex_result = bridge.execute(
+        "audit_dfm",
+        {
+            "doc_name": document.Name,
+            "object_names": ["Stock"],
+            "process": "cnc",
+            "min_internal_corner_radius": 2.0,
+        },
+    )
+    assert convex_result["violations"] == []
+    assert convex_result["valid"] is True
+
+    pocket = body.newObject("PartDesign::SubtractiveBox", "Pocket")
+    pocket.Length = 10.0
+    pocket.Width = 10.0
+    pocket.Height = 6.0
+    pocket.Placement.Base = App.Vector(5.0, 5.0, 4.0)
+    pocket.Label = "Square Pocket"
+    document.recompute()
+    revision = bridge.revisions.revision(document)
+    shape_before = {
+        "volume": pocket.Shape.Volume,
+        "face_count": len(pocket.Shape.Faces),
+        "edge_count": len(pocket.Shape.Edges),
+        "hash": pocket.Shape.hashCode(),
+    }
+    object_count = len(document.Objects)
+
+    result = bridge.execute(
+        "audit_dfm",
+        {
+            "doc_name": document.Name,
+            "object_names": ["Pocket"],
+            "process": "cnc",
+            "min_internal_corner_radius": 2.0,
+        },
+    )
+
+    assert result["rules"] == {
+        "min_internal_corner_radius": 2.0,
+        "interference_threshold": 0.05,
+    }
+    assert result["state_revision"] == revision
+    assert bridge.revisions.revision(document) == revision
+    assert len(document.Objects) == object_count
+    assert {
+        "volume": pocket.Shape.Volume,
+        "face_count": len(pocket.Shape.Faces),
+        "edge_count": len(pocket.Shape.Edges),
+        "hash": pocket.Shape.hashCode(),
+    } == shape_before
+    assert result["violation_count"] == 4
+    assert {item["code"] for item in result["violations"]} == {
+        "MIN_INTERNAL_CORNER_RADIUS"
+    }
+    assert all(
+        item["sub_elements"][0].startswith("Edge")
+        and item["measured"] == 0.0
+        and item["threshold"] == 2.0
+        for item in result["violations"]
+    )

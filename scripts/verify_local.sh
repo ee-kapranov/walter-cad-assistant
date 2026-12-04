@@ -48,7 +48,7 @@ printf '\n==> Pure Python unit tests\n'
 "$pytest_bin" -q tests/unit/
 
 printf '\n==> Ruff\n'
-"$ruff_bin" check walter_bridge walter_mcp tests scripts
+"$ruff_bin" check walter_bridge walter_mcp walter_tools tests scripts
 
 printf '\n==> ADR append-only contract\n'
 python3 scripts/check_adr_append_only.py

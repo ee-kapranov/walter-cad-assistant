@@ -60,9 +60,10 @@
       ]
     },
     "walter-analysis-dfm": {
-      "description": "Run native FEM, FDM checks, structural stress or vibration analysis, and round-trip-verified STEP, 3MF, STL, or DXF manufacturing exports.",
+      "description": "Run native FEM, FDM, SheetMetal, or CNC DFM checks, structural stress or vibration analysis, and round-trip-verified manufacturing exports.",
       "triggers": [
         "fdm dfm",
+        "cnc dfm",
         "thin wall",
         "overhang",
         "static fem",
@@ -149,7 +150,7 @@
       ]
     },
     {
-      "prompt": "Review the part for FDM DFM, thin wall, and overhang limits.",
+      "prompt": "Review the part for FDM DFM or CNC DFM, including thin walls, overhangs, and internal corners.",
       "expected": [
         "walter-analysis-dfm"
       ]

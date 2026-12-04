@@ -349,9 +349,10 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert countersunk["properties"]["centers"]["minItems"] == 1
     assert countersunk["properties"]["allow_generated_face"]["default"] is False
     dfm = tools["audit_dfm"].input_schema
-    assert dfm["properties"]["process"]["enum"] == ["fdm", "sheet_metal"]
+    assert dfm["properties"]["process"]["enum"] == ["fdm", "sheet_metal", "cnc"]
     assert dfm["properties"]["min_k_factor"]["maximum"] == 1
     assert dfm["properties"]["min_bend_feature_clearance"]["minimum"] == 0
+    assert dfm["properties"]["min_internal_corner_radius"]["minimum"] == 0
     assert tools["add_sheetmetal_base_wall"].input_schema["required"] == [
         "body_name",
         "sketch_name",
@@ -563,6 +564,36 @@ def test_mcp_dfm_forwards_strict_options(monkeypatch: pytest.MonkeyPatch) -> Non
                 "max_overhang_angle": 40.0,
                 "interference_threshold": 0.05,
                 "highlight": True,
+            },
+        )
+    ]
+
+
+def test_mcp_cnc_dfm_forwards_corner_radius(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda method, params: calls.append((method, params)) or {"valid": True},
+    )
+
+    result = audit_dfm_tool(
+        ["Bracket"],
+        process="cnc",
+        min_internal_corner_radius=2.5,
+        doc_name="Document",
+    )
+
+    assert result == {"valid": True}
+    assert calls == [
+        (
+            "audit_dfm",
+            {
+                "doc_name": "Document",
+                "object_names": ["Bracket"],
+                "process": "cnc",
+                "min_internal_corner_radius": 2.5,
+                "interference_threshold": 0.05,
+                "highlight": False,
             },
         )
     ]

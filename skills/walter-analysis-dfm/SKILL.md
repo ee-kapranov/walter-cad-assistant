@@ -1,13 +1,18 @@
 ---
 name: walter-analysis-dfm
-description: Run native FEM, FDM checks, structural stress or vibration analysis, and round-trip-verified STEP, 3MF, STL, or DXF manufacturing exports.
+description: Run native FEM, FDM, SheetMetal, or CNC DFM checks, structural stress or vibration analysis, and round-trip-verified manufacturing exports.
 ---
 
 # Native analysis and DFM
 
 1. Run the native geometry audit through `audit_dfm`; do not replace it with a screenshot-only assessment or disconnected mesh pipeline.
 2. Resolve all target objects by internal `Name` and state the active process and numeric thresholds before interpreting results.
-3. The current FDM implementation evaluates opposing planar-face wall distances and planar downward overhangs, plus collision findings from `audit_geometry`.
+3. Select the manufacturing process explicitly. FDM evaluates opposing
+   planar-face wall distances and planar downward overhangs. SheetMetal checks
+   native bend radius, K-factor, and bend-to-feature clearance. CNC checks
+   Z-accessible concave vertical corner radii on sharp planar `EdgeN` topology
+   and partial cylindrical `FaceN` fillets. Every process includes collision
+   findings from `audit_geometry`.
 4. Treat `scope_limitations` as explicit uncertainty. A non-planar face outside the current rule scope is not evidence that the part passes.
 5. Use `highlight: true` only when live exact-sub-element feedback is useful. It adds native FreeCAD selections without opening an Undo transaction or changing the model, camera, or visibility.
 6. Repair a violation with a native parametric edit, re-inspect the live DAG, and rerun `audit_dfm`; never overwrite a human edit merely to satisfy a threshold.
@@ -19,9 +24,9 @@ description: Run native FEM, FDM checks, structural stress or vibration analysis
     and explicit output path. Require the native STEP, 3MF, STL, or face-normal
     DXF round-trip verification result before reporting success; do not describe
     an unverified file as ready to manufacture.
-12. Do not claim SheetMetal, CNC, or curved-surface DFM support from the current
-    FDM audit. Stop with an explicit capability limitation until those native
-    workflows exist.
+12. Keep CNC claims within the native radius rule scope. Do not infer cutter
+    reach, depth, holder/fixture collision, undercuts, setup count, or arbitrary
+    curved-surface accessibility from `MIN_INTERNAL_CORNER_RADIUS`.
 
 This skill does not define revision handling, geometry construction, visual QA
 framing, TechDraw, semantic snapshots, or tool-registry promotion.
