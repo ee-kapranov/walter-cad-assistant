@@ -117,6 +117,56 @@ def rectangle_constraints() -> list[dict[str, Any]]:
     ]
 
 
+def boss_geometry() -> list[dict[str, Any]]:
+    return [
+        {"type": "line", "start": [5, 2], "end": [15, 2]},
+        {"type": "line", "start": [15, 2], "end": [15, 8]},
+        {"type": "line", "start": [15, 8], "end": [5, 8]},
+        {"type": "line", "start": [5, 8], "end": [5, 2]},
+    ]
+
+
+def boss_constraints() -> list[dict[str, Any]]:
+    return [
+        {
+            "type": "coincident",
+            "first_geometry": 0,
+            "first_position": 2,
+            "second_geometry": 1,
+            "second_position": 1,
+        },
+        {
+            "type": "coincident",
+            "first_geometry": 1,
+            "first_position": 2,
+            "second_geometry": 2,
+            "second_position": 1,
+        },
+        {
+            "type": "coincident",
+            "first_geometry": 2,
+            "first_position": 2,
+            "second_geometry": 3,
+            "second_position": 1,
+        },
+        {
+            "type": "coincident",
+            "first_geometry": 3,
+            "first_position": 2,
+            "second_geometry": 0,
+            "second_position": 1,
+        },
+        {"type": "horizontal", "geometry": 0},
+        {"type": "horizontal", "geometry": 2},
+        {"type": "vertical", "geometry": 1},
+        {"type": "vertical", "geometry": 3},
+        {"type": "distance_x", "geometry": 0, "position": 1, "value": 5},
+        {"type": "distance_y", "geometry": 0, "position": 1, "value": 2},
+        {"type": "length", "geometry": 0, "value": 10},
+        {"type": "length", "geometry": 1, "value": 6},
+    ]
+
+
 def write(
     client: WalterClient,
     revision: int,
@@ -213,6 +263,91 @@ def run_smoke() -> None:
                 "length_expression": "Parameters.Depth",
             },
         )
+        vertical_edge = next(
+            f"Edge{index}"
+            for index, edge in enumerate(document.BasePad.Shape.Edges, start=1)
+            if abs(float(edge.Length) - 5.0) < 1e-7
+            and abs(float(edge.CenterOfMass.x)) < 1e-7
+            and abs(float(edge.CenterOfMass.y)) < 1e-7
+        )
+        _result, revision = write(
+            client,
+            revision,
+            "add_dressup",
+            {
+                "body_name": "Body",
+                "base_name": "BasePad",
+                "object_name": "CornerFillet",
+                "dressup_type": "fillet",
+                "sub_elements": [vertical_edge],
+                "size": 0.5,
+            },
+        )
+        _result, revision = write(
+            client,
+            revision,
+            "add_datum_plane",
+            {
+                "body_name": "Body",
+                "object_name": "BossPlane",
+                "support_name": "XY_Plane",
+                "offset_expression": "Parameters.Depth",
+            },
+        )
+        _result, revision = write(
+            client,
+            revision,
+            "create_sketch",
+            {
+                "body_name": "Body",
+                "object_name": "BossSketch",
+                "support_name": "BossPlane",
+            },
+        )
+        _result, revision = write(
+            client,
+            revision,
+            "add_sketch_geometry_and_constraints",
+            {
+                "object_name": "BossSketch",
+                "geometry": boss_geometry(),
+                "constraints": boss_constraints(),
+            },
+        )
+        inserted, revision = write(
+            client,
+            revision,
+            "add_pad",
+            {
+                "body_name": "Body",
+                "sketch_name": "BossSketch",
+                "object_name": "BossPad",
+                "length": 2,
+            },
+        )
+        if (
+            document.Body.Tip is not document.CornerFillet
+            or document.CornerFillet.Base[0] is not document.BossPad
+            or inserted["dressup_insertion"] is None
+        ):
+            raise AssertionError("Structural feature was not inserted before the live fillet")
+        Gui.runCommand("Std_Undo")
+        Gui.updateGui()
+        if (
+            document.getObject("BossPad") is not None
+            or document.Body.Tip is not document.CornerFillet
+        ):
+            raise AssertionError("One Undo did not roll back dress-up insertion")
+        Gui.runCommand("Std_Redo")
+        Gui.updateGui()
+        if (
+            document.getObject("BossPad") is None
+            or document.CornerFillet.Base[0] is not document.BossPad
+        ):
+            raise AssertionError("Redo did not restore dress-up insertion")
+        post_insertion = rpc(client, "inspect_document", {"doc_name": document.Name})
+        revision = int(post_insertion["state_revision"])
+        report["checks"]["dressup_safe_insertion"] = True
 
         selected_face = select_top_face(document)
         selection = rpc(client, "get_selection", {"doc_name": document.Name})

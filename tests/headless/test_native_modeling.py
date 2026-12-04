@@ -111,6 +111,35 @@ def rectangle_constraints(
     ]
 
 
+def offset_rectangle_geometry(
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+) -> list[dict[str, Any]]:
+    return [
+        {"type": "line", "start": [x, y], "end": [x + width, y]},
+        {"type": "line", "start": [x + width, y], "end": [x + width, y + height]},
+        {"type": "line", "start": [x + width, y + height], "end": [x, y + height]},
+        {"type": "line", "start": [x, y + height], "end": [x, y]},
+    ]
+
+
+def offset_rectangle_constraints(
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+) -> list[dict[str, Any]]:
+    constraints = rectangle_constraints(width, height, expressions=False)
+    for constraint in constraints:
+        if constraint.get("type") == "distance_x" and constraint.get("value") == 0:
+            constraint["value"] = x
+        elif constraint.get("type") == "distance_y" and constraint.get("value") == 0:
+            constraint["value"] = y
+    return constraints
+
+
 def build_bracket(model: Model) -> None:
     model.call("create_body", {"body_name": "Body", "label": "Bracket Body"})
     model.call(
@@ -501,6 +530,155 @@ def test_native_pattern_and_dressup_preserve_one_solid(
     assert document.Body.Tip is document.EdgeDressup
     assert len(document.Body.Shape.Solids) == 1
     assert document.Body.Shape.isValid()
+
+
+def test_structural_feature_inserts_before_existing_dressup(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    model = Model(bridge)
+    build_bracket(model)
+    vertical_edge = next(
+        f"Edge{index}"
+        for index, edge in enumerate(document.BasePad.Shape.Edges, start=1)
+        if abs(edge.Length - 5.0) < 1e-7
+        and abs(float(edge.CenterOfMass.x)) < 1e-7
+        and abs(float(edge.CenterOfMass.y)) < 1e-7
+    )
+    model.call(
+        "add_dressup",
+        {
+            "body_name": "Body",
+            "base_name": "BasePad",
+            "object_name": "CornerFillet",
+            "dressup_type": "fillet",
+            "sub_elements": [vertical_edge],
+            "size": 0.5,
+        },
+    )
+    model.call(
+        "add_datum_plane",
+        {
+            "body_name": "Body",
+            "object_name": "BossPlane",
+            "support_name": "XY_Plane",
+            "offset_z": 5.0,
+        },
+    )
+    model.call(
+        "create_sketch",
+        {
+            "body_name": "Body",
+            "object_name": "BossSketch",
+            "support_name": "BossPlane",
+        },
+    )
+    model.call(
+        "add_sketch_geometry_and_constraints",
+        {
+            "object_name": "BossSketch",
+            "geometry": offset_rectangle_geometry(5.0, 2.0, 10.0, 6.0),
+            "constraints": offset_rectangle_constraints(5.0, 2.0, 10.0, 6.0),
+        },
+    )
+
+    result = model.call(
+        "add_pad",
+        {
+            "body_name": "Body",
+            "sketch_name": "BossSketch",
+            "object_name": "BossPad",
+            "length": 2.0,
+        },
+    )
+
+    assert document.Body.Tip is document.CornerFillet
+    assert document.CornerFillet.Base[0] is document.BossPad
+    assert len(document.CornerFillet.Base[1]) == 1
+    assert document.Body.Group.index(document.BossPad) < document.Body.Group.index(
+        document.CornerFillet
+    )
+    assert len(document.Body.Shape.Solids) == 1
+    assert document.Body.Shape.isValid()
+    assert result["dressup_insertion"]["restored_tip"] == "CornerFillet"
+    assert result["dressup_insertion"]["inserted_before"] == ["CornerFillet"]
+
+
+def test_ambiguous_dressup_rebase_aborts_structural_insertion(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    model = Model(bridge)
+    build_bracket(model)
+    top_edge = next(
+        f"Edge{index}"
+        for index, edge in enumerate(document.BasePad.Shape.Edges, start=1)
+        if abs(edge.Length - 20.0) < 1e-7
+        and abs(float(edge.CenterOfMass.z) - 5.0) < 1e-7
+        and abs(float(edge.CenterOfMass.y)) < 1e-7
+    )
+    model.call(
+        "add_dressup",
+        {
+            "body_name": "Body",
+            "base_name": "BasePad",
+            "object_name": "TopFillet",
+            "dressup_type": "fillet",
+            "sub_elements": [top_edge],
+            "size": 0.5,
+        },
+    )
+    model.call(
+        "add_datum_plane",
+        {
+            "body_name": "Body",
+            "object_name": "BossPlane",
+            "support_name": "XY_Plane",
+            "offset_z": 5.0,
+        },
+    )
+    model.call(
+        "create_sketch",
+        {
+            "body_name": "Body",
+            "object_name": "BossSketch",
+            "support_name": "BossPlane",
+        },
+    )
+    model.call(
+        "add_sketch_geometry_and_constraints",
+        {
+            "object_name": "BossSketch",
+            "geometry": offset_rectangle_geometry(5.0, 0.0, 10.0, 6.0),
+            "constraints": offset_rectangle_constraints(5.0, 0.0, 10.0, 6.0),
+        },
+    )
+    revision = model.revision
+    original_volume = document.Body.Shape.Volume
+    original_tip = document.Body.Tip
+    original_base = document.TopFillet.Base[0]
+    original_sub_elements = list(document.TopFillet.Base[1])
+
+    with pytest.raises(WalterRpcError) as rejected:
+        bridge.execute(
+            "add_pad",
+            {
+                "expected_revision": revision,
+                "body_name": "Body",
+                "sketch_name": "BossSketch",
+                "object_name": "BossPad",
+                "length": 2.0,
+            },
+        )
+
+    assert rejected.value.error_code == "RECOMPUTE_FAILED"
+    assert rejected.value.data["sub_element"] == top_edge
+    assert bridge.revisions.revision(document) == revision
+    assert document.getObject("BossPad") is None
+    assert document.Body.Tip is original_tip
+    assert document.TopFillet.Base[0] is original_base
+    assert list(document.TopFillet.Base[1]) == original_sub_elements
+    assert document.Body.Shape.Volume == pytest.approx(original_volume)
 
 
 def test_generated_face_datum_plane_requires_explicit_tnp_override(

@@ -38,6 +38,9 @@ Completed increments:
   synchronized frontmatter descriptions, and zero-legacy verification.
 - A single verified-manufacturing-export owner in the `walter-analysis-dfm`
   skill, with explicit delegation from QA.
+- Safe native structural insertion before trailing Fillet, Chamfer, or Draft
+  features, with conservative geometric edge/face rebasing and exact rollback
+  of the prior Body tip and dress-up links on ambiguous topology.
 
 ## Explicitly not implemented
 
@@ -48,7 +51,6 @@ The following plan items remain outside the completed scope:
 - A live MCP endpoint for promoting arbitrary candidate source. Candidate
   registration and evidence-bound stabilization remain local maintainer
   operations so tools cannot self-certify through the running GUI bridge.
-- Automatic structural-feature insertion before an existing dress-up.
 
 SheetMetal MCP tools currently expose the intended future API shape but return a
 structured `WORKBENCH_UNAVAILABLE` result. They must not be treated as an
@@ -68,12 +70,14 @@ python3 scripts/check_adr_append_only.py
 Latest results:
 
 - Unit tests: `119 passed`.
-- Flatpak FreeCAD headless tests: `37 passed` across `tests/headless/` and
+- Flatpak FreeCAD headless tests: `39 passed` across `tests/headless/` and
   `walter_tools/tests/`.
 - Ruff: all checks passed.
 - ADR append-only checker: passed.
 - Configured pre-commit hook: passed.
 - Phase 5 skill routing: `15/15` prompt cases passed.
+- Structural insertion: a native Pad is inserted before an existing Fillet,
+  and an ambiguous edge split rolls back the complete transaction.
 - All seven phase smoke harnesses and the E2E-1/E2E-2/E2E-3/E2E-4 benchmarks
   passed.
 
