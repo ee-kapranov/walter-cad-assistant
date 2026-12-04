@@ -10,6 +10,8 @@ description: Verify live FreeCAD models with native geometry audits and multi-vi
 3. Capture Isometric plus the required orthographic views with `capture_viewport` for visual intent checks. Add a clipping section only when the caller needs internal geometry evidence.
 4. Compare visual and dimensional findings to the stated requirements; never infer dimensional correctness from a screenshot alone.
 5. Preserve the engineer's camera and selection unless an explicit DFM highlighting operation is requested.
-6. Hand process-specific fabrication checks to the analysis/DFM workflow and export verification to the export workflow; do not duplicate their rules here.
+6. Use `export_semantic_snapshot` for deterministic, human-readable DAG diffs. For saved documents, omit `output_path`; for unsaved documents, require an explicit path ending in `.fcstd.snapshot.json`. Never treat snapshot success as proof of geometric validity.
+7. Use `create_techdraw_page` only after geometric review. Pass the latest `expected_revision`; verify the returned page contains native Front/Top/Right projections and linked overall dimensions, and use one-step Undo to check rollback when running a live acceptance harness.
+8. Hand process-specific fabrication checks to the analysis/DFM workflow and export verification to the export workflow; do not duplicate their rules here.
 
 This skill does not define geometry creation, process-specific DFM thresholds, FEM behavior, or reusable-tool promotion.

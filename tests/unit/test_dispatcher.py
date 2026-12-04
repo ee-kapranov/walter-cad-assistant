@@ -380,6 +380,78 @@ def test_export_is_read_only_and_allowed_during_active_edit(
     assert document.open_count == document.commit_count == document.abort_count == 0
 
 
+def test_snapshot_is_read_only_and_allowed_during_active_edit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = FakeDocument()
+    bridge = BridgeDispatcher(FakeApp(document), FakeGui(editor="Sketch001"))
+    bridge.revisions.attach(bridge.app)
+    received: dict[str, Any] = {}
+
+    def fake_snapshot(
+        snapshotted_document: FakeDocument,
+        state_revision: int,
+        params: dict[str, Any],
+    ) -> dict[str, Any]:
+        received.update(
+            {
+                "document": snapshotted_document,
+                "state_revision": state_revision,
+                "params": params,
+            }
+        )
+        return {"state_revision": state_revision}
+
+    monkeypatch.setattr(
+        "walter_bridge.dispatcher.export_semantic_snapshot",
+        fake_snapshot,
+    )
+
+    result = bridge.execute(
+        "export_semantic_snapshot",
+        {"output_path": "/tmp/model.fcstd.snapshot.json"},
+    )
+
+    assert result == {"state_revision": 0}
+    assert received["document"] is document
+    assert received["state_revision"] == 0
+    assert document.open_count == document.commit_count == document.abort_count == 0
+
+
+def test_techdraw_page_is_one_atomic_transaction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bridge, document, gui = dispatcher()
+    received: dict[str, Any] = {}
+
+    def fake_drawing(
+        app: Any,
+        drawn_document: FakeDocument,
+        params: dict[str, Any],
+    ) -> dict[str, Any]:
+        received.update(
+            {
+                "app": app,
+                "document": drawn_document,
+                "params": params,
+            }
+        )
+        return {"page": {"Name": "WALTERDrawing"}}
+
+    monkeypatch.setattr("walter_bridge.dispatcher.create_techdraw_page", fake_drawing)
+
+    result = bridge.execute(
+        "create_techdraw_page",
+        {"expected_revision": 0, "object_names": ["Box"]},
+    )
+
+    assert result["page"]["Name"] == "WALTERDrawing"
+    assert received["document"] is document
+    assert received["params"]["object_names"] == ["Box"]
+    assert document.open_count == document.commit_count == 1
+    assert gui.update_count == 1
+
+
 @pytest.mark.parametrize(
     ("code", "message"),
     [

@@ -1,11 +1,11 @@
 # Implementation Status and Resume Context
 
-Last updated: 2026-12-03
+Last updated: 2026-12-04
 
 ## Current state
 
-Implemented work reaches native static/modal FEM, verified exports, and FDM DFM
-with live highlighting.
+Implemented work reaches native static/modal FEM, verified exports, FDM DFM
+with live highlighting, TechDraw documentation, and semantic snapshots.
 
 Completed increments:
 
@@ -24,13 +24,15 @@ Completed increments:
   highlighting.
 - Native static and frequency CalculiX analyses with Gmsh, bounded solver
   processes, structured metrics, heatmap streaming, and one-step Undo/Redo.
+- Native TechDraw pages with linked Front/Top/Right projections and overall
+  dimensions.
+- Deterministic, atomically published semantic `.fcstd.snapshot.json` exports
+  containing the live DAG, expressions, parameters, constraints, and bounds.
 
 ## Explicitly not implemented
 
 The following plan items remain outside the completed scope:
 
-- TechDraw page and dimension automation.
-- Deterministic semantic `.fcstd.snapshot.json` export.
 - SheetMetal modeling operations, SheetMetal/CNC DFM, and arbitrary curved B-Rep
   DFM.
 - Cross-section viewport capture.
@@ -55,12 +57,12 @@ python3 scripts/check_adr_append_only.py
 
 Latest results:
 
-- Unit tests: `66 passed`.
-- Flatpak FreeCAD headless tests: `26 passed`.
+- Unit tests: `69 passed`.
+- Flatpak FreeCAD headless tests: `30 passed`.
 - Ruff: all checks passed.
 - ADR append-only checker: passed.
 - Configured pre-commit hook: passed.
-- All five live GUI smoke harnesses passed.
+- All six live GUI smoke harnesses passed.
 
 The headless command is:
 
@@ -88,6 +90,9 @@ The live GUI commands are documented in
 - Phase 3 FEM: native capability discovery, bounded Gmsh/CalculiX static solve,
   PNG heatmap, camera-pose and pre-existing visibility restoration, analytical
   cantilever accuracy, and one-step Undo/Redo passed.
+- Phase 3 documentation: deterministic semantic snapshots, linked native
+  three-view TechDraw dimensions, and camera, visibility, revision, and
+  one-step Undo/Redo preservation passed.
 
 ## Environment
 

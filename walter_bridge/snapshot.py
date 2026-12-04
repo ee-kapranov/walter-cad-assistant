@@ -1,0 +1,339 @@
+"""Deterministic semantic snapshots of the live FreeCAD document DAG."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from walter_bridge.protocol import WalterRpcError
+
+SNAPSHOT_SUFFIX = ".fcstd.snapshot.json"
+
+_IGNORED_PROPERTIES = {
+    "ExpressionEngine",
+    "Label",
+    "Label2",
+    "Placement",
+    "Proxy",
+    "Shape",
+    "Visibility",
+}
+
+
+def _json_number(value: Any) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise WalterRpcError(
+            "VERIFICATION_FAILED",
+            "Snapshot geometry contains a non-finite number",
+        )
+    return 0.0 if number == 0 else number
+
+
+def _compact_value(value: Any) -> Any:
+    if value is None or isinstance(value, (str, int, bool)):
+        return value
+    if isinstance(value, float):
+        return _json_number(value)
+    if hasattr(value, "Value") and hasattr(value, "Unit"):
+        return {"value": _json_number(value.Value), "unit": str(value.Unit)}
+    if (
+        hasattr(value, "x")
+        and hasattr(value, "y")
+        and hasattr(value, "z")
+    ):
+        return [
+            _json_number(value.x),
+            _json_number(value.y),
+            _json_number(value.z),
+        ]
+    if isinstance(value, (list, tuple)):
+        return [_compact_value(item) for item in value]
+    return None
+
+
+def _reference_names(value: Any) -> list[str] | str | None:
+    if isinstance(value, str):
+        return value
+    if not isinstance(value, (list, tuple)):
+        name = getattr(value, "Name", None)
+        return str(name) if name is not None else None
+    references: list[str] = []
+    for item in value:
+        if isinstance(item, tuple) and item and hasattr(item[0], "Name"):
+            references.append(
+                "::".join(
+                    [str(item[0].Name), *[str(part) for part in item[1:] if part]]
+                )
+            )
+        elif hasattr(item, "Name"):
+            references.append(str(item.Name))
+        else:
+            return None
+    return references
+
+
+def _property_value(obj: Any, property_name: str) -> Any:
+    property_type = str(obj.getTypeIdOfProperty(property_name))
+    lowered = property_type.lower()
+    try:
+        value = getattr(obj, property_name)
+    except (AttributeError, RuntimeError):
+        return None
+    if "link" in lowered:
+        return _reference_names(value)
+    if "placement" in lowered:
+        placement = value
+        rotation = placement.Rotation
+        axis = rotation.Axis
+        return {
+            "base": [
+                _json_number(placement.Base.x),
+                _json_number(placement.Base.y),
+                _json_number(placement.Base.z),
+            ],
+            "axis": [
+                _json_number(axis.x),
+                _json_number(axis.y),
+                _json_number(axis.z),
+            ],
+            "angle_degrees": _json_number(math.degrees(rotation.Angle)),
+        }
+    if isinstance(value, (str, int, float, bool)):
+        return _compact_value(value)
+    if hasattr(value, "Value") and hasattr(value, "Unit"):
+        return _compact_value(value)
+    return None
+
+
+def _expressions(obj: Any) -> list[dict[str, str]]:
+    expressions = []
+    for item in getattr(obj, "ExpressionEngine", []):
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        expressions.append(
+            {"property": str(item[0]), "expression": str(item[1])}
+        )
+    return sorted(expressions, key=lambda item: item["property"])
+
+
+def _shape_metrics(obj: Any) -> dict[str, Any] | None:
+    shape = getattr(obj, "Shape", None)
+    if shape is None or getattr(shape, "isNull", lambda: True)():
+        return None
+    box = shape.BoundBox
+    return {
+        "bounding_box": {
+            "x_min": _json_number(box.XMin),
+            "y_min": _json_number(box.YMin),
+            "z_min": _json_number(box.ZMin),
+            "x_max": _json_number(box.XMax),
+            "y_max": _json_number(box.YMax),
+            "z_max": _json_number(box.ZMax),
+            "x_length": _json_number(box.XLength),
+            "y_length": _json_number(box.YLength),
+            "z_length": _json_number(box.ZLength),
+        },
+        "area": _json_number(getattr(shape, "Area", 0.0)),
+        "volume": _json_number(getattr(shape, "Volume", 0.0)),
+        "is_valid": bool(shape.isValid()),
+        "is_closed": bool(shape.isClosed()),
+        "solid_count": len(shape.Solids),
+        "face_count": len(shape.Faces),
+        "edge_count": len(shape.Edges),
+        "vertex_count": len(shape.Vertexes),
+    }
+
+
+def _constraint_value(constraint: Any) -> dict[str, Any]:
+    result: dict[str, Any] = {"type": str(constraint.Type)}
+    for name in (
+        "First",
+        "FirstPos",
+        "Second",
+        "SecondPos",
+        "Third",
+        "ThirdPos",
+        "isDriving",
+        "isInVirtualSpace",
+        "isActive",
+    ):
+        value = getattr(constraint, name, None)
+        if value is not None:
+            result[name] = _compact_value(value)
+    value = getattr(constraint, "Value", None)
+    if value is not None:
+        result["value"] = _json_number(value)
+    return result
+
+
+def _sketch_metrics(sketch: Any) -> dict[str, Any] | None:
+    if not sketch.TypeId.startswith("Sketcher::"):
+        return None
+    constraints = []
+    for index, constraint in enumerate(sketch.Constraints):
+        item = _constraint_value(constraint)
+        try:
+            item["name"] = sketch.getConstraintName(index) or None
+        except (AttributeError, RuntimeError):
+            item["name"] = None
+        item["index"] = index
+        constraints.append(item)
+    return {
+        "geometry_count": int(sketch.GeometryCount),
+        "constraint_count": int(sketch.ConstraintCount),
+        "fully_constrained": bool(sketch.FullyConstrained),
+        "solver_dof": int(sketch.SolverMessages.get("dof", -1))
+        if isinstance(getattr(sketch, "SolverMessages", None), dict)
+        else None,
+        "constraints": constraints,
+    }
+
+
+def _property_map(obj: Any) -> dict[str, Any]:
+    properties: dict[str, Any] = {}
+    for name in sorted(obj.PropertiesList):
+        if name in _IGNORED_PROPERTIES:
+            continue
+        value = _property_value(obj, name)
+        if value is not None:
+            properties[name] = value
+    return properties
+
+
+def _object_payload(obj: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "Name": obj.Name,
+        "Label": obj.Label,
+        "TypeId": obj.TypeId,
+        "Parents": sorted(parent.Name for parent in obj.InList),
+        "Children": sorted(child.Name for child in obj.OutList),
+        "expressions": _expressions(obj),
+        "properties": _property_map(obj),
+    }
+    shape = _shape_metrics(obj)
+    if shape is not None:
+        payload["shape"] = shape
+    sketch = _sketch_metrics(obj)
+    if sketch is not None:
+        payload["sketch"] = sketch
+    return payload
+
+
+def semantic_snapshot(document: Any, state_revision: int) -> dict[str, Any]:
+    """Build a JSON-safe semantic representation without mutating the document."""
+    return {
+        "schema_version": 1,
+        "document": {
+            "Name": document.Name,
+            "Label": document.Label,
+            "FileName": str(document.FileName or ""),
+            "saved": bool(document.isSaved()),
+            "state_revision": int(state_revision),
+        },
+        "objects": [_object_payload(obj) for obj in document.Objects],
+    }
+
+
+def _output_path(document: Any, params: dict[str, Any]) -> tuple[Path, bool]:
+    raw_path = params.get("output_path")
+    if raw_path is None:
+        source_name = str(document.FileName or "")
+        if not source_name:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "Unsaved documents require an explicit output_path",
+            )
+        output_path = Path(source_name).with_suffix(SNAPSHOT_SUFFIX)
+    elif not isinstance(raw_path, str) or not raw_path.strip():
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "output_path must be a non-empty string when provided",
+        )
+    else:
+        output_path = Path(raw_path).expanduser().resolve()
+    output_path = output_path.resolve()
+    if not output_path.name.lower().endswith(SNAPSHOT_SUFFIX):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"output_path must end with {SNAPSHOT_SUFFIX}",
+            data={"output_path": str(output_path)},
+        )
+    if not output_path.parent.is_dir():
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "output_path parent directory does not exist",
+            data={"output_path": str(output_path)},
+        )
+    overwrite = params.get("overwrite", False)
+    if not isinstance(overwrite, bool):
+        raise WalterRpcError("INVALID_REQUEST", "overwrite must be a boolean")
+    if output_path.exists() and not overwrite:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "output_path already exists; set overwrite=true to replace it",
+            data={"output_path": str(output_path)},
+        )
+    return output_path, overwrite
+
+
+def _temporary_path(output_path: Path) -> Path:
+    descriptor, raw_path = tempfile.mkstemp(
+        prefix=f".{output_path.stem}.walter-",
+        suffix=".tmp",
+        dir=output_path.parent,
+    )
+    os.close(descriptor)
+    return Path(raw_path)
+
+
+def export_semantic_snapshot(
+    document: Any,
+    state_revision: int,
+    params: dict[str, Any],
+) -> dict[str, Any]:
+    """Serialize and atomically publish one deterministic semantic snapshot."""
+    output_path, overwrite = _output_path(document, params)
+    payload = json.dumps(
+        semantic_snapshot(document, state_revision),
+        ensure_ascii=False,
+        allow_nan=False,
+        sort_keys=True,
+        indent=2,
+    ).encode("utf-8") + b"\n"
+    digest = hashlib.sha256(payload).hexdigest()
+    temporary_path = _temporary_path(output_path)
+    try:
+        temporary_path.write_bytes(payload)
+        if output_path.exists() and not overwrite:
+            raise WalterRpcError(
+                "EXPORT_FAILED",
+                "output_path appeared while the snapshot was being written",
+                data={"output_path": str(output_path)},
+            )
+        os.replace(temporary_path, output_path)
+    except WalterRpcError:
+        raise
+    except Exception as exc:
+        raise WalterRpcError(
+            "EXPORT_FAILED",
+            f"Semantic snapshot export failed: {exc}",
+            data={"output_path": str(output_path)},
+        ) from exc
+    finally:
+        if temporary_path.exists():
+            temporary_path.unlink()
+    return {
+        "doc_name": document.Name,
+        "state_revision": int(state_revision),
+        "output_path": str(output_path),
+        "byte_size": len(payload),
+        "sha256": digest,
+        "schema_version": 1,
+        "object_count": len(document.Objects),
+    }

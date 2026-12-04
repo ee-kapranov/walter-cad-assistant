@@ -14,7 +14,9 @@ from walter_bridge.server import WalterBridgeServer
 from walter_mcp.client import WalterClient, WalterClientError
 from walter_mcp.server import audit_dfm as audit_dfm_tool
 from walter_mcp.server import capture_viewport as capture_viewport_tool
+from walter_mcp.server import create_techdraw_page as create_techdraw_page_tool
 from walter_mcp.server import export_manufacturing as export_manufacturing_tool
+from walter_mcp.server import export_semantic_snapshot as export_semantic_snapshot_tool
 from walter_mcp.server import run_fem_analysis as run_fem_analysis_tool
 from walter_mcp.server import server as mcp_server
 
@@ -229,6 +231,8 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "audit_geometry",
         "audit_dfm",
         "export_manufacturing",
+        "export_semantic_snapshot",
+        "create_techdraw_page",
         "run_fem_analysis",
         "get_selection",
         "capture_viewport",
@@ -286,6 +290,21 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert tools["export_manufacturing"].input_schema["properties"]["object_names"][
         "minItems"
     ] == 1
+    assert tools["export_semantic_snapshot"].input_schema["properties"]["overwrite"] == {
+        "default": False,
+        "title": "Overwrite",
+        "type": "boolean",
+    }
+    assert tools["create_techdraw_page"].input_schema["required"] == [
+        "object_names",
+        "expected_revision",
+    ]
+    assert (
+        tools["create_techdraw_page"].input_schema["properties"]["projection_standard"][
+            "enum"
+        ]
+        == ["first_angle", "third_angle"]
+    )
     assert (
         tools["export_manufacturing"].input_schema["properties"][
             "mesh_volume_relative_tolerance"
@@ -409,6 +428,55 @@ def test_mcp_export_forwards_strict_options(monkeypatch: pytest.MonkeyPatch) -> 
                 "overwrite": True,
             },
         )
+    ]
+
+
+def test_mcp_documentation_tools_forward_strict_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda method, params: calls.append((method, params)) or {"ok": True},
+    )
+
+    snapshot = export_semantic_snapshot_tool(
+        "/tmp/model.fcstd.snapshot.json",
+        overwrite=True,
+        doc_name="Document",
+    )
+    drawing = create_techdraw_page_tool(
+        ["Body"],
+        7,
+        page_name="AssemblyDrawing",
+        projection_standard="third_angle",
+        scale=0.5,
+        doc_name="Document",
+    )
+
+    assert snapshot == {"ok": True}
+    assert drawing == {"ok": True}
+    assert calls == [
+        (
+            "export_semantic_snapshot",
+            {
+                "doc_name": "Document",
+                "output_path": "/tmp/model.fcstd.snapshot.json",
+                "overwrite": True,
+            },
+        ),
+        (
+            "create_techdraw_page",
+            {
+                "doc_name": "Document",
+                "object_names": ["Body"],
+                "expected_revision": 7,
+                "page_name": "AssemblyDrawing",
+                "page_label": "WALTER Drawing",
+                "projection_standard": "third_angle",
+                "scale": 0.5,
+            },
+        ),
     ]
 
 

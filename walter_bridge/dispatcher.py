@@ -11,6 +11,7 @@ from typing import Any
 from walter_bridge import __version__
 from walter_bridge.analysis import audit_geometry
 from walter_bridge.dfm import audit_dfm
+from walter_bridge.drawing import create_techdraw_page
 from walter_bridge.execution import execute_python
 from walter_bridge.exporter import export_manufacturing
 from walter_bridge.fem import (
@@ -23,6 +24,7 @@ from walter_bridge.inspector import get_selection, inspect_document, resolve_doc
 from walter_bridge.modeling import execute_modeling
 from walter_bridge.observer import RevisionObserver, capture_console
 from walter_bridge.protocol import WalterRpcError
+from walter_bridge.snapshot import export_semantic_snapshot
 from walter_bridge.viewport import capture_viewport
 from walter_bridge.workbenches import (
     WORKBENCH_WRITE_METHODS,
@@ -39,6 +41,7 @@ _READ_METHODS = {
     "audit_geometry",
     "audit_dfm",
     "export_manufacturing",
+    "export_semantic_snapshot",
     "get_workbench_capabilities",
     "get_fem_capabilities",
 }
@@ -61,6 +64,7 @@ _WRITE_METHODS = {
     "resize_box",
     "execute_freecad_python",
     "run_fem_analysis",
+    "create_techdraw_page",
 } | _MODELING_WRITE_METHODS | set(WORKBENCH_WRITE_METHODS)
 
 
@@ -187,6 +191,12 @@ class BridgeDispatcher:
                 self.revisions.revision(document),
                 params,
             )
+        if method == "export_semantic_snapshot":
+            return export_semantic_snapshot(
+                document,
+                self.revisions.revision(document),
+                params,
+            )
         if method == "inspect_document":
             return inspect_document(
                 self.app,
@@ -258,6 +268,7 @@ class BridgeDispatcher:
             "unfold_sheetmetal": "Unfold native SheetMetal model",
             "execute_freecad_python": "Execute controlled Python",
             "run_fem_analysis": "Run native FEM analysis",
+            "create_techdraw_page": "Create native TechDraw page",
         }[method]
         object_names_before = {obj.Name for obj in document.Objects}
         body_tips_before = {
@@ -338,6 +349,12 @@ class BridgeDispatcher:
                 self.revisions.revision(document),
                 params,
                 gui=self.gui,
+            )
+        if method == "create_techdraw_page":
+            return create_techdraw_page(
+                self.app,
+                document,
+                params,
             )
         if method == "create_box":
             return self._create_box(params, document)

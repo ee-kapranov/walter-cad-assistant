@@ -390,6 +390,50 @@ def export_manufacturing(
 
 
 @server.tool()
+def export_semantic_snapshot(
+    output_path: str | None = None,
+    overwrite: bool = False,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Export a deterministic semantic JSON snapshot without mutating the live document."""
+    return client.call(
+        "export_semantic_snapshot",
+        _params(
+            doc_name=doc_name,
+            output_path=output_path,
+            overwrite=overwrite,
+        ),
+    )
+
+
+@server.tool()
+def create_techdraw_page(
+    object_names: Annotated[list[str], Field(min_length=1)],
+    expected_revision: Annotated[int, Field(ge=0)],
+    page_name: Annotated[str, Field(min_length=1)] = "WALTERDrawing",
+    page_label: Annotated[str, Field(min_length=1)] = "WALTER Drawing",
+    template_path: Annotated[str | None, Field(min_length=1)] = None,
+    projection_standard: Literal["first_angle", "third_angle"] = "first_angle",
+    scale: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 1.0,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Create a native three-view TechDraw page with linked overall dimensions."""
+    return client.call(
+        "create_techdraw_page",
+        _params(
+            doc_name=doc_name,
+            object_names=object_names,
+            expected_revision=expected_revision,
+            page_name=page_name,
+            page_label=page_label,
+            template_path=template_path,
+            projection_standard=projection_standard,
+            scale=scale,
+        ),
+    )
+
+
+@server.tool()
 def get_selection(doc_name: str | None = None) -> dict[str, Any]:
     """Resolve native FreeCAD selection to object geometry and feature provenance."""
     return client.call("get_selection", _params(doc_name=doc_name))
