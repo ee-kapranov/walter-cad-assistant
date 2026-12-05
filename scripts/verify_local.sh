@@ -28,8 +28,20 @@ run_gui() {
     timeout_seconds=$1
     test_script=$2
     printf '\n==> %s\n' "$test_script"
-    timeout "$timeout_seconds" xvfb-run -a \
-        "$freecad_appimage" "$repo_root/$test_script"
+    log_file=$(mktemp)
+    if ! timeout "$timeout_seconds" xvfb-run -a \
+        "$freecad_appimage" "$repo_root/$test_script" >"$log_file" 2>&1; then
+        cat "$log_file"
+        rm -f "$log_file"
+        return 1
+    fi
+    cat "$log_file"
+    if grep -Eq '^During initialization the error|^  "error":' "$log_file"; then
+        rm -f "$log_file"
+        printf 'GUI smoke test reported an error: %s\n' "$test_script" >&2
+        return 1
+    fi
+    rm -f "$log_file"
 }
 
 require_file "$pytest_bin"
@@ -66,6 +78,8 @@ printf '%s\n' \
         "$freecad_flatpak_id" -c
 
 run_gui 180 tests/gui/run_phase1_live_smoke.py
+run_gui 180 tests/gui/run_phase5_launch_smoke.py
+run_gui 180 tests/gui/run_phase5_native_stability_smoke.py
 run_gui 180 tests/gui/run_phase2_modeling_smoke.py
 run_gui 180 tests/gui/run_phase3_export_smoke.py
 run_gui 180 tests/gui/run_phase3_dfm_smoke.py

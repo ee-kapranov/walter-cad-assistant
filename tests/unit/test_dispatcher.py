@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from threading import get_ident
+from threading import Event, Thread, get_ident
 from typing import Any
 
 import pytest
@@ -183,6 +183,65 @@ def test_queued_calls_wait_for_main_thread_drain() -> None:
     assert not future.done()
     assert bridge.drain() == 1
     assert future.result()["bridge_version"] == "0.1.0"
+
+
+def test_expired_write_is_dropped_before_transaction() -> None:
+    bridge, document, _gui = dispatcher()
+    future = bridge.submit(
+        "create_box",
+        {
+            "expected_revision": 0,
+            "request_id": "expired-request",
+            "deadline_ms": 1,
+        },
+    )
+
+    assert bridge.drain() == 1
+    with pytest.raises(WalterRpcError) as exc_info:
+        future.result()
+    assert exc_info.value.error_code == "TIMEOUT_EXCEEDED"
+    assert document.open_count == 0
+    assert bridge.get_request_status("expired-request")["status"] == "expired"
+    assert (
+        bridge.get_request_status("expired-request")["error_code"]
+        == "EXPIRED_BEFORE_EXECUTION"
+    )
+
+
+def test_request_journal_tracks_running_and_committed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bridge, _document, _gui = dispatcher()
+    entered = Event()
+    release = Event()
+    original = bridge.execute
+
+    def blocked_execute(method: str, params: dict[str, Any]) -> dict[str, Any]:
+        entered.set()
+        assert release.wait(2)
+        return original(method, params)
+
+    monkeypatch.setattr(bridge, "execute", blocked_execute)
+    future = bridge.submit(
+        "create_box",
+        {
+            "expected_revision": 0,
+            "request_id": "tracked-request",
+            "deadline_ms": bridge._now_ms() + 10_000,
+        },
+    )
+    worker = Thread(target=bridge.drain)
+    worker.start()
+    assert entered.wait(2)
+    running = bridge.get_request_status("tracked-request")
+    assert running["status"] == "running"
+    assert running["bridge_instance_id"] == bridge.bridge_instance_id
+    release.set()
+    worker.join(2)
+    assert future.result()["state_revision"] == 1
+    committed = bridge.get_request_status("tracked-request")
+    assert committed["status"] == "committed"
+    assert committed["state_revision"] == 1
 
 
 def test_drain_rejects_execution_from_non_main_thread() -> None:

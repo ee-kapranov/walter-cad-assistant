@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -17,39 +18,46 @@ def _write_fixture(root: Path, source: str, *, test_status: str = "passing") -> 
     module_dir.mkdir(parents=True)
     module_name = "walter_tools.tools.test_dynamic_tool"
     (module_dir / "test_dynamic_tool.py").write_text(source, encoding="utf-8")
+    entry = {
+        "id": "dynamic_tool",
+        "version": "1.0.0",
+        "category": "inspection",
+        "description": "A dynamic test tool",
+        "tags": ["test"],
+        "min_freecad_version": "1.0",
+        "parameters": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["value"],
+            "properties": {
+                "value": {"type": "integer", "minimum": 1},
+            },
+        },
+        "returns": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["value"],
+            "properties": {
+                "value": {"type": "integer", "minimum": 1},
+            },
+        },
+        "native_objects_created": [],
+        "usage_count": 0,
+        "test_status": test_status,
+        "module": module_name,
+        "entrypoint": "run",
+    }
+    if test_status == "passing":
+        entry.update(
+            {
+                "source_sha256": hashlib.sha256(source.encode()).hexdigest(),
+                "verified_at": "2026-12-05T00:00:00+00:00",
+                "verified_freecad_version": "1.1.1",
+            }
+        )
     registry = {
         "schema_version": 1,
-        "tools": [
-            {
-                "id": "dynamic_tool",
-                "version": "1.0.0",
-                "category": "inspection",
-                "description": "A dynamic test tool",
-                "tags": ["test"],
-                "min_freecad_version": "1.0",
-                "parameters": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["value"],
-                    "properties": {
-                        "value": {"type": "integer", "minimum": 1},
-                    },
-                },
-                "returns": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["value"],
-                    "properties": {
-                        "value": {"type": "integer", "minimum": 1},
-                    },
-                },
-                "native_objects_created": [],
-                "usage_count": 0,
-                "test_status": test_status,
-                "module": module_name,
-                "entrypoint": "run",
-            }
-        ],
+        "tools": [entry],
     }
     (root / "registry.json").write_text(
         json.dumps(registry, indent=2) + "\n",
@@ -91,7 +99,7 @@ def test_registry_search_exposes_only_stable_matching_tools(tmp_path: Path) -> N
     assert failing.search()["count"] == 0
 
 
-def test_tool_hot_reloads_and_tracks_successful_usage(tmp_path: Path) -> None:
+def test_tool_rejects_unverified_hot_reload(tmp_path: Path) -> None:
     loader = _write_fixture(
         tmp_path,
         "def run(document, params):\n    return {'value': params['value']}\n",
@@ -111,15 +119,15 @@ def test_tool_hot_reloads_and_tracks_successful_usage(tmp_path: Path) -> None:
             "def run(document, params):\n    return {'value': params['value'] + 1}\n",
             encoding="utf-8",
         )
-        second, second_token = loader.run(
-            document=object(),
-            tool_id="dynamic_tool",
-            params={"value": 1},
-            freecad_version="1.1.4",
-        )
-        assert second == {"value": 2}
-        assert second_token.previous_count == 1
-        assert loader.search()["tools"][0]["usage_count"] == 2
+        with pytest.raises(WalterRpcError) as exc_info:
+            loader.run(
+                document=object(),
+                tool_id="dynamic_tool",
+                params={"value": 1},
+                freecad_version="1.1.4",
+            )
+        assert exc_info.value.error_code == "TOOL_SOURCE_MISMATCH"
+        assert loader.search()["tools"][0]["usage_count"] == 1
     finally:
         sys.modules.pop("walter_tools.tools.test_dynamic_tool", None)
 
@@ -235,7 +243,10 @@ def test_promotion_rejects_duplicates_and_policy_violations_without_mutation(
     assert not (tmp_path / "tools" / "inspection" / "unsafe_candidate.py").exists()
 
 
-def test_promoted_tool_is_discovered_and_reused_by_a_new_loader(tmp_path: Path) -> None:
+def test_promoted_tool_is_discovered_and_reused_by_a_new_loader(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     session_one = _write_fixture(
         tmp_path,
         "def run(document, params):\n    return {'value': params['value']}\n",
@@ -251,22 +262,27 @@ def test_promoted_tool_is_discovered_and_reused_by_a_new_loader(tmp_path: Path) 
         }
     )
     source = "def run(document, params):\n    return {'value': params['value']}\n"
-    registered = session_one.register_candidate(entry, source)
+    session_one.register_candidate(entry, source)
     test_path = tmp_path / "tests" / "test_snap_fit_clip.py"
     test_path.parent.mkdir()
     test_path.write_text("def test_snap_fit_clip():\n    assert True\n", encoding="utf-8")
-    evidence = {
-        "tool_id": "snap_fit_clip",
-        "passed": True,
-        "test_path": str(test_path),
-        "source_sha256": hashlib.sha256(
-            Path(registered["source_path"]).read_bytes()
-        ).hexdigest(),
-    }
-
-    session_one.promote_candidate("snap_fit_clip", evidence)
+    monkeypatch.setattr(
+        session_one,
+        "_run_headless_test",
+        lambda path, tool_id: {
+            "freecad_version": "1.1.4",
+            "test_path": str(path),
+            "tool_id": tool_id,
+        },
+    )
+    session_one.promote_candidate(
+        "snap_fit_clip",
+        {"tool_id": "other", "passed": True, "source_sha256": "fabricated"},
+    )
     session_two = ToolLoader(tmp_path)
-    assert session_two.search("snap")["tools"][0]["id"] == "snap_fit_clip"
+    promoted = session_two.search("snap")["tools"][0]
+    assert promoted["id"] == "snap_fit_clip"
+    assert promoted["source_sha256"] == hashlib.sha256(source.encode()).hexdigest()
     result, token = session_two.run(
         document=object(),
         tool_id="snap_fit_clip",
@@ -276,3 +292,66 @@ def test_promoted_tool_is_discovered_and_reused_by_a_new_loader(tmp_path: Path) 
 
     assert result == {"value": 3}
     assert token.previous_count == 0
+
+
+def test_concurrent_usage_updates_are_locked_and_not_lost(tmp_path: Path) -> None:
+    loader = _write_fixture(
+        tmp_path,
+        "def run(document, params):\n    return {'value': params['value']}\n",
+    )
+    threads = [
+        threading.Thread(target=loader._increment_usage, args=("dynamic_tool",))
+        for _ in range(20)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert loader.search()["tools"][0]["usage_count"] == 20
+    assert json.loads((tmp_path / "registry.json").read_text())["schema_version"] == 1
+
+
+def test_registry_schema_version_is_enforced(tmp_path: Path) -> None:
+    loader = _write_fixture(
+        tmp_path,
+        "def run(document, params):\n    return {'value': params['value']}\n",
+    )
+    registry = json.loads((tmp_path / "registry.json").read_text())
+    registry["schema_version"] = 999
+    (tmp_path / "registry.json").write_text(json.dumps(registry), encoding="utf-8")
+    with pytest.raises(WalterRpcError, match="schema_version") as exc_info:
+        loader.search()
+    assert exc_info.value.data["expected_schema_version"] == 1
+
+
+def test_promotion_without_verifier_keeps_candidate_unstable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loader = _write_fixture(
+        tmp_path,
+        "def run(document, params):\n    return {'value': params['value']}\n",
+    )
+    entry = json.loads((tmp_path / "registry.json").read_text())["tools"][0]
+    entry.update(
+        {
+            "id": "missing_verifier",
+            "module": "walter_tools.tools.inspection.missing_verifier",
+        }
+    )
+    loader.register_candidate(
+        entry,
+        "def run(document, params):\n    return {'value': params['value']}\n",
+    )
+    test_path = tmp_path / "tests" / "test_missing_verifier.py"
+    test_path.parent.mkdir()
+    test_path.write_text("def test_candidate():\n    assert True\n")
+    monkeypatch.setattr(
+        loader,
+        "_freecad_verifier_command",
+        lambda _path, _tool_id: None,
+    )
+    with pytest.raises(WalterRpcError) as exc_info:
+        loader.promote_candidate("missing_verifier")
+    assert exc_info.value.error_code == "VERIFIER_UNAVAILABLE"
+    assert loader._load_registry()["tools"][-1]["test_status"] == "untested"

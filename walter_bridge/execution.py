@@ -9,6 +9,7 @@ from typing import Any
 from walter_bridge.protocol import WalterRpcError
 
 _MAX_CODE_BYTES = 64 * 1024
+_MAX_PROXY_ITERATIONS = 10_000
 _SAFE_BUILTINS: dict[str, Any] = {
     "abs": abs,
     "bool": bool,
@@ -29,7 +30,7 @@ _SAFE_BUILTINS: dict[str, Any] = {
     "tuple": tuple,
     "zip": zip,
 }
-_NAMESPACE_NAMES = {"document", "result"}
+_NAMESPACE_NAMES = {"document", "make_constraint", "result"}
 _FORBIDDEN_ATTRIBUTES = {
     "abortTransaction",
     "ActiveView",
@@ -78,6 +79,7 @@ _FORBIDDEN_ATTRIBUTES = {
     "send",
     "socket",
     "system",
+    "solve",
     "unlink",
     "write",
     "writeInventor",
@@ -227,7 +229,16 @@ class _ScopeProxy:
         return len(self._value)
 
     def __iter__(self) -> Any:
-        for value in self._value:
+        for index, value in enumerate(self._value):
+            if index >= _MAX_PROXY_ITERATIONS:
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    "Python escape hatch iteration limit exceeded",
+                    data={
+                        "policy": "iteration_limit",
+                        "limit": _MAX_PROXY_ITERATIONS,
+                    },
+                )
             yield _wrap(value, self._document)
 
     def __getitem__(self, key: Any) -> Any:
@@ -259,6 +270,23 @@ class _DocumentProxy(_ScopeProxy):
         super().__init__(document, document)
 
 
+def _make_sketch_constraint(
+    sketch_proxy: Any,
+    *args: Any,
+) -> Any:
+    sketch = _unwrap(sketch_proxy)
+    if (
+        getattr(sketch, "TypeId", "")
+        != "Sketcher::SketchObject"
+        or not getattr(sketch, "Constraints", None)
+    ):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "make_constraint requires an existing non-empty sketch",
+        )
+    return type(sketch.Constraints[0])(*args)
+
+
 def execute_python(
     *,
     document: Any,
@@ -288,6 +316,7 @@ def execute_python(
     namespace = {
         "__builtins__": _SAFE_BUILTINS,
         "document": _DocumentProxy(document),
+        "make_constraint": _make_sketch_constraint,
         "result": result,
     }
     try:

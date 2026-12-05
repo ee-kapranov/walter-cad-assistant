@@ -33,6 +33,8 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0027](0027-oriented-lateral-cnc-sweep-contract.md)          | Oriented Lateral CNC Sweep Contract                                | Accepted | 2026-12-05 | `walter_bridge`, `walter_mcp`, `tests`, `skills`, `docs` |
 | [ADR-0028](0028-tapered-cnc-envelope-contract.md)                | Tapered CNC Envelope Contract                                      | Accepted | 2026-12-05 | `walter_bridge`, `walter_mcp`, `tests`, `skills`, `docs` |
 | [ADR-0029](0029-cnc-stock-allowance-contract.md)                  | CNC Stock Containment and Allowance Contract                       | Accepted | 2026-12-05 | `walter_bridge`, `walter_mcp`, `tests`, `skills`, `docs` |
+| ADR-0030                                                          | Phase 5 Hardening, Native Addon UX, and Verified Promotion         | Proposed | 2026-12-05 | `walter_bridge`, `walter_mcp`, `walter_tools`, `scripts`, `tests`, `docs` |
+| [ADR-0031](0031-controlled-python-liveness-budget.md)              | Controlled Python Liveness Budget                                  | Accepted | 2026-12-05 | `walter_bridge`, `tests`                                   |
 
 ## Quick Rules
 

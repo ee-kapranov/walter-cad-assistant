@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<package format="1" xmlns="https://wiki.freecad.org/Package_Metadata">
+  <name>W.A.L.T.E.R.</name>
+  <description>Live native FreeCAD DAG co-editing bridge and MCP assistant.</description>
+  <version>0.1.0</version>
+  <date>2026-12-05</date>
+  <maintainer email="evgeny@localhost">ee-kapranov</maintainer>
+  <license>MIT</license>
+  <url type="repository">https://github.com/ee-kapranov/walter-cad-assistant</url>
+  <url type="bugtracker">https://github.com/ee-kapranov/walter-cad-assistant/issues</url>
+  <content>
+    <workbench>
+      <classname>WalterWorkbench</classname>
+      <freecadmin>1.0</freecadmin>
+      <tag>AI</tag>
+      <tag>MCP</tag>
+      <tag>native modeling</tag>
+      <file>InitGui.py</file>
+    </workbench>
+  </content>
+</package>

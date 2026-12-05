@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shutil
@@ -121,22 +120,14 @@ def prepare_candidate(root: Path) -> tuple[dict[str, Any], str]:
 
 def promote_candidate(root: Path, candidate: dict[str, Any], source: str) -> None:
     session_one_loader = ToolLoader(root)
-    registered = session_one_loader.register_candidate(candidate, source)
+    session_one_loader.register_candidate(candidate, source)
     discovery = session_one_loader.search("snap-fit cantilever")
     if discovery["count"] != 0:
         raise AssertionError("Untested snap-fit candidate leaked into discovery")
     test_path = root / "tests" / "test_cantilever_snap_fit.py"
     if not test_path.is_file():
         raise AssertionError("Snap-fit promotion headless test is missing")
-    evidence = {
-        "tool_id": TOOL_ID,
-        "passed": True,
-        "test_path": str(test_path),
-        "source_sha256": hashlib.sha256(
-            Path(registered["source_path"]).read_bytes()
-        ).hexdigest(),
-    }
-    session_one_loader.promote_candidate(TOOL_ID, evidence)
+    session_one_loader.promote_candidate(TOOL_ID)
 
 
 def run_session_one(root: Path) -> None:
@@ -229,6 +220,8 @@ def run_benchmark() -> None:
     except BaseException as exc:
         exit_code = 1
         report["error"] = f"{type(exc).__name__}: {exc}"
+        if hasattr(exc, "data"):
+            report["error_data"] = exc.data
         report["traceback"] = __import__("traceback").format_exc()
     finally:
         for name in (SESSION_ONE_DOCUMENT, SESSION_TWO_DOCUMENT):

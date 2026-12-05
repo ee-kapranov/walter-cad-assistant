@@ -454,13 +454,54 @@ def add_assembly_joint(document: Any, params: dict[str, Any]) -> dict[str, Any]:
             "Assembly joint references must target App::Link components in the assembly",
             data={"assembly_link_names": sorted(assembly_links)},
         )
+    placements_before = {
+        obj.Name: _placement_diagnostics(obj)
+        for obj, _ref in connectors
+    }
     joint = joint_groups[0].newObject("App::FeaturePython", object_name)
     joint.Label = _name(params, "label", object_name)
     joint_object.Joint(joint, _JOINT_TYPES[joint_type])
     joint.Detach1 = True
     joint.Detach2 = True
-    joint.Reference1 = connectors[0]
-    joint.Reference2 = connectors[1]
+    proxy = getattr(joint, "Proxy", None)
+    set_connectors = getattr(proxy, "setJointConnectors", None)
+    if callable(set_connectors):
+        preferences = joint_object.Preferences.preferences()
+        previous_auto_solve = preferences.GetBool("SolveInJointCreation", True)
+        preferences.SetBool("SolveInJointCreation", False)
+        try:
+            set_connectors(joint, connectors)
+        finally:
+            preferences.SetBool("SolveInJointCreation", previous_auto_solve)
+    else:
+        joint.Reference1 = connectors[0]
+        joint.Reference2 = connectors[1]
+        find_placement = getattr(proxy, "findPlacement", None)
+        if callable(find_placement):
+            joint.Placement1 = find_placement(joint, connectors[0], 0)
+            joint.Placement2 = find_placement(joint, connectors[1], 1)
+    solve_assembly = params.get("solve_assembly", True)
+    if not isinstance(solve_assembly, bool):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "solve_assembly must be a boolean",
+        )
+    solver_invoked = False
+    solver_code = None
+    solver_message = "Solver invocation was not requested"
+    if solve_assembly:
+        solver = getattr(assembly, "solve", None)
+        if callable(solver):
+            document.recompute()
+            solver_code = int(solver(False))
+            solver_invoked = True
+            solver_message = _assembly_solver_message(solver_code)
+        else:
+            solver_message = "Assembly object does not expose a callable solve() method"
+    placements_after = {
+        obj.Name: _placement_diagnostics(obj)
+        for obj, _ref in connectors
+    }
     return {
         "joint": object_summary(joint, include_visibility=False),
         "joint_type": joint_type,
@@ -473,8 +514,66 @@ def add_assembly_joint(document: Any, params: dict[str, Any]) -> dict[str, Any]:
             }
             for obj, ref in connectors
         ],
-        "solver_invoked": False,
+        "solver_invoked": solver_invoked,
+        "solver": {
+            "requested": solve_assembly,
+            "return_code": solver_code,
+            "solved": solver_code == 0,
+            "status": "solved" if solver_code == 0 else "not_solved",
+            "message": solver_message,
+            "degrees_of_freedom": None,
+            "degrees_of_freedom_available": False,
+        },
+        "placement_before": placements_before,
+        "placement_after": placements_after,
+        "placement_delta": {
+            name: {
+                "translation": [
+                    placements_after[name]["base"][index]
+                    - placements_before[name]["base"][index]
+                    for index in range(3)
+                ],
+                "rotation_quaternion": placements_after[name]["rotation_quaternion"],
+            }
+            for name in placements_after
+        },
     }
+
+
+def _placement_diagnostics(obj: Any) -> dict[str, Any]:
+    linked = getattr(obj, "LinkedObject", None)
+    placement_target = obj
+    placement = placement_target.Placement
+    result = {
+        "base": [float(placement.Base.x), float(placement.Base.y), float(placement.Base.z)],
+        "rotation_quaternion": [float(value) for value in placement.Rotation.Q],
+        "object_name": placement_target.Name,
+    }
+    if linked is not None and hasattr(linked, "Placement"):
+        result["linked_object_placement"] = {
+            "base": [
+                float(linked.Placement.Base.x),
+                float(linked.Placement.Base.y),
+                float(linked.Placement.Base.z),
+            ],
+            "rotation_quaternion": [
+                float(value) for value in linked.Placement.Rotation.Q
+            ],
+            "object_name": linked.Name,
+        }
+    return result
+
+
+def _assembly_solver_message(return_code: int) -> str:
+    return {
+        0: "Assembly solved successfully",
+        -1: "Assembly solver error",
+        -2: "Assembly contains redundant constraints",
+        -3: "Assembly contains conflicting constraints",
+        -4: "Assembly is over-constrained",
+        -5: "Assembly contains malformed constraints",
+        -6: "Assembly has no fixed part",
+    }.get(return_code, f"Assembly solver returned unknown code {return_code}")
 
 
 def add_sheetmetal_base_wall(

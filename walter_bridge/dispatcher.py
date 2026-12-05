@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import time
+from collections import OrderedDict, deque
 from concurrent.futures import Future
 from dataclasses import dataclass
 from queue import Empty, Queue
-from threading import get_ident
+from threading import Lock, get_ident
 from typing import Any
+from uuid import uuid4
 
 from walter_bridge import __version__
 from walter_bridge.analysis import audit_geometry
@@ -23,7 +26,7 @@ from walter_bridge.fem import (
 from walter_bridge.inspector import get_selection, inspect_document, resolve_document
 from walter_bridge.modeling import execute_modeling
 from walter_bridge.observer import RevisionObserver, capture_console
-from walter_bridge.protocol import WalterRpcError
+from walter_bridge.protocol import PROTOCOL_VERSION, WalterRpcError
 from walter_bridge.snapshot import export_semantic_snapshot
 from walter_bridge.viewport import capture_viewport
 from walter_bridge.workbenches import (
@@ -36,6 +39,7 @@ from walter_tools.loader import ToolLoader, UsageToken
 _TIMER_INTERVAL_MS = 25
 _READ_METHODS = {
     "walter.hello",
+    "walter.get_request_status",
     "inspect_document",
     "get_selection",
     "capture_viewport",
@@ -76,6 +80,8 @@ class QueuedCall:
     method: str
     params: dict[str, Any]
     future: Future[dict[str, Any]]
+    request_id: str | None = None
+    deadline_ms: int | None = None
 
 
 def _number(params: dict[str, Any], name: str, default: float) -> float:
@@ -116,6 +122,10 @@ class BridgeDispatcher:
         self._queue: Queue[QueuedCall] = Queue()
         self._timer: Any | None = None
         self._main_thread_id: int | None = None
+        self._recent_transactions: deque[dict[str, Any]] = deque(maxlen=50)
+        self._bridge_instance_id = str(uuid4())
+        self._request_journal: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self._request_journal_lock = Lock()
 
     def start(self) -> None:
         self.revisions.attach(self.app)
@@ -138,7 +148,34 @@ class BridgeDispatcher:
 
     def submit(self, method: str, params: dict[str, Any]) -> Future[dict[str, Any]]:
         future: Future[dict[str, Any]] = Future()
-        self._queue.put(QueuedCall(method, params, future))
+        request_id = None
+        deadline_ms = None
+        if method in _WRITE_METHODS:
+            request_id = params.get("request_id")
+            deadline_ms = params.get("deadline_ms")
+            if not isinstance(request_id, str) or not request_id.strip():
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    "Write calls require a non-empty request_id",
+                )
+            if (
+                isinstance(deadline_ms, bool)
+                or not isinstance(deadline_ms, int)
+                or deadline_ms <= 0
+            ):
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    "Write calls require a positive integer deadline_ms",
+                )
+            self._journal_update(
+                request_id,
+                status="queued",
+                method=method,
+                deadline_ms=deadline_ms,
+            )
+        self._queue.put(
+            QueuedCall(method, params, future, request_id=request_id, deadline_ms=deadline_ms)
+        )
         return future
 
     def drain(self, limit: int = 256) -> int:
@@ -151,10 +188,49 @@ class BridgeDispatcher:
                 call = self._queue.get_nowait()
             except Empty:
                 break
+            if (
+                call.request_id is not None
+                and call.deadline_ms is not None
+                and self._now_ms() > call.deadline_ms
+            ):
+                self._journal_update(
+                    call.request_id,
+                    status="expired",
+                    error_code="EXPIRED_BEFORE_EXECUTION",
+                )
+                call.future.set_exception(
+                    WalterRpcError(
+                        "TIMEOUT_EXCEEDED",
+                        "Request expired before FreeCAD transaction execution",
+                        data={
+                            "error_code": "EXPIRED_BEFORE_EXECUTION",
+                            "request_id": call.request_id,
+                            "deadline_ms": call.deadline_ms,
+                        },
+                    )
+                )
+                self._queue.task_done()
+                processed += 1
+                continue
+            if call.request_id is not None:
+                self._journal_update(call.request_id, status="running")
             try:
-                call.future.set_result(self.execute(call.method, call.params))
+                result = self.execute(call.method, call.params)
+                call.future.set_result(result)
+                if call.request_id is not None:
+                    self._journal_update(
+                        call.request_id,
+                        status="committed",
+                        state_revision=result.get("state_revision"),
+                    )
             except BaseException as exc:
                 call.future.set_exception(exc)
+                if call.request_id is not None:
+                    self._journal_update(
+                        call.request_id,
+                        status="aborted",
+                        error_code=getattr(exc, "error_code", "INTERNAL_ERROR"),
+                    )
             finally:
                 self._queue.task_done()
                 processed += 1
@@ -163,11 +239,33 @@ class BridgeDispatcher:
     def execute(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         """Execute a validated call on the Qt main thread."""
         if method in _WRITE_METHODS:
-            return self._execute_write(method, params)
+            started = time.perf_counter()
+            try:
+                result = self._execute_write(method, params)
+            except BaseException as exc:
+                self._recent_transactions.append(
+                    {
+                        "method": method,
+                        "status": "aborted",
+                        "duration_ms": round((time.perf_counter() - started) * 1000, 3),
+                        "error_code": getattr(exc, "error_code", "INTERNAL_ERROR"),
+                    }
+                )
+                raise
+            self._recent_transactions.append(
+                {
+                    "method": method,
+                    "status": "committed",
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 3),
+                    "state_revision": result.get("state_revision"),
+                }
+            )
+            return result
         if method == "walter.hello":
             document = self.app.ActiveDocument
             return {
-                "protocol_version": "1",
+                "protocol_version": PROTOCOL_VERSION,
+                "bridge_instance_id": self._bridge_instance_id,
                 "bridge_version": __version__,
                 "freecad_version": list(self.app.Version()),
                 "process_id": __import__("os").getpid(),
@@ -176,6 +274,8 @@ class BridgeDispatcher:
                 "active_document": document.Name if document is not None else None,
                 "state_revision": self.revisions.revision(document) if document else 0,
             }
+        if method == "walter.get_request_status":
+            return self.get_request_status(params.get("request_id"))
         if method == "get_workbench_capabilities":
             return get_workbench_capabilities()
         if method == "get_fem_capabilities":
@@ -246,6 +346,41 @@ class BridgeDispatcher:
                 "This method requires a running FreeCAD GUI",
             )
         return self.gui
+
+    @property
+    def recent_transactions(self) -> list[dict[str, Any]]:
+        return [dict(item) for item in self._recent_transactions]
+
+    @property
+    def bridge_instance_id(self) -> str:
+        return self._bridge_instance_id
+
+    def get_request_status(self, request_id: Any) -> dict[str, Any]:
+        if not isinstance(request_id, str) or not request_id:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "request_id must be a non-empty string",
+            )
+        with self._request_journal_lock:
+            entry = self._request_journal.get(request_id)
+            result = dict(entry) if entry is not None else {"status": "unknown"}
+        return {
+            "request_id": request_id,
+            **result,
+            "bridge_instance_id": self._bridge_instance_id,
+        }
+
+    def _journal_update(self, request_id: str, **values: Any) -> None:
+        with self._request_journal_lock:
+            current = self._request_journal.pop(request_id, {"request_id": request_id})
+            current.update(values)
+            self._request_journal[request_id] = current
+            while len(self._request_journal) > 100:
+                self._request_journal.popitem(last=False)
+
+    @staticmethod
+    def _now_ms() -> int:
+        return int(time.time() * 1000)
 
     def _execute_write(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         document = resolve_document(self.app, params.get("doc_name"))
