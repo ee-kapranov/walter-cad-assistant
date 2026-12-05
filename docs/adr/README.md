@@ -31,6 +31,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0025](0025-lateral-cnc-swept-path-contract.md)                     | Lateral CNC Swept-Path Contract                                       | Accepted | 2026-12-04 | `walter_bridge`, `walter_mcp`, `tests`, `skills`, `docs` |
 | [ADR-0026](0026-oriented-cnc-access-contract.md)                 | Oriented CNC Access Contract                                       | Accepted | 2026-12-04 | `walter_bridge`, `walter_mcp`, `tests`, `skills`, `docs` |
 | [ADR-0027](0027-oriented-lateral-cnc-sweep-contract.md)          | Oriented Lateral CNC Sweep Contract                                | Accepted | 2026-12-05 | `walter_bridge`, `walter_mcp`, `tests`, `skills`, `docs` |
+| [ADR-0028](0028-tapered-cnc-envelope-contract.md)                | Tapered CNC Envelope Contract                                      | Accepted | 2026-12-05 | `walter_bridge`, `walter_mcp`, `tests`, `skills`, `docs` |
 
 ## Quick Rules
 

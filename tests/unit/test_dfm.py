@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import sys
 from copy import copy
 from types import SimpleNamespace
@@ -664,6 +665,7 @@ def test_audit_cnc_dfm_reports_fixture_cutter_and_holder_envelope_collisions(
             "tool_diameter": 2.0,
             "holder_diameter": 6.0,
             "tool_stickout": 5.0,
+            "tool_taper_angle": 0.0,
             "min_internal_corner_radius": 0.0,
             "max_tool_reach": 0.0,
             "highlight": True,
@@ -697,6 +699,7 @@ def test_audit_cnc_dfm_reports_fixture_cutter_and_holder_envelope_collisions(
         "tool_diameter": 2.0,
         "holder_diameter": 6.0,
         "tool_stickout": 5.0,
+        "tool_taper_angle": 0.0,
     }
     assert len(cylinders) == 2
     assert cylinders[0][0:2] == (1.0, 5.0)
@@ -709,6 +712,58 @@ def test_audit_cnc_dfm_reports_fixture_cutter_and_holder_envelope_collisions(
             "sub_element": "Face1",
         }
     ]
+
+
+def test_audit_cnc_dfm_builds_tapered_stationary_cutter_envelope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cones: list[tuple[float, float, float, Any, Any]] = []
+    cylinders: list[tuple[float, float, Any, Any]] = []
+    monkeypatch.setitem(
+        sys.modules,
+        "Part",
+        SimpleNamespace(
+            makeCone=lambda radius1, radius2, height, base, direction: (
+                cones.append((radius1, radius2, height, base, direction)) or object()
+            ),
+            makeCylinder=lambda radius, height, base, direction: (
+                cylinders.append((radius, height, base, direction)) or object()
+            ),
+        ),
+    )
+
+    result = audit_dfm(
+        None,
+        FakeFixtureDocument(),
+        17,
+        {
+            "process": "cnc",
+            "object_names": ["ThinBox"],
+            "fixture_object_names": ["Fixture"],
+            "tool_diameter": 2.0,
+            "holder_diameter": 6.0,
+            "tool_stickout": 5.0,
+            "tool_taper_angle": 30.0,
+            "min_internal_corner_radius": 0.0,
+            "max_tool_reach": 0.0,
+        },
+    )
+
+    expected_upper_radius = 1.0 + 5.0 / 3.0**0.5
+    assert len(cones) == 1
+    assert cones[0][0:3] == pytest.approx((1.0, expected_upper_radius, 5.0))
+    assert len(cylinders) == 1
+    cutter = next(
+        item
+        for item in result["violations"]
+        if item["code"] == "TOOL_CUTTER_COLLISION"
+    )
+    assert cutter["component_diameter_min"] == pytest.approx(2.0)
+    assert cutter["component_diameter_max"] == pytest.approx(
+        expected_upper_radius * 2.0
+    )
+    assert cutter["component_taper_angle"] == 30.0
+    assert result["rules"]["tool_taper_angle"] == 30.0
 
 
 def test_audit_cnc_dfm_orients_stationary_fixture_envelopes(
@@ -811,6 +866,27 @@ def test_audit_cnc_dfm_rejects_invalid_fixture_envelopes(
     assert exc_info.value.error_code == "INVALID_REQUEST"
 
 
+@pytest.mark.parametrize("angle", [-1.0, 90.0, float("inf")])
+def test_audit_cnc_dfm_rejects_invalid_tool_taper_angle(angle: float) -> None:
+    with pytest.raises(WalterRpcError, match="tool_taper_angle") as exc_info:
+        audit_dfm(
+            None,
+            FakeFixtureDocument(),
+            0,
+            {
+                "process": "cnc",
+                "object_names": ["ThinBox"],
+                "fixture_object_names": ["Fixture"],
+                "tool_diameter": 2.0,
+                "holder_diameter": 6.0,
+                "tool_stickout": 5.0,
+                "tool_taper_angle": angle,
+            },
+        )
+
+    assert exc_info.value.error_code == "INVALID_REQUEST"
+
+
 def test_audit_cnc_dfm_reports_lateral_path_cutter_and_holder_collisions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -892,6 +968,91 @@ def test_audit_cnc_dfm_reports_lateral_path_cutter_and_holder_collisions(
     assert result["state_revision"] == 21
     assert [item[0:2] for item in cylinders] == [(1.0, 5.0), (1.0, 5.0), (3.0, 11.0), (3.0, 11.0)]
     assert [item[0:3] for item in boxes] == [(10.0, 2.0, 5.0), (10.0, 6.0, 11.0)]
+
+
+def test_audit_cnc_dfm_builds_tapered_lateral_cutter_envelope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cones: list[tuple[float, float, float, Any, Any]] = []
+    lofts: list[tuple[list[Any], bool, bool]] = []
+    cylinders: list[tuple[float, float, Any, Any]] = []
+
+    def make_cone(
+        radius1: float,
+        radius2: float,
+        height: float,
+        base: Any,
+        direction: Any,
+    ) -> FakeLateralEnvelope:
+        cones.append((radius1, radius2, height, base, direction))
+        return FakeLateralEnvelope()
+
+    def make_loft(
+        profiles: list[Any],
+        solid: bool,
+        ruled: bool,
+    ) -> FakeLateralEnvelope:
+        lofts.append((profiles, solid, ruled))
+        return FakeLateralEnvelope()
+
+    def make_cylinder(
+        radius: float,
+        height: float,
+        base: Any,
+        direction: Any,
+    ) -> FakeLateralEnvelope:
+        cylinders.append((radius, height, base, direction))
+        return FakeLateralEnvelope()
+
+    monkeypatch.setitem(
+        sys.modules,
+        "Part",
+        SimpleNamespace(
+            makeCone=make_cone,
+            makeLoft=make_loft,
+            makeCylinder=make_cylinder,
+            makePolygon=lambda points: points,
+            makeBox=lambda *_args: FakeLateralEnvelope(),
+        ),
+    )
+
+    result = audit_dfm(
+        None,
+        FakeLateralDocument(),
+        23,
+        {
+            "process": "cnc",
+            "object_names": ["ThinBox"],
+            "tool_diameter": 2.0,
+            "holder_diameter": 6.0,
+            "tool_stickout": 5.0,
+            "tool_taper_angle": 15.0,
+            "lateral_toolpath_points": [[5.0, 5.0], [15.0, 5.0]],
+            "min_internal_corner_radius": 0.0,
+            "max_tool_reach": 0.0,
+        },
+    )
+
+    expected_upper_radius = 1.0 + 5.0 * math.tan(math.radians(15.0))
+    assert len(cones) == 2
+    assert all(
+        item[0:3] == pytest.approx((1.0, expected_upper_radius, 5.0))
+        for item in cones
+    )
+    assert len(lofts) == 1
+    assert len(lofts[0][0]) == 2
+    assert lofts[0][1:] == (True, True)
+    assert len(cylinders) == 2
+    cutter = next(
+        item
+        for item in result["violations"]
+        if item["code"] == "TOOLPATH_CUTTER_COLLISION"
+    )
+    assert cutter["component_diameter_max"] == pytest.approx(
+        expected_upper_radius * 2.0
+    )
+    assert cutter["component_taper_angle"] == 15.0
+    assert result["rules"]["tool_taper_angle"] == 15.0
 
 
 def test_audit_cnc_dfm_orients_lateral_path_envelopes(

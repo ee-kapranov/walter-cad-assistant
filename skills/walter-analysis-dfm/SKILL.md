@@ -16,14 +16,15 @@ description: Run native FEM, FDM, SheetMetal, or CNC DFM checks, structural stre
    `tool_axis` with a positive global-Z component may replace global +Z for
    center-line reach and stationary fixture screening. When fixture objects,
    cutter/holder diameters, and tool stickout are explicitly supplied, screen
-   those floors for oriented cylindrical cutter/holder fixture collisions. For an
-   explicit absolute-XY `lateral_toolpath_points` polyline, sweep the same
-   dimensions laterally at each detected floor and report cutter or holder
-   collisions with the native workpiece and named fixtures. The XY points are
-   projected onto the plane perpendicular to the normalized positive-Z
-   `tool_axis`, and the same axis is used for exact end cylinders and axial
-   cutter/holder intervals. Every process includes collision findings from
-   `audit_geometry`.
+   those floors for oriented cutter/holder fixture collisions. An optional
+   `tool_taper_angle` expands the cutter diameter away from its floor contact
+   while preserving the holder as cylindrical. For an explicit absolute-XY
+   `lateral_toolpath_points` polyline, sweep the same dimensions laterally at
+   each detected floor and report cutter or holder collisions with the native
+   workpiece and named fixtures. The XY points are projected onto the plane
+   perpendicular to the normalized positive-Z `tool_axis`, and the same axis is
+   used for exact end frusta or cylinders and axial cutter/holder intervals.
+   Every process includes collision findings from `audit_geometry`.
 4. Treat `scope_limitations` as explicit uncertainty. A non-planar face outside the current rule scope is not evidence that the part passes.
 5. Use `highlight: true` only when live exact-sub-element feedback is useful. It adds native FreeCAD selections without opening an Undo transaction or changing the model, camera, or visibility.
 6. Repair a violation with a native parametric edit, re-inspect the live DAG, and rerun `audit_dfm`; never overwrite a human edit merely to satisfy a threshold.
@@ -38,9 +39,10 @@ description: Run native FEM, FDM, SheetMetal, or CNC DFM checks, structural stre
 12. Keep CNC claims within native radius, center-line reach, explicitly
     dimensioned explicit-axis stationary envelopes, and engineer-supplied
     straight-segment XY-projected lateral paths on the selected tool-axis
-    normal plane. Do not infer CAM
-    toolpaths, tapered tools, stock allowance, undercuts, setup count,
-    or complete curved-surface accessibility from these findings.
+    normal plane, including an explicitly supplied straight-sided cutter
+    taper. Do not infer CAM toolpaths, stock allowance, undercuts, setup
+    count, tapered-holder geometry, or complete curved-surface accessibility
+    from these findings.
 
 This skill does not define revision handling, geometry construction, visual QA
 framing, TechDraw, semantic snapshots, or tool-registry promotion.

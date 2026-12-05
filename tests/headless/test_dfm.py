@@ -336,6 +336,7 @@ def test_native_cnc_audit_reports_lateral_toolpath_collision_read_only(
             "tool_diameter": 2.0,
             "holder_diameter": 4.0,
             "tool_stickout": 5.0,
+            "tool_taper_angle": 15.0,
             "lateral_toolpath_points": [[10.0, 10.0], [16.0, 10.0]],
             "min_internal_corner_radius": 0.0,
             "max_tool_reach": 0.0,
@@ -351,6 +352,9 @@ def test_native_cnc_audit_reports_lateral_toolpath_collision_read_only(
     assert cutter["collision_object_name"] == "Pocket"
     assert cutter["collision_sub_elements"]
     assert cutter["measured"] > 0.05
+    assert cutter["component_taper_angle"] == 15.0
+    assert cutter["component_diameter_max"] > cutter["component_diameter_min"]
+    assert result["rules"]["tool_taper_angle"] == 15.0
     assert result["state_revision"] == revision
     assert bridge.revisions.revision(document) == revision
     assert {
@@ -484,5 +488,79 @@ def test_native_cnc_audit_reports_oriented_lateral_toolpath_collision_read_only(
     assert {
         "hash": pocket.Shape.hashCode(),
         "volume": pocket.Shape.Volume,
+        "object_count": len(document.Objects),
+    } == state_before
+
+
+def test_native_cnc_audit_reports_tapered_cutter_fixture_collision_read_only(
+    dfm_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = dfm_session
+    work_body = document.addObject("PartDesign::Body", "TaperWorkBody")
+    stock = work_body.newObject("PartDesign::AdditiveBox", "TaperStock")
+    stock.Length = 20.0
+    stock.Width = 20.0
+    stock.Height = 10.0
+    document.recompute()
+    pocket = work_body.newObject("PartDesign::SubtractiveBox", "TaperPocket")
+    pocket.Length = 10.0
+    pocket.Width = 10.0
+    pocket.Height = 6.0
+    pocket.Placement.Base = App.Vector(5.0, 5.0, 4.0)
+    document.recompute()
+
+    fixture_body = document.addObject("PartDesign::Body", "TaperFixtureBody")
+    fixture = fixture_body.newObject("PartDesign::AdditiveBox", "TaperFixture")
+    fixture.Length = 1.0
+    fixture.Width = 1.0
+    fixture.Height = 2.0
+    fixture.Placement.Base = App.Vector(11.5, 9.5, 6.5)
+    document.recompute()
+    revision = bridge.revisions.revision(document)
+    state_before = {
+        "pocket_hash": pocket.Shape.hashCode(),
+        "fixture_hash": fixture.Shape.hashCode(),
+        "object_count": len(document.Objects),
+    }
+    request = {
+        "doc_name": document.Name,
+        "object_names": ["TaperPocket"],
+        "process": "cnc",
+        "fixture_object_names": ["TaperFixture"],
+        "tool_diameter": 2.0,
+        "holder_diameter": 3.0,
+        "tool_stickout": 6.0,
+        "min_internal_corner_radius": 0.0,
+        "max_tool_reach": 0.0,
+    }
+
+    cylindrical = bridge.execute("audit_dfm", request)
+    assert not any(
+        item["code"] == "TOOL_CUTTER_COLLISION"
+        for item in cylindrical["violations"]
+    )
+
+    tapered = bridge.execute(
+        "audit_dfm",
+        {
+            **request,
+            "tool_taper_angle": 30.0,
+        },
+    )
+    collision = next(
+        item
+        for item in tapered["violations"]
+        if item["code"] == "TOOL_CUTTER_COLLISION"
+    )
+    assert collision["component_taper_angle"] == 30.0
+    assert collision["component_diameter_min"] == pytest.approx(2.0)
+    assert collision["component_diameter_max"] > 7.0
+    assert collision["measured"] > 0.05
+    assert tapered["rules"]["tool_taper_angle"] == 30.0
+    assert tapered["state_revision"] == revision
+    assert bridge.revisions.revision(document) == revision
+    assert {
+        "pocket_hash": pocket.Shape.hashCode(),
+        "fixture_hash": fixture.Shape.hashCode(),
         "object_count": len(document.Objects),
     } == state_before

@@ -358,6 +358,9 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert dfm["properties"]["tool_diameter"]["anyOf"][0]["exclusiveMinimum"] == 0
     assert dfm["properties"]["holder_diameter"]["anyOf"][0]["exclusiveMinimum"] == 0
     assert dfm["properties"]["tool_stickout"]["anyOf"][0]["exclusiveMinimum"] == 0
+    taper_schema = dfm["properties"]["tool_taper_angle"]["anyOf"][0]
+    assert taper_schema["minimum"] == 0
+    assert taper_schema["maximum"] == 89.999
     assert dfm["properties"]["tool_axis"]["anyOf"][0]["minItems"] == 3
     assert dfm["properties"]["tool_axis"]["anyOf"][0]["maxItems"] == 3
     assert (
@@ -595,6 +598,7 @@ def test_mcp_cnc_dfm_forwards_corner_radius(monkeypatch: pytest.MonkeyPatch) -> 
         tool_diameter=3.0,
         holder_diameter=8.0,
         tool_stickout=12.0,
+        tool_taper_angle=7.5,
         tool_axis=(0.0, 0.0, 1.0),
         lateral_toolpath_points=[(5.0, 5.0), (15.0, 5.0)],
         doc_name="Document",
@@ -614,6 +618,7 @@ def test_mcp_cnc_dfm_forwards_corner_radius(monkeypatch: pytest.MonkeyPatch) -> 
                 "tool_diameter": 3.0,
                 "holder_diameter": 8.0,
                 "tool_stickout": 12.0,
+                "tool_taper_angle": 7.5,
                 "tool_axis": (0.0, 0.0, 1.0),
                 "lateral_toolpath_points": [(5.0, 5.0), (15.0, 5.0)],
                 "interference_threshold": 0.05,
