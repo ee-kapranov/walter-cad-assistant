@@ -24,6 +24,10 @@ description: Run native FEM, FDM, SheetMetal, or CNC DFM checks, structural stre
    workpiece and named fixtures. The XY points are projected onto the plane
    perpendicular to the normalized positive-Z `tool_axis`, and the same axis is
    used for exact end frusta or cylinders and axial cutter/holder intervals.
+   An explicit `stock_object_name` plus `stock_allowance` screens complete
+   native-solid containment and the minimum axis-aligned margin on the six
+   global X/Y/Z sides. Stock geometry is audited independently so intended
+   workpiece containment does not become an assembly interference finding.
    Every process includes collision findings from `audit_geometry`.
 4. Treat `scope_limitations` as explicit uncertainty. A non-planar face outside the current rule scope is not evidence that the part passes.
 5. Use `highlight: true` only when live exact-sub-element feedback is useful. It adds native FreeCAD selections without opening an Undo transaction or changing the model, camera, or visibility.
@@ -40,9 +44,9 @@ description: Run native FEM, FDM, SheetMetal, or CNC DFM checks, structural stre
     dimensioned explicit-axis stationary envelopes, and engineer-supplied
     straight-segment XY-projected lateral paths on the selected tool-axis
     normal plane, including an explicitly supplied straight-sided cutter
-    taper. Do not infer CAM toolpaths, stock allowance, undercuts, setup
-    count, tapered-holder geometry, or complete curved-surface accessibility
-    from these findings.
+    taper and bounded axis-aligned stock-envelope screening. Do not infer CAM
+    toolpaths, stock geometry, undercuts, setup count, tapered-holder geometry,
+    or complete curved-surface accessibility from these findings.
 
 This skill does not define revision handling, geometry construction, visual QA
 framing, TechDraw, semantic snapshots, or tool-registry promotion.

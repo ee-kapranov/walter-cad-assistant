@@ -354,6 +354,8 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert dfm["properties"]["min_bend_feature_clearance"]["minimum"] == 0
     assert dfm["properties"]["min_internal_corner_radius"]["minimum"] == 0
     assert dfm["properties"]["max_tool_reach"]["minimum"] == 0
+    assert dfm["properties"]["stock_object_name"]["anyOf"][0]["minLength"] == 1
+    assert dfm["properties"]["stock_allowance"]["anyOf"][0]["minimum"] == 0
     assert dfm["properties"]["fixture_object_names"]["anyOf"][0]["minItems"] == 1
     assert dfm["properties"]["tool_diameter"]["anyOf"][0]["exclusiveMinimum"] == 0
     assert dfm["properties"]["holder_diameter"]["anyOf"][0]["exclusiveMinimum"] == 0
@@ -594,6 +596,8 @@ def test_mcp_cnc_dfm_forwards_corner_radius(monkeypatch: pytest.MonkeyPatch) -> 
         process="cnc",
         min_internal_corner_radius=2.5,
         max_tool_reach=30.0,
+        stock_object_name="RawStock",
+        stock_allowance=1.5,
         fixture_object_names=["Fixture"],
         tool_diameter=3.0,
         holder_diameter=8.0,
@@ -614,6 +618,8 @@ def test_mcp_cnc_dfm_forwards_corner_radius(monkeypatch: pytest.MonkeyPatch) -> 
                 "process": "cnc",
                 "min_internal_corner_radius": 2.5,
                 "max_tool_reach": 30.0,
+                "stock_object_name": "RawStock",
+                "stock_allowance": 1.5,
                 "fixture_object_names": ["Fixture"],
                 "tool_diameter": 3.0,
                 "holder_diameter": 8.0,
