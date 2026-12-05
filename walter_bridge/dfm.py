@@ -185,6 +185,26 @@ def _is_global_z_axis(axis: tuple[float, float, float]) -> bool:
     )
 
 
+def _toolpath_plane_point(
+    floor_point: Any,
+    point: tuple[float, float],
+    tool_axis: tuple[float, float, float],
+) -> Any:
+    """Project an absolute XY point onto the floor's tool-normal plane."""
+    x, y = point
+    z = float(floor_point.z) - (
+        tool_axis[0] * (x - float(floor_point.x))
+        + tool_axis[1] * (y - float(floor_point.y))
+    ) / tool_axis[2]
+    if not math.isfinite(z):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "lateral toolpath projection must produce finite coordinates",
+            data={"point": [x, y]},
+        )
+    return type(floor_point)(x, y, z)
+
+
 def _required_positive_number(params: dict[str, Any], name: str) -> float:
     if name not in params:
         raise WalterRpcError(
@@ -993,39 +1013,70 @@ def _lateral_tool_envelope(
     floor_point: Any,
     start: tuple[float, float],
     end: tuple[float, float],
-    start_z: float,
-    end_z: float,
+    start_distance: float,
+    end_distance: float,
     diameter: float,
+    tool_axis: tuple[float, float, float],
 ) -> Any:
-    """Build a private capsule-shaped sweep for one straight XY path segment."""
-    if end_z <= start_z:
-        raise ValueError("Envelope height must be positive")
-    dx = end[0] - start[0]
-    dy = end[1] - start[1]
-    length = math.hypot(dx, dy)
-    if length <= _DISTANCE_EPSILON:
+    """Build a private exact capsule sweep for one straight path segment."""
+    if end_distance <= start_distance:
+        raise ValueError("Envelope axial length must be positive")
+    start_center = _toolpath_plane_point(floor_point, start, tool_axis)
+    end_center = _toolpath_plane_point(floor_point, end, tool_axis)
+    path = end_center - start_center
+    path_length = float(path.Length)
+    if path_length <= _DISTANCE_EPSILON:
         raise ValueError("Path segment length must be positive")
     try:
         import Part  # type: ignore[import-not-found]
 
         radius = diameter / 2.0
-        height = end_z - start_z
-        axis = type(floor_point)(0.0, 0.0, 1.0)
-        start_center = type(floor_point)(start[0], start[1], start_z)
-        end_center = type(floor_point)(end[0], end[1], start_z)
-        start_cap = Part.makeCylinder(radius, height, start_center, axis)
-        end_cap = Part.makeCylinder(radius, height, end_center, axis)
-        center_prism = Part.makeBox(
-            length,
-            diameter,
-            height,
-            type(floor_point)(start[0], start[1] - radius, start_z),
-        )
-        center_prism.rotate(
-            start_center,
-            axis,
-            math.degrees(math.atan2(dy, dx)),
-        )
+        axial_length = end_distance - start_distance
+        axis = type(floor_point)(*tool_axis)
+        start_base = start_center + axis * start_distance
+        end_base = end_center + axis * start_distance
+        start_cap = Part.makeCylinder(radius, axial_length, start_base, axis)
+        end_cap = Part.makeCylinder(radius, axial_length, end_base, axis)
+        if _is_global_z_axis(tool_axis):
+            center_prism = Part.makeBox(
+                path_length,
+                diameter,
+                axial_length,
+                type(floor_point)(
+                    start_base.x,
+                    start_base.y - radius,
+                    start_base.z,
+                ),
+            )
+            center_prism.rotate(
+                start_base,
+                axis,
+                math.degrees(math.atan2(end[1] - start[1], end[0] - start[0])),
+            )
+        else:
+            path_unit = path / path_length
+            side = type(floor_point)(
+                path_unit.y * axis.z - path_unit.z * axis.y,
+                path_unit.z * axis.x - path_unit.x * axis.z,
+                path_unit.x * axis.y - path_unit.y * axis.x,
+            )
+            side_length = float(side.Length)
+            if side_length <= _DISTANCE_EPSILON:
+                raise ValueError("Path direction and tool axis must be distinct")
+            side /= side_length
+            offset = side * radius
+            profile = Part.Face(
+                Part.makePolygon(
+                    [
+                        start_base + offset,
+                        end_base + offset,
+                        end_base - offset,
+                        start_base - offset,
+                        start_base + offset,
+                    ]
+                )
+            )
+            center_prism = profile.extrude(axis * axial_length)
         return center_prism.fuse(start_cap).fuse(end_cap)
     except Exception as exc:
         raise WalterRpcError(
@@ -1040,13 +1091,14 @@ def _lateral_envelope_collisions(
     floor_point: Any,
     path: list[tuple[float, float]],
     collision_shapes: list[tuple[Any, Any]],
-    start_z: float,
-    end_z: float,
+    start_distance: float,
+    end_distance: float,
     diameter: float,
     component: str,
     threshold: float,
+    tool_axis: tuple[float, float, float],
 ) -> list[dict[str, Any]]:
-    if end_z <= start_z:
+    if end_distance <= start_distance:
         return []
     violations: list[dict[str, Any]] = []
     for segment_index in range(1, len(path)):
@@ -1056,9 +1108,10 @@ def _lateral_envelope_collisions(
             floor_point,
             start,
             end,
-            start_z,
-            end_z,
+            start_distance,
+            end_distance,
             diameter,
+            tool_axis,
         )
         for collision_object, collision_shape in collision_shapes:
             try:
@@ -1086,6 +1139,8 @@ def _lateral_envelope_collisions(
                 )
             if common_volume <= threshold:
                 continue
+            start_plane = _toolpath_plane_point(floor_point, start, tool_axis)
+            end_plane = _toolpath_plane_point(floor_point, end, tool_axis)
             violations.append(
                 {
                     "code": f"TOOLPATH_{component.upper()}_COLLISION",
@@ -1103,9 +1158,23 @@ def _lateral_envelope_collisions(
                     "component_diameter": diameter,
                     "path_segment": segment_index,
                     "path_points": [[start[0], start[1]], [end[0], end[1]]],
-                    "envelope_z_min": start_z,
-                    "envelope_z_max": end_z,
-                    "tool_axis": [0.0, 0.0, 1.0],
+                    "envelope_distance_min": start_distance,
+                    "envelope_distance_max": end_distance,
+                    "envelope_z_min": min(
+                        float(start_plane.z),
+                        float(end_plane.z),
+                    )
+                    + start_distance * tool_axis[2]
+                    - (diameter / 2.0)
+                    * math.sqrt(max(0.0, 1.0 - tool_axis[2] ** 2)),
+                    "envelope_z_max": max(
+                        float(start_plane.z),
+                        float(end_plane.z),
+                    )
+                    + end_distance * tool_axis[2]
+                    + (diameter / 2.0)
+                    * math.sqrt(max(0.0, 1.0 - tool_axis[2] ** 2)),
+                    "tool_axis": list(tool_axis),
                     "message": (
                         f"{component.capitalize()} lateral envelope segment "
                         f"{segment_index} for {workpiece.Name!r} collides with "
@@ -1124,6 +1193,7 @@ def _cnc_lateral_violations(
     holder_diameter: float,
     tool_stickout: float,
     threshold: float,
+    tool_axis: tuple[float, float, float],
 ) -> list[dict[str, Any]]:
     collision_shapes = [*shapes, *fixtures]
     access_plane_z = max(
@@ -1133,8 +1203,9 @@ def _cnc_lateral_violations(
     for obj, shape in shapes:
         for floor_index, _face, floor_point, _depth in _cnc_internal_floors(shape):
             floor_z = float(floor_point.z)
-            cutter_end_z = min(floor_z + tool_stickout, access_plane_z)
-            holder_start_z = floor_z + tool_stickout
+            access_distance = (access_plane_z - floor_z) / tool_axis[2]
+            cutter_end = min(tool_stickout, access_distance)
+            holder_start = tool_stickout
             violations.extend(
                 _lateral_envelope_collisions(
                     obj,
@@ -1142,11 +1213,12 @@ def _cnc_lateral_violations(
                     floor_point,
                     path,
                     collision_shapes,
-                    floor_z,
-                    cutter_end_z,
+                    0.0,
+                    cutter_end,
                     cutter_diameter,
                     "cutter",
                     threshold,
+                    tool_axis,
                 )
             )
             violations.extend(
@@ -1156,11 +1228,12 @@ def _cnc_lateral_violations(
                     floor_point,
                     path,
                     collision_shapes,
-                    holder_start_z,
-                    access_plane_z,
+                    holder_start,
+                    access_distance,
                     holder_diameter,
                     "holder",
                     threshold,
+                    tool_axis,
                 )
             )
     return violations
@@ -1308,11 +1381,6 @@ def audit_dfm(
             "tool_axis is only supported for process='cnc'",
         )
     tool_axis = _tool_axis(params)
-    if lateral_toolpath and not _is_global_z_axis(tool_axis):
-        raise WalterRpcError(
-            "INVALID_REQUEST",
-            "lateral_toolpath_points currently requires tool_axis [0, 0, 1]",
-        )
     envelope_parameters = {
         name
         for name in ("tool_diameter", "holder_diameter", "tool_stickout")
@@ -1463,7 +1531,7 @@ def audit_dfm(
             "max_tool_reach": maximum_reach,
             "interference_threshold": geometry_audit["interference_threshold"],
         }
-        if "tool_axis" in params:
+        if "tool_axis" in params or lateral_toolpath:
             rules["tool_axis"] = list(tool_axis)
         if fixture_names:
             violations.extend(
@@ -1495,6 +1563,7 @@ def audit_dfm(
                     holder_diameter,
                     tool_stickout,
                     geometry_audit["interference_threshold"],
+                    tool_axis,
                 )
             )
             rules.update(
