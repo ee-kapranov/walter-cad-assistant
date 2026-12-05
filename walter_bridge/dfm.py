@@ -27,6 +27,7 @@ _PROPERTY_TOLERANCE = 1e-6
 _FULL_CIRCLE_RADIANS = 2.0 * math.pi
 _VERTICAL_AXIS_TOLERANCE = 0.999999
 _ACCESS_AXIS_Z_EPSILON = 1e-9
+_MAX_TOOL_TAPER_ANGLE = 89.999
 
 
 def _finite_number(
@@ -212,6 +213,34 @@ def _required_positive_number(params: dict[str, Any], name: str) -> float:
             f"{name} is required for CNC swept-envelope checks",
         )
     return _finite_number(params, name, 1.0)
+
+
+def _tool_taper_angle(params: dict[str, Any]) -> float:
+    value = params.get("tool_taper_angle", 0.0)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "tool_taper_angle must be a number",
+        )
+    result = float(value)
+    if (
+        not math.isfinite(result)
+        or result < 0
+        or result > _MAX_TOOL_TAPER_ANGLE
+    ):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "tool_taper_angle must be finite and between 0 and 89.999 degrees",
+        )
+    return result
+
+
+def _tool_radius_at_distance(
+    diameter: float,
+    taper_angle: float,
+    distance: float,
+) -> float:
+    return diameter / 2.0 + distance * math.tan(math.radians(taper_angle))
 
 
 def _face_normal(face: Any) -> Any:
@@ -886,6 +915,7 @@ def _fixture_envelope_collisions(
     workpiece_name: str,
     floor_index: int,
     tool_axis: tuple[float, float, float],
+    taper_angle: float = 0.0,
 ) -> list[dict[str, Any]]:
     if end_distance <= start_distance:
         return []
@@ -894,12 +924,32 @@ def _fixture_envelope_collisions(
 
         direction = type(floor_point)(*tool_axis)
         base = floor_point + direction * start_distance
-        envelope = Part.makeCylinder(
-            diameter / 2.0,
-            end_distance - start_distance,
-            base,
-            direction,
+        axial_length = end_distance - start_distance
+        start_radius = _tool_radius_at_distance(
+            diameter,
+            taper_angle,
+            start_distance,
         )
+        end_radius = _tool_radius_at_distance(
+            diameter,
+            taper_angle,
+            end_distance,
+        )
+        if taper_angle:
+            envelope = Part.makeCone(
+                start_radius,
+                end_radius,
+                axial_length,
+                base,
+                direction,
+            )
+        else:
+            envelope = Part.makeCylinder(
+                start_radius,
+                axial_length,
+                base,
+                direction,
+            )
         common_volume = float(fixture_shape.common(envelope).Volume)
     except Exception as exc:
         raise WalterRpcError(
@@ -939,12 +989,18 @@ def _fixture_envelope_collisions(
             "unit": "mm^3",
             "component": component,
             "component_diameter": diameter,
+            "component_diameter_min": start_radius * 2.0,
+            "component_diameter_max": end_radius * 2.0,
+            "component_taper_angle": taper_angle,
             "envelope_distance_min": start_distance,
             "envelope_distance_max": end_distance,
-            "envelope_z_min": float(base.z),
+            "envelope_z_min": float(base.z)
+            - start_radius
+            * math.sqrt(max(0.0, 1.0 - tool_axis[2] ** 2)),
             "envelope_z_max": float(
-                (base + direction * (end_distance - start_distance)).z
-            ),
+                (base + direction * axial_length).z
+            )
+            + end_radius * math.sqrt(max(0.0, 1.0 - tool_axis[2] ** 2)),
             "tool_axis": list(tool_axis),
             "message": (
                 f"{component.capitalize()} envelope for {workpiece_name!r} "
@@ -963,6 +1019,7 @@ def _cnc_fixture_violations(
     tool_stickout: float,
     threshold: float,
     tool_axis: tuple[float, float, float],
+    taper_angle: float,
 ) -> list[dict[str, Any]]:
     violations: list[dict[str, Any]] = []
     access_plane_z = max(
@@ -989,6 +1046,7 @@ def _cnc_fixture_violations(
                         obj.Name,
                         floor_index,
                         tool_axis,
+                        taper_angle,
                     )
                 )
                 violations.extend(
@@ -1004,6 +1062,7 @@ def _cnc_fixture_violations(
                         obj.Name,
                         floor_index,
                         tool_axis,
+                        0.0,
                     )
                 )
     return violations
@@ -1017,6 +1076,7 @@ def _lateral_tool_envelope(
     end_distance: float,
     diameter: float,
     tool_axis: tuple[float, float, float],
+    taper_angle: float = 0.0,
 ) -> Any:
     """Build a private exact capsule sweep for one straight path segment."""
     if end_distance <= start_distance:
@@ -1030,30 +1090,35 @@ def _lateral_tool_envelope(
     try:
         import Part  # type: ignore[import-not-found]
 
-        radius = diameter / 2.0
+        start_radius = _tool_radius_at_distance(
+            diameter,
+            taper_angle,
+            start_distance,
+        )
+        end_radius = _tool_radius_at_distance(
+            diameter,
+            taper_angle,
+            end_distance,
+        )
         axial_length = end_distance - start_distance
         axis = type(floor_point)(*tool_axis)
         start_base = start_center + axis * start_distance
         end_base = end_center + axis * start_distance
-        start_cap = Part.makeCylinder(radius, axial_length, start_base, axis)
-        end_cap = Part.makeCylinder(radius, axial_length, end_base, axis)
-        if _is_global_z_axis(tool_axis):
-            center_prism = Part.makeBox(
-                path_length,
-                diameter,
+        if taper_angle:
+            start_cap = Part.makeCone(
+                start_radius,
+                end_radius,
                 axial_length,
-                type(floor_point)(
-                    start_base.x,
-                    start_base.y - radius,
-                    start_base.z,
-                ),
-            )
-            center_prism.rotate(
                 start_base,
                 axis,
-                math.degrees(math.atan2(end[1] - start[1], end[0] - start[0])),
             )
-        else:
+            end_cap = Part.makeCone(
+                start_radius,
+                end_radius,
+                axial_length,
+                end_base,
+                axis,
+            )
             path_unit = path / path_length
             side = type(floor_point)(
                 path_unit.y * axis.z - path_unit.z * axis.y,
@@ -1064,19 +1129,90 @@ def _lateral_tool_envelope(
             if side_length <= _DISTANCE_EPSILON:
                 raise ValueError("Path direction and tool axis must be distinct")
             side /= side_length
-            offset = side * radius
-            profile = Part.Face(
-                Part.makePolygon(
-                    [
-                        start_base + offset,
-                        end_base + offset,
-                        end_base - offset,
-                        start_base - offset,
-                        start_base + offset,
-                    ]
-                )
+            lower_end_center = end_center + axis * start_distance
+            upper_start_center = start_center + axis * end_distance
+            upper_end_center = end_center + axis * end_distance
+            lower_offset = side * start_radius
+            upper_offset = side * end_radius
+            center_prism = Part.makeLoft(
+                [
+                    Part.makePolygon(
+                        [
+                            start_base + lower_offset,
+                            lower_end_center + lower_offset,
+                            lower_end_center - lower_offset,
+                            start_base - lower_offset,
+                            start_base + lower_offset,
+                        ]
+                    ),
+                    Part.makePolygon(
+                        [
+                            upper_start_center + upper_offset,
+                            upper_end_center + upper_offset,
+                            upper_end_center - upper_offset,
+                            upper_start_center - upper_offset,
+                            upper_start_center + upper_offset,
+                        ]
+                    ),
+                ],
+                True,
+                True,
             )
-            center_prism = profile.extrude(axis * axial_length)
+        else:
+            start_cap = Part.makeCylinder(
+                start_radius,
+                axial_length,
+                start_base,
+                axis,
+            )
+            end_cap = Part.makeCylinder(
+                start_radius,
+                axial_length,
+                end_base,
+                axis,
+            )
+            if _is_global_z_axis(tool_axis):
+                center_prism = Part.makeBox(
+                    path_length,
+                    diameter,
+                    axial_length,
+                    type(floor_point)(
+                        start_base.x,
+                        start_base.y - start_radius,
+                        start_base.z,
+                    ),
+                )
+                center_prism.rotate(
+                    start_base,
+                    axis,
+                    math.degrees(
+                        math.atan2(end[1] - start[1], end[0] - start[0])
+                    ),
+                )
+            else:
+                path_unit = path / path_length
+                side = type(floor_point)(
+                    path_unit.y * axis.z - path_unit.z * axis.y,
+                    path_unit.z * axis.x - path_unit.x * axis.z,
+                    path_unit.x * axis.y - path_unit.y * axis.x,
+                )
+                side_length = float(side.Length)
+                if side_length <= _DISTANCE_EPSILON:
+                    raise ValueError("Path direction and tool axis must be distinct")
+                side /= side_length
+                offset = side * start_radius
+                profile = Part.Face(
+                    Part.makePolygon(
+                        [
+                            start_base + offset,
+                            end_base + offset,
+                            end_base - offset,
+                            start_base - offset,
+                            start_base + offset,
+                        ]
+                    )
+                )
+                center_prism = profile.extrude(axis * axial_length)
         return center_prism.fuse(start_cap).fuse(end_cap)
     except Exception as exc:
         raise WalterRpcError(
@@ -1097,6 +1233,7 @@ def _lateral_envelope_collisions(
     component: str,
     threshold: float,
     tool_axis: tuple[float, float, float],
+    taper_angle: float = 0.0,
 ) -> list[dict[str, Any]]:
     if end_distance <= start_distance:
         return []
@@ -1112,6 +1249,7 @@ def _lateral_envelope_collisions(
             end_distance,
             diameter,
             tool_axis,
+            taper_angle,
         )
         for collision_object, collision_shape in collision_shapes:
             try:
@@ -1156,6 +1294,19 @@ def _lateral_envelope_collisions(
                     "unit": "mm^3",
                     "component": component,
                     "component_diameter": diameter,
+                    "component_diameter_min": _tool_radius_at_distance(
+                        diameter,
+                        taper_angle,
+                        start_distance,
+                    )
+                    * 2.0,
+                    "component_diameter_max": _tool_radius_at_distance(
+                        diameter,
+                        taper_angle,
+                        end_distance,
+                    )
+                    * 2.0,
+                    "component_taper_angle": taper_angle,
                     "path_segment": segment_index,
                     "path_points": [[start[0], start[1]], [end[0], end[1]]],
                     "envelope_distance_min": start_distance,
@@ -1165,14 +1316,22 @@ def _lateral_envelope_collisions(
                         float(end_plane.z),
                     )
                     + start_distance * tool_axis[2]
-                    - (diameter / 2.0)
+                    - _tool_radius_at_distance(
+                        diameter,
+                        taper_angle,
+                        start_distance,
+                    )
                     * math.sqrt(max(0.0, 1.0 - tool_axis[2] ** 2)),
                     "envelope_z_max": max(
                         float(start_plane.z),
                         float(end_plane.z),
                     )
                     + end_distance * tool_axis[2]
-                    + (diameter / 2.0)
+                    + _tool_radius_at_distance(
+                        diameter,
+                        taper_angle,
+                        end_distance,
+                    )
                     * math.sqrt(max(0.0, 1.0 - tool_axis[2] ** 2)),
                     "tool_axis": list(tool_axis),
                     "message": (
@@ -1194,6 +1353,7 @@ def _cnc_lateral_violations(
     tool_stickout: float,
     threshold: float,
     tool_axis: tuple[float, float, float],
+    taper_angle: float,
 ) -> list[dict[str, Any]]:
     collision_shapes = [*shapes, *fixtures]
     access_plane_z = max(
@@ -1219,6 +1379,7 @@ def _cnc_lateral_violations(
                     "cutter",
                     threshold,
                     tool_axis,
+                    taper_angle,
                 )
             )
             violations.extend(
@@ -1234,6 +1395,7 @@ def _cnc_lateral_violations(
                     "holder",
                     threshold,
                     tool_axis,
+                    0.0,
                 )
             )
     return violations
@@ -1383,7 +1545,12 @@ def audit_dfm(
     tool_axis = _tool_axis(params)
     envelope_parameters = {
         name
-        for name in ("tool_diameter", "holder_diameter", "tool_stickout")
+        for name in (
+            "tool_diameter",
+            "holder_diameter",
+            "tool_stickout",
+            "tool_taper_angle",
+        )
         if name in params
     }
     if fixture_names and process != "cnc":
@@ -1403,10 +1570,14 @@ def audit_dfm(
             "for CNC envelope checks",
         )
     object_names = params.get("object_names")
+    taper_angle = 0.0
     if fixture_names or lateral_toolpath:
         tool_diameter = _required_positive_number(params, "tool_diameter")
         holder_diameter = _required_positive_number(params, "holder_diameter")
         tool_stickout = _required_positive_number(params, "tool_stickout")
+        taper_angle = _tool_taper_angle(params)
+    elif "tool_taper_angle" in params:
+        _tool_taper_angle(params)
     if fixture_names:
         overlap = sorted(set(object_names or []).intersection(fixture_names))
         if overlap:
@@ -1543,6 +1714,7 @@ def audit_dfm(
                     tool_stickout,
                     geometry_audit["interference_threshold"],
                     tool_axis,
+                    taper_angle,
                 )
             )
             rules.update(
@@ -1551,6 +1723,7 @@ def audit_dfm(
                     "tool_diameter": tool_diameter,
                     "holder_diameter": holder_diameter,
                     "tool_stickout": tool_stickout,
+                    "tool_taper_angle": taper_angle,
                 }
             )
         if lateral_toolpath:
@@ -1564,6 +1737,7 @@ def audit_dfm(
                     tool_stickout,
                     geometry_audit["interference_threshold"],
                     tool_axis,
+                    taper_angle,
                 )
             )
             rules.update(
@@ -1574,6 +1748,7 @@ def audit_dfm(
                     "tool_diameter": tool_diameter,
                     "holder_diameter": holder_diameter,
                     "tool_stickout": tool_stickout,
+                    "tool_taper_angle": taper_angle,
                 }
             )
         scope_limitations = _cnc_scope_limitations(shapes)

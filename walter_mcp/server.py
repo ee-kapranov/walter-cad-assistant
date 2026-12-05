@@ -376,6 +376,10 @@ def audit_dfm(
         float | None,
         Field(gt=0, allow_inf_nan=False),
     ] = None,
+    tool_taper_angle: Annotated[
+        float | None,
+        Field(ge=0, le=89.999, allow_inf_nan=False),
+    ] = None,
     tool_axis: Vector3Input | None = None,
     lateral_toolpath_points: Annotated[
         list[Vector2Input] | None,
@@ -407,6 +411,7 @@ def audit_dfm(
             "tool_diameter": tool_diameter,
             "holder_diameter": holder_diameter,
             "tool_stickout": tool_stickout,
+            "tool_taper_angle": tool_taper_angle,
             "tool_axis": tool_axis,
             "lateral_toolpath_points": lateral_toolpath_points,
         },

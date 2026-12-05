@@ -171,8 +171,9 @@ The original Text-to-CAD workflow relies on an external Python script (`build123
   stationary cutter/holder fixture-envelope screening.
 * [x] Exact straight-segment arbitrary-axis lateral cutter/holder sweep
   screening for explicit axis-normal XY-projected paths.
-* [ ] CAM toolpath inference, tapered tool, stock-allowance, undercut, and
-  multi-setup analysis.
+* [x] Explicit tapered cutter envelopes for stationary and lateral screening.
+* [ ] CAM toolpath inference, stock-allowance, undercut, and multi-setup
+  analysis.
 
 ### Acceptance Criteria
 
@@ -263,7 +264,7 @@ To sign off the complete refactoring, the system must pass four end-to-end bench
 
 ### Local Sign-Off
 
-On 2026-12-04, `scripts/verify_local.sh` passed the complete local verification
+On 2026-12-05, `scripts/verify_local.sh` passed the complete local verification
 matrix: unit tests, Ruff, append-only ADR enforcement, headless native FreeCAD
 tests, all phase smoke harnesses, and E2E-1 through E2E-4. This sign-off uses local
 Flatpak/AppImage installations only; it does not require GitHub Actions.
