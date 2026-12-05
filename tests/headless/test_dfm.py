@@ -182,6 +182,101 @@ def test_native_cnc_audit_reports_concave_vertical_edges_read_only(
     assert deep_result["violations"][0]["measured"] == pytest.approx(6.0)
 
 
+def test_native_cnc_audit_verifies_stock_allowance_read_only(
+    dfm_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = dfm_session
+    stock_body = document.addObject("PartDesign::Body", "StockBody")
+    stock = stock_body.newObject("PartDesign::AdditiveBox", "RawStock")
+    stock.Length = 20.0
+    stock.Width = 20.0
+    stock.Height = 10.0
+    document.recompute()
+
+    work_body = document.addObject("PartDesign::Body", "FinishedBody")
+    finished = work_body.newObject("PartDesign::AdditiveBox", "FinishedPart")
+    finished.Length = 18.0
+    finished.Width = 18.0
+    finished.Height = 8.0
+    finished.Placement.Base = App.Vector(1.0, 1.0, 1.0)
+    document.recompute()
+    revision = bridge.revisions.revision(document)
+    state_before = {
+        "finished_hash": finished.Shape.hashCode(),
+        "stock_hash": stock.Shape.hashCode(),
+        "object_count": len(document.Objects),
+    }
+    request = {
+        "doc_name": document.Name,
+        "object_names": ["FinishedPart"],
+        "process": "cnc",
+        "stock_object_name": "RawStock",
+        "stock_allowance": 1.0,
+        "min_internal_corner_radius": 0.0,
+        "max_tool_reach": 0.0,
+    }
+
+    exact = bridge.execute("audit_dfm", request)
+    assert exact["valid"] is True
+    assert exact["violation_count"] == 0
+    assert set(exact["stock"]["geometry"]["objects"][0]) >= {
+        "Name",
+        "Label",
+        "valid_geometry",
+    }
+    assert exact["rules"]["stock_allowance"] == 1.0
+    assert bridge.revisions.revision(document) == revision
+
+    insufficient = bridge.execute(
+        "audit_dfm",
+        {**request, "stock_allowance": 1.001},
+    )
+    allowance = next(
+        item
+        for item in insufficient["violations"]
+        if item["code"] == "MIN_STOCK_ALLOWANCE"
+    )
+    assert allowance["minimum_side"] == "-x"
+    assert allowance["measured"] == pytest.approx(1.0)
+    assert allowance["margins"] == {
+        "-x": pytest.approx(1.0),
+        "+x": pytest.approx(1.0),
+        "-y": pytest.approx(1.0),
+        "+y": pytest.approx(1.0),
+        "-z": pytest.approx(1.0),
+        "+z": pytest.approx(1.0),
+    }
+
+    finished.Placement.Base = App.Vector(-1.0, 1.0, 1.0)
+    document.recompute()
+    outside_revision = bridge.revisions.revision(document)
+    outside_state = {
+        "finished_hash": finished.Shape.hashCode(),
+        "stock_hash": stock.Shape.hashCode(),
+        "object_count": len(document.Objects),
+    }
+    outside = bridge.execute(
+        "audit_dfm",
+        {**request, "stock_allowance": 0.0},
+    )
+    containment = next(
+        item for item in outside["violations"] if item["code"] == "STOCK_CONTAINS_PART"
+    )
+    assert containment["measured"] > 0.05
+    assert outside["state_revision"] == outside_revision
+    assert bridge.revisions.revision(document) == outside_revision
+    assert {
+        "finished_hash": finished.Shape.hashCode(),
+        "stock_hash": stock.Shape.hashCode(),
+        "object_count": len(document.Objects),
+    } == outside_state
+    assert {
+        "finished_hash": finished.Shape.hashCode(),
+        "stock_hash": stock.Shape.hashCode(),
+        "object_count": len(document.Objects),
+    } != state_before
+
+
 def test_native_cnc_audit_reports_enclosed_floor_axis_obstruction_read_only(
     dfm_session: tuple[BridgeDispatcher, Any],
 ) -> None:

@@ -154,6 +154,10 @@ The original Text-to-CAD workflow relies on an external Python script (`build123
   segments at a native pocket floor and assert the audit reports the cutter or
   holder's volume-thresholded workpiece collision while preserving the live
   geometry and `state_revision`.
+* **CNC Stock Allowance Test:** Declare an explicit native stock solid and
+  assert full-solid containment plus the minimum six-sided axis-aligned
+  allowance. Insufficient margin or outside-stock volume must be reported while
+  preserving live geometry, object count, and `state_revision`.
 
 ### Current DFM Scope
 
@@ -172,8 +176,9 @@ The original Text-to-CAD workflow relies on an external Python script (`build123
 * [x] Exact straight-segment arbitrary-axis lateral cutter/holder sweep
   screening for explicit axis-normal XY-projected paths.
 * [x] Explicit tapered cutter envelopes for stationary and lateral screening.
-* [ ] CAM toolpath inference, stock-allowance, undercut, and multi-setup
-  analysis.
+* [x] Explicit native stock containment and bounded axis-aligned allowance
+  checks for CNC.
+* [ ] CAM toolpath inference, undercut, and multi-setup analysis.
 
 ### Acceptance Criteria
 

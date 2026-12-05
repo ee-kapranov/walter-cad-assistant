@@ -83,6 +83,18 @@ def _optional_object_names(params: dict[str, Any], name: str) -> list[str]:
     return names
 
 
+def _optional_object_name(params: dict[str, Any], name: str) -> str | None:
+    value = params.get(name)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"{name} must be a non-empty string when provided",
+        )
+    return value.strip()
+
+
 def _optional_lateral_toolpath(
     params: dict[str, Any],
 ) -> list[tuple[float, float]]:
@@ -1417,6 +1429,90 @@ def _cnc_violations(
     return violations
 
 
+def _stock_margins(shape: Any, stock_shape: Any) -> dict[str, float]:
+    shape_box = shape.BoundBox
+    stock_box = stock_shape.BoundBox
+    return {
+        "-x": float(shape_box.XMin) - float(stock_box.XMin),
+        "+x": float(stock_box.XMax) - float(shape_box.XMax),
+        "-y": float(shape_box.YMin) - float(stock_box.YMin),
+        "+y": float(stock_box.YMax) - float(shape_box.YMax),
+        "-z": float(shape_box.ZMin) - float(stock_box.ZMin),
+        "+z": float(stock_box.ZMax) - float(shape_box.ZMax),
+    }
+
+
+def _cnc_stock_violations(
+    shapes: list[tuple[Any, Any]],
+    stock_object: Any,
+    stock_shape: Any,
+    allowance: float,
+    threshold: float,
+) -> list[dict[str, Any]]:
+    violations: list[dict[str, Any]] = []
+    for obj, shape in shapes:
+        try:
+            outside_volume = float(shape.cut(stock_shape).Volume)
+        except Exception as exc:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Stock containment check failed for {obj.Name!r}: {exc}",
+                data={
+                    "object_name": obj.Name,
+                    "stock_object_name": stock_object.Name,
+                },
+            ) from exc
+        if not math.isfinite(outside_volume) or outside_volume < 0:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Stock containment volume for {obj.Name!r} is invalid",
+                data={
+                    "object_name": obj.Name,
+                    "stock_object_name": stock_object.Name,
+                    "outside_volume": outside_volume,
+                },
+            )
+        if outside_volume > threshold:
+            violations.append(
+                {
+                    "code": "STOCK_CONTAINS_PART",
+                    "object_name": obj.Name,
+                    "sub_elements": [],
+                    "related_object_name": stock_object.Name,
+                    "measured": outside_volume,
+                    "threshold": threshold,
+                    "unit": "mm^3",
+                    "message": (
+                        f"{outside_volume:g} mm^3 of {obj.Name!r} lies outside "
+                        f"stock object {stock_object.Name!r}."
+                    ),
+                }
+            )
+        margins = _stock_margins(shape, stock_shape)
+        minimum_side = min(margins, key=margins.get)
+        minimum_margin = margins[minimum_side]
+        if minimum_margin < allowance:
+            violations.append(
+                {
+                    "code": "MIN_STOCK_ALLOWANCE",
+                    "object_name": obj.Name,
+                    "sub_elements": [],
+                    "related_object_name": stock_object.Name,
+                    "measured": minimum_margin,
+                    "threshold": allowance,
+                    "unit": "mm",
+                    "minimum_side": minimum_side,
+                    "margins": margins,
+                    "message": (
+                        f"Axis-aligned stock margin on side {minimum_side} is "
+                        f"{minimum_margin:g} mm, below the {allowance:g} mm "
+                        f"minimum around {obj.Name!r}."
+                    ),
+                }
+            )
+    return violations
+
+
 def _cnc_scope_limitations(
     shapes: list[tuple[Any, Any]],
 ) -> list[dict[str, Any]]:
@@ -1536,6 +1632,7 @@ def audit_dfm(
             "highlight=true requires a running FreeCAD GUI",
         )
     fixture_names = _optional_object_names(params, "fixture_object_names")
+    stock_object_name = _optional_object_name(params, "stock_object_name")
     lateral_toolpath = _optional_lateral_toolpath(params)
     if "tool_axis" in params and process != "cnc":
         raise WalterRpcError(
@@ -1558,6 +1655,22 @@ def audit_dfm(
             "INVALID_REQUEST",
             "fixture_object_names is only supported for process='cnc'",
         )
+    stock_allowance_present = "stock_allowance" in params
+    if stock_object_name is None and stock_allowance_present:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "stock_object_name is required when stock_allowance is provided",
+        )
+    if stock_object_name is not None and not stock_allowance_present:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "stock_allowance is required when stock_object_name is provided",
+        )
+    if stock_object_name is not None and process != "cnc":
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "stock_object_name is only supported for process='cnc'",
+        )
     if (envelope_parameters or lateral_toolpath) and process != "cnc":
         raise WalterRpcError(
             "INVALID_REQUEST",
@@ -1570,6 +1683,14 @@ def audit_dfm(
             "for CNC envelope checks",
         )
     object_names = params.get("object_names")
+    stock_allowance = 0.0
+    if stock_object_name is not None:
+        stock_allowance = _finite_number(
+            params,
+            "stock_allowance",
+            0.0,
+            allow_zero=True,
+        )
     taper_angle = 0.0
     if fixture_names or lateral_toolpath:
         tool_diameter = _required_positive_number(params, "tool_diameter")
@@ -1585,6 +1706,18 @@ def audit_dfm(
                 "INVALID_REQUEST",
                 "fixture_object_names must be disjoint from object_names",
                 data={"duplicate_object_names": overlap},
+            )
+    if stock_object_name is not None:
+        duplicate_names = sorted(
+            set(object_names or []).union(fixture_names).intersection(
+                {stock_object_name}
+            )
+        )
+        if duplicate_names:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "stock_object_name must be disjoint from object and fixture names",
+                data={"duplicate_object_names": duplicate_names},
             )
     interference_threshold = params.get(
         "interference_threshold",
@@ -1610,8 +1743,30 @@ def audit_dfm(
         if obj is None:
             raise AssertionError(f"Validated fixture object {name!r} disappeared")
         fixtures.append((obj, world_shape_copy(obj)))
+    stock_object = None
+    stock_shape = None
+    stock_geometry_audit = None
+    if stock_object_name is not None:
+        stock_object = document.getObject(stock_object_name)
+        if stock_object is None:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Object {stock_object_name!r} was not found",
+                data={"object_name": stock_object_name},
+            )
+        stock_geometry_audit = audit_geometry(
+            document,
+            state_revision,
+            {
+                "object_names": [stock_object_name],
+                "interference_threshold": interference_threshold,
+            },
+        )
+        stock_shape = world_shape_copy(stock_object)
 
     violations = _geometry_violations(geometry_audit)
+    if stock_geometry_audit is not None:
+        violations.extend(_geometry_violations(stock_geometry_audit))
     if process == "fdm":
         minimum = _finite_number(
             params,
@@ -1702,6 +1857,18 @@ def audit_dfm(
             "max_tool_reach": maximum_reach,
             "interference_threshold": geometry_audit["interference_threshold"],
         }
+        if stock_object is not None and stock_shape is not None:
+            violations.extend(
+                _cnc_stock_violations(
+                    shapes,
+                    stock_object,
+                    stock_shape,
+                    stock_allowance,
+                    geometry_audit["interference_threshold"],
+                )
+            )
+            rules["stock_object_name"] = stock_object_name
+            rules["stock_allowance"] = stock_allowance
         if "tool_axis" in params or lateral_toolpath:
             rules["tool_axis"] = list(tool_axis)
         if fixture_names:
@@ -1758,7 +1925,7 @@ def audit_dfm(
         if highlight and gui is not None
         else []
     )
-    return {
+    result = {
         "doc_name": document.Name,
         "state_revision": state_revision,
         "process": process,
@@ -1769,7 +1936,18 @@ def audit_dfm(
         "scope_limitations": scope_limitations,
         "highlighted": highlighted,
         "valid": geometry_audit["valid_geometry"]
+        and (
+            stock_geometry_audit is None
+            or stock_geometry_audit["valid_geometry"]
+        )
         and not geometry_audit["interference"]
         and not violations
         and not scope_limitations,
     }
+    if stock_geometry_audit is not None:
+        result["stock"] = {
+            "object_name": stock_object_name,
+            "allowance": stock_allowance,
+            "geometry": stock_geometry_audit,
+        }
+    return result

@@ -295,6 +295,47 @@ class FakeLateralDocument(FakeReachDocument):
         self.obj.Shape = FakeLateralShape(4.0)
 
 
+class FakeStockTargetShape(FakeReachShape):
+    def __init__(self, outside_volume: float) -> None:
+        super().__init__(4.0)
+        self.outside_volume = outside_volume
+
+    def cut(self, _other: FakeShape) -> SimpleNamespace:
+        return SimpleNamespace(Volume=self.outside_volume)
+
+
+class FakeStockShape(FakeShape):
+    def __init__(self) -> None:
+        super().__init__()
+        self.BoundBox = SimpleNamespace(
+            XMin=-1.0,
+            YMin=-2.0,
+            ZMin=-3.0,
+            XMax=11.0,
+            YMax=12.0,
+            ZMax=24.0,
+            XLength=12.0,
+            YLength=14.0,
+            ZLength=27.0,
+        )
+
+
+class FakeStockDocument(FakeReachDocument):
+    def __init__(self, outside_volume: float = 0.0) -> None:
+        super().__init__(4.0)
+        self.obj.Shape = FakeStockTargetShape(outside_volume)
+        self.stock = FakeObject("Stock")
+        self.stock.Shape = FakeStockShape()
+        self.Objects = [self.obj, self.stock]
+
+    def getObject(self, name: str) -> FakeObject | None:
+        if name == self.obj.Name:
+            return self.obj
+        if name == self.stock.Name:
+            return self.stock
+        return None
+
+
 def test_audit_dfm_reports_planar_wall_overhang_and_highlights_exact_faces() -> None:
     document = FakeDocument()
     gui = SimpleNamespace(Selection=FakeSelection())
@@ -582,6 +623,128 @@ def test_audit_cnc_dfm_rejects_negative_tool_reach() -> None:
                 "max_tool_reach": -1.0,
             },
         )
+
+
+def test_audit_cnc_dfm_reports_bounded_stock_allowance() -> None:
+    result = audit_dfm(
+        None,
+        FakeStockDocument(0.25),
+        11,
+        {
+            "process": "cnc",
+            "object_names": ["ThinBox"],
+            "stock_object_name": "Stock",
+            "stock_allowance": 1.5,
+            "min_internal_corner_radius": 0.0,
+            "max_tool_reach": 0.0,
+        },
+    )
+
+    stock_findings = [
+        item for item in result["violations"] if item["code"].startswith("STOCK_")
+        or item["code"] == "MIN_STOCK_ALLOWANCE"
+    ]
+    assert stock_findings == [
+        {
+            "code": "MIN_STOCK_ALLOWANCE",
+            "object_name": "ThinBox",
+            "sub_elements": [],
+            "related_object_name": "Stock",
+            "measured": 1.0,
+            "threshold": 1.5,
+            "unit": "mm",
+            "minimum_side": "-x",
+            "margins": {
+                "-x": 1.0,
+                "+x": 1.0,
+                "-y": 2.0,
+                "+y": 2.0,
+                "-z": 3.0,
+                "+z": 4.0,
+            },
+            "message": (
+                "Axis-aligned stock margin on side -x is 1 mm, below the "
+                "1.5 mm minimum around 'ThinBox'."
+            ),
+        },
+        {
+            "code": "STOCK_CONTAINS_PART",
+            "object_name": "ThinBox",
+            "sub_elements": [],
+            "related_object_name": "Stock",
+            "measured": 0.25,
+            "threshold": 0.05,
+            "unit": "mm^3",
+            "message": (
+                "0.25 mm^3 of 'ThinBox' lies outside stock object 'Stock'."
+            ),
+        },
+    ]
+    assert result["rules"]["stock_object_name"] == "Stock"
+    assert result["rules"]["stock_allowance"] == 1.5
+    assert result["stock"]["object_name"] == "Stock"
+    assert result["stock"]["geometry"]["valid_geometry"] is True
+    assert result["state_revision"] == 11
+    assert result["valid"] is False
+
+
+def test_audit_cnc_dfm_accepts_exact_stock_allowance() -> None:
+    result = audit_dfm(
+        None,
+        FakeStockDocument(),
+        3,
+        {
+            "process": "cnc",
+            "object_names": ["ThinBox"],
+            "stock_object_name": "Stock",
+            "stock_allowance": 1.0,
+            "min_internal_corner_radius": 0.0,
+            "max_tool_reach": 0.0,
+        },
+    )
+
+    assert result["violation_count"] == 0
+    assert result["valid"] is True
+
+
+@pytest.mark.parametrize(
+    ("params", "message"),
+    [
+        ({"stock_allowance": 1.0}, "stock_object_name"),
+        ({"stock_object_name": "Stock"}, "stock_allowance"),
+        (
+            {
+                "stock_object_name": "Stock",
+                "stock_allowance": -1.0,
+            },
+            "stock_allowance",
+        ),
+        (
+            {
+                "stock_object_name": "ThinBox",
+                "stock_allowance": 1.0,
+            },
+            "disjoint",
+        ),
+    ],
+)
+def test_audit_cnc_dfm_rejects_invalid_stock_parameters(
+    params: dict[str, Any],
+    message: str,
+) -> None:
+    with pytest.raises(WalterRpcError, match=message) as exc_info:
+        audit_dfm(
+            None,
+            FakeStockDocument(),
+            0,
+            {
+                "process": "cnc",
+                "object_names": ["ThinBox"],
+                **params,
+            },
+        )
+
+    assert exc_info.value.error_code == "INVALID_REQUEST"
 
 
 def test_audit_cnc_dfm_normalizes_oriented_tool_axis_for_reach() -> None:
