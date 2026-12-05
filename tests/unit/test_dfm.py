@@ -615,16 +615,6 @@ def test_audit_cnc_dfm_normalizes_oriented_tool_axis_for_reach() -> None:
         ([0.0, 0.0, -1.0], {}, "positive Z"),
         ([1.0, 0.0], {}, "exactly X, Y, and Z"),
         ([1.0, 0.0, float("inf")], {}, "finite"),
-        (
-            [1.0, 0.0, 1.0],
-            {
-                "lateral_toolpath_points": [[1.0, 1.0], [2.0, 2.0]],
-                "tool_diameter": 2.0,
-                "holder_diameter": 4.0,
-                "tool_stickout": 5.0,
-            },
-            "currently requires",
-        ),
     ],
 )
 def test_audit_cnc_dfm_rejects_invalid_tool_axis(
@@ -902,6 +892,87 @@ def test_audit_cnc_dfm_reports_lateral_path_cutter_and_holder_collisions(
     assert result["state_revision"] == 21
     assert [item[0:2] for item in cylinders] == [(1.0, 5.0), (1.0, 5.0), (3.0, 11.0), (3.0, 11.0)]
     assert [item[0:3] for item in boxes] == [(10.0, 2.0, 5.0), (10.0, 6.0, 11.0)]
+
+
+def test_audit_cnc_dfm_orients_lateral_path_envelopes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cylinders: list[tuple[float, float, Any, Any]] = []
+    polygons: list[list[Any]] = []
+    extrusions: list[Any] = []
+
+    def make_cylinder(
+        radius: float,
+        height: float,
+        base: Any,
+        direction: Any,
+    ) -> FakeLateralEnvelope:
+        cylinders.append((radius, height, base, direction))
+        return FakeLateralEnvelope()
+
+    class FakeProfile:
+        def extrude(self, direction: Any) -> FakeLateralEnvelope:
+            extrusions.append(direction)
+            return FakeLateralEnvelope()
+
+    def make_polygon(points: list[Any]) -> list[Any]:
+        polygons.append(points)
+        return points
+
+    monkeypatch.setitem(
+        sys.modules,
+        "Part",
+        SimpleNamespace(
+            makeCylinder=make_cylinder,
+            makePolygon=make_polygon,
+            Face=lambda _wire: FakeProfile(),
+        ),
+    )
+
+    normalized = (1.0 / 5.0**0.5, 0.0, 2.0 / 5.0**0.5)
+    holder_height = 16.0 / normalized[2] - 5.0
+    result = audit_dfm(
+        None,
+        FakeLateralDocument(),
+        29,
+        {
+            "process": "cnc",
+            "object_names": ["ThinBox"],
+            "tool_diameter": 2.0,
+            "holder_diameter": 6.0,
+            "tool_stickout": 5.0,
+            "tool_axis": [1.0, 0.0, 2.0],
+            "lateral_toolpath_points": [[5.0, 5.0], [15.0, 5.0]],
+            "min_internal_corner_radius": 0.0,
+            "max_tool_reach": 0.0,
+        },
+    )
+
+    path_violations = [
+        item for item in result["violations"] if item["code"].startswith("TOOLPATH_")
+    ]
+    assert [item["component"] for item in path_violations] == ["cutter", "holder"]
+    assert all(
+        item["tool_axis"] == pytest.approx(list(normalized))
+        for item in path_violations
+    )
+    assert len(cylinders) == 4
+    assert all(
+        (direction.x, direction.y, direction.z) == pytest.approx(normalized)
+        for _radius, _height, _base, direction in cylinders
+    )
+    assert [height for _radius, height, _base, _direction in cylinders] == pytest.approx(
+        [5.0, 5.0, holder_height, holder_height]
+    )
+    assert len(polygons) == 2
+    assert [item.Length for item in extrusions] == pytest.approx(
+        [5.0, holder_height]
+    )
+    assert path_violations[0]["envelope_z_min"] < path_violations[0][
+        "envelope_z_max"
+    ]
+    assert result["rules"]["tool_axis"] == pytest.approx(list(normalized))
+    assert result["state_revision"] == 29
 
 
 @pytest.mark.parametrize(

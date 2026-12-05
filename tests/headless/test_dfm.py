@@ -425,3 +425,64 @@ def test_native_cnc_audit_reports_oriented_fixture_collision_read_only(
         "fixture_hash": fixture.Shape.hashCode(),
         "object_count": len(document.Objects),
     } == state_before
+
+
+def test_native_cnc_audit_reports_oriented_lateral_toolpath_collision_read_only(
+    dfm_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = dfm_session
+    body = document.addObject("PartDesign::Body", "OrientedPathBody")
+    stock = body.newObject("PartDesign::AdditiveBox", "OrientedPathStock")
+    stock.Length = 20.0
+    stock.Width = 20.0
+    stock.Height = 10.0
+    document.recompute()
+    pocket = body.newObject("PartDesign::SubtractiveBox", "OrientedPathPocket")
+    pocket.Length = 10.0
+    pocket.Width = 10.0
+    pocket.Height = 6.0
+    pocket.Placement.Base = App.Vector(5.0, 5.0, 4.0)
+    document.recompute()
+    revision = bridge.revisions.revision(document)
+    state_before = {
+        "hash": pocket.Shape.hashCode(),
+        "volume": pocket.Shape.Volume,
+        "object_count": len(document.Objects),
+    }
+
+    result = bridge.execute(
+        "audit_dfm",
+        {
+            "doc_name": document.Name,
+            "object_names": ["OrientedPathPocket"],
+            "process": "cnc",
+            "tool_diameter": 2.0,
+            "holder_diameter": 4.0,
+            "tool_stickout": 5.0,
+            "tool_axis": [0.2, 0.0, 1.0],
+            "lateral_toolpath_points": [[10.0, 10.0], [17.0, 10.0]],
+            "min_internal_corner_radius": 0.0,
+            "max_tool_reach": 0.0,
+        },
+    )
+
+    cutter = next(
+        item
+        for item in result["violations"]
+        if item["code"] == "TOOLPATH_CUTTER_COLLISION"
+    )
+    assert cutter["path_segment"] == 1
+    assert cutter["collision_object_name"] == "OrientedPathPocket"
+    assert cutter["collision_sub_elements"]
+    assert cutter["measured"] > 0.05
+    assert cutter["tool_axis"] == pytest.approx(
+        [0.2 / (1.04**0.5), 0.0, 1.0 / (1.04**0.5)]
+    )
+    assert result["rules"]["tool_axis"] == cutter["tool_axis"]
+    assert result["state_revision"] == revision
+    assert bridge.revisions.revision(document) == revision
+    assert {
+        "hash": pocket.Shape.hashCode(),
+        "volume": pocket.Shape.Volume,
+        "object_count": len(document.Objects),
+    } == state_before

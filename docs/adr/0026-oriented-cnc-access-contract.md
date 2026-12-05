@@ -58,3 +58,9 @@ changing the native floor classification.
   axis while preserving object count, shape hashes, and `state_revision`.
 - Unit, Ruff, native headless, append-only ADR, GUI smoke, and local E2E
   verification remain green without GitHub Actions.
+
+## Append-Only Log
+
+- 2026-12-05: Decision 4 is superseded by
+  [ADR-0027](0027-oriented-lateral-cnc-sweep-contract.md). Oriented lateral
+  paths are now permitted under the separate exact swept-solid contract.

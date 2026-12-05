@@ -169,8 +169,10 @@ The original Text-to-CAD workflow relies on an external Python script (`build123
   absolute-XY paths with cylindrical cutter and holder envelopes.
 * [x] Explicit arbitrary tool-axis center-line reach, obstruction, and
   stationary cutter/holder fixture-envelope screening.
-* [ ] CAM toolpath inference, tapered tool, stock-allowance, undercut,
-  multi-setup, and arbitrary-axis lateral sweep analysis.
+* [x] Exact straight-segment arbitrary-axis lateral cutter/holder sweep
+  screening for explicit axis-normal XY-projected paths.
+* [ ] CAM toolpath inference, tapered tool, stock-allowance, undercut, and
+  multi-setup analysis.
 
 ### Acceptance Criteria
 
