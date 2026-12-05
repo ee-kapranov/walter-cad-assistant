@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import importlib
 import importlib.util
 import json
 import os
 import re
+import shlex
+import shutil
+import subprocess
 import sys
 import tempfile
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -24,6 +32,8 @@ from walter_tools.sdk import (
 )
 
 _DEFAULT_ROOT = Path(__file__).resolve().parent
+_REGISTRY_SCHEMA_VERSION = 1
+_REGISTRY_LOCK_TIMEOUT_SECONDS = 5.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,13 +104,15 @@ class ToolLoader:
         candidate["usage_count"] = 0
         validate_registry_entry(candidate)
         validate_tool_source(source, filename=candidate["module"])
-        registry = self._load_registry()
-        if any(item["id"] == candidate["id"] for item in registry["tools"]):
+        existing_registry = self._load_registry()
+        if any(item["id"] == candidate["id"] for item in existing_registry["tools"]):
             raise WalterRpcError(
                 "INVALID_REQUEST",
                 f"Reusable tool {candidate['id']!r} already exists",
                 data={"tool_id": candidate["id"]},
             )
+        for field in ("source_sha256", "verified_at", "verified_freecad_version"):
+            candidate.pop(field, None)
         expected_module = (
             f"walter_tools.tools.{candidate['category']}.{candidate['id']}"
         )
@@ -140,8 +152,15 @@ class ToolLoader:
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary_path, path)
-            registry["tools"].append(candidate)
-            self._write_registry(registry)
+            with self._registry_transaction() as registry:
+                if any(item["id"] == candidate["id"] for item in registry["tools"]):
+                    raise WalterRpcError(
+                        "INVALID_REQUEST",
+                        f"Reusable tool {candidate['id']!r} already exists",
+                        data={"tool_id": candidate["id"]},
+                    )
+                registry["tools"].append(candidate)
+                self._write_registry(registry)
         except BaseException:
             temporary_path.unlink(missing_ok=True)
             if path.exists():
@@ -157,29 +176,9 @@ class ToolLoader:
     def promote_candidate(
         self,
         tool_id: str,
-        test_result: dict[str, Any],
+        _legacy_test_result: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Mark an untested candidate stable after verified headless evidence."""
-        if not isinstance(test_result, dict):
-            raise WalterRpcError(
-                "INVALID_REQUEST",
-                "Promotion test_result must be an object",
-            )
-        if test_result.get("passed") is not True:
-            raise WalterRpcError(
-                "INVALID_REQUEST",
-                "Promotion requires a passing FreeCAD headless test",
-                data={"test_result": test_result},
-            )
-        if test_result.get("tool_id") != tool_id:
-            raise WalterRpcError(
-                "INVALID_REQUEST",
-                "Promotion evidence tool_id does not match the candidate",
-                data={
-                    "expected_tool_id": tool_id,
-                    "actual_tool_id": test_result.get("tool_id"),
-                },
-            )
+        """Mark a candidate stable only after running its FreeCAD headless test."""
         registry = self._load_registry()
         entry = next((item for item in registry["tools"] if item["id"] == tool_id), None)
         if entry is None:
@@ -195,16 +194,6 @@ class ToolLoader:
                 data={"tool_id": tool_id, "test_status": entry["test_status"]},
             )
         expected_test_path = self.root / "tests" / f"test_{tool_id}.py"
-        reported_test_path = test_result.get("test_path")
-        if reported_test_path != str(expected_test_path):
-            raise WalterRpcError(
-                "INVALID_REQUEST",
-                "Promotion evidence must identify the candidate's headless test",
-                data={
-                    "expected_test_path": str(expected_test_path),
-                    "actual_test_path": reported_test_path,
-                },
-            )
         if not expected_test_path.is_file():
             raise WalterRpcError(
                 "INVALID_REQUEST",
@@ -215,22 +204,41 @@ class ToolLoader:
         source = source_path.read_text(encoding="utf-8")
         validate_tool_source(source, filename=str(source_path))
         source_hash = hashlib.sha256(source.encode("utf-8")).hexdigest()
-        if test_result.get("source_sha256") != source_hash:
-            raise WalterRpcError(
-                "INVALID_REQUEST",
-                "Promotion evidence does not match the current tool source",
-                data={
-                    "expected_source_sha256": source_hash,
-                    "actual_source_sha256": test_result.get("source_sha256"),
-                },
+        evidence = self._run_headless_test(expected_test_path, tool_id)
+        with self._registry_transaction() as current_registry:
+            current = next(
+                (item for item in current_registry["tools"] if item["id"] == tool_id),
+                None,
             )
-        entry["test_status"] = "passing"
-        self._write_registry(registry)
+            if current is None or current["test_status"] != "untested":
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    f"Reusable tool {tool_id!r} changed during promotion",
+                )
+            current_source = source_path.read_text(encoding="utf-8")
+            validate_tool_source(current_source, filename=str(source_path))
+            current_hash = hashlib.sha256(current_source.encode("utf-8")).hexdigest()
+            if current_hash != source_hash:
+                raise WalterRpcError(
+                    "TOOL_SOURCE_MISMATCH",
+                    "Reusable tool source changed during verification",
+                    data={
+                        "verified_source_sha256": source_hash,
+                        "current_source_sha256": current_hash,
+                    },
+                )
+            current["test_status"] = "passing"
+            current["source_sha256"] = source_hash
+            current["verified_at"] = datetime.now(UTC).isoformat()
+            current["verified_freecad_version"] = evidence["freecad_version"]
+            self._write_registry(current_registry)
         return {
             "tool_id": tool_id,
             "test_status": "passing",
             "source_sha256": source_hash,
             "test_path": str(expected_test_path),
+            "verified_at": current["verified_at"],
+            "verified_freecad_version": evidence["freecad_version"],
         }
 
     def run(
@@ -249,7 +257,8 @@ class ToolLoader:
                 f"Reusable tool {tool_id!r} was not found",
                 data={"tool_id": tool_id},
             )
-        if entry["test_status"] != "passing":
+        verifier_tool_id = os.environ.get("WALTER_PROMOTION_TEST_TOOL_ID")
+        if entry["test_status"] != "passing" and verifier_tool_id != tool_id:
             raise WalterRpcError(
                 "INVALID_REQUEST",
                 f"Reusable tool {tool_id!r} is not stable",
@@ -298,25 +307,28 @@ class ToolLoader:
             raise
 
     def rollback_usage(self, token: UsageToken) -> None:
-        registry = self._load_registry()
-        entries = registry["tools"]
-        matching = next((entry for entry in entries if entry["id"] == token.tool_id), None)
-        if matching is None:
-            raise WalterRpcError(
-                "INVALID_REQUEST",
-                f"Cannot restore usage counter for missing tool {token.tool_id!r}",
+        with self._registry_transaction() as registry:
+            entries = registry["tools"]
+            matching = next(
+                (entry for entry in entries if entry["id"] == token.tool_id),
+                None,
             )
-        if matching["usage_count"] != token.current_count:
-            raise WalterRpcError(
-                "INVALID_REQUEST",
-                f"Cannot safely restore usage counter for tool {token.tool_id!r}",
-                data={
-                    "expected_count": token.current_count,
-                    "actual_count": matching["usage_count"],
-                },
-            )
-        matching["usage_count"] = token.previous_count
-        self._write_registry(registry)
+            if matching is None:
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    f"Cannot restore usage counter for missing tool {token.tool_id!r}",
+                )
+            if matching["usage_count"] != token.current_count:
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    f"Cannot safely restore usage counter for tool {token.tool_id!r}",
+                    data={
+                        "expected_count": token.current_count,
+                        "actual_count": matching["usage_count"],
+                    },
+                )
+            matching["usage_count"] = token.previous_count
+            self._write_registry(registry)
 
     def _entries(self) -> dict[str, dict[str, Any]]:
         registry = self._load_registry()
@@ -348,6 +360,15 @@ class ToolLoader:
             raise WalterRpcError(
                 "INVALID_REQUEST",
                 "Reusable tool registry must contain a tools array",
+            )
+        if registry.get("schema_version") != _REGISTRY_SCHEMA_VERSION:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "Reusable tool registry schema_version is unsupported",
+                data={
+                    "expected_schema_version": _REGISTRY_SCHEMA_VERSION,
+                    "actual_schema_version": registry.get("schema_version"),
+                },
             )
         return registry
 
@@ -387,6 +408,18 @@ class ToolLoader:
                 f"Cannot read reusable tool module {entry['module']!r}",
             ) from exc
         validate_tool_source(source, filename=str(path))
+        current_hash = hashlib.sha256(source.encode("utf-8")).hexdigest()
+        expected_hash = entry.get("source_sha256")
+        if entry["test_status"] == "passing" and current_hash != expected_hash:
+            raise WalterRpcError(
+                "TOOL_SOURCE_MISMATCH",
+                f"Reusable tool {entry['id']!r} source no longer matches its verified hash",
+                data={
+                    "tool_id": entry["id"],
+                    "expected_source_sha256": expected_hash,
+                    "actual_source_sha256": current_hash,
+                },
+            )
         importlib.invalidate_caches()
         module_name = entry["module"]
         existing = sys.modules.get(module_name)
@@ -433,20 +466,24 @@ class ToolLoader:
         return module
 
     def _increment_usage(self, tool_id: str) -> UsageToken:
-        registry = self._load_registry()
-        entry = next(
-            (candidate for candidate in registry["tools"] if candidate["id"] == tool_id),
-            None,
-        )
-        if entry is None:
-            raise WalterRpcError(
-                "INVALID_REQUEST",
-                f"Reusable tool {tool_id!r} disappeared from the registry",
+        with self._registry_transaction() as registry:
+            entry = next(
+                (
+                    candidate
+                    for candidate in registry["tools"]
+                    if candidate["id"] == tool_id
+                ),
+                None,
             )
-        previous = int(entry["usage_count"])
-        entry["usage_count"] = previous + 1
-        self._write_registry(registry)
-        return UsageToken(tool_id, previous, previous + 1)
+            if entry is None:
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    f"Reusable tool {tool_id!r} disappeared from the registry",
+                )
+            previous = int(entry["usage_count"])
+            entry["usage_count"] = previous + 1
+            self._write_registry(registry)
+            return UsageToken(tool_id, previous, previous + 1)
 
     def _write_registry(self, registry: dict[str, Any]) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -465,4 +502,142 @@ class ToolLoader:
         except BaseException:
             Path(temporary_name).unlink(missing_ok=True)
             raise
+
+    @contextmanager
+    def _registry_transaction(self) -> Iterator[dict[str, Any]]:
+        self.root.mkdir(parents=True, exist_ok=True)
+        lock_path = self.root / ".registry.lock"
+        with lock_path.open("a+", encoding="utf-8") as lock:
+            deadline = time.monotonic() + _REGISTRY_LOCK_TIMEOUT_SECONDS
+            while True:
+                try:
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError as exc:
+                    if time.monotonic() >= deadline:
+                        raise WalterRpcError(
+                            "REGISTRY_LOCK_TIMEOUT",
+                            "Timed out waiting for the reusable tool registry lock",
+                            data={
+                                "lock_path": str(lock_path),
+                                "timeout_seconds": _REGISTRY_LOCK_TIMEOUT_SECONDS,
+                            },
+                        ) from exc
+                    time.sleep(0.01)
+            try:
+                yield self._load_registry()
+            finally:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+    def _run_headless_test(self, test_path: Path, tool_id: str) -> dict[str, Any]:
+        command = self._freecad_verifier_command(test_path, tool_id)
+        if command is None:
+            raise WalterRpcError(
+                "VERIFIER_UNAVAILABLE",
+                "No local FreeCAD headless verifier is available for promotion",
+            )
+        from walter_bridge.runtime import sanitize_launch_environment
+
+        try:
+            completed = subprocess.run(
+                command,
+                cwd=self.root.parent,
+                env=sanitize_launch_environment(os.environ),
+                capture_output=True,
+                text=True,
+                timeout=300,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise WalterRpcError(
+                "VERIFIER_UNAVAILABLE",
+                "FreeCAD headless promotion verification timed out",
+                data={"test_path": str(test_path), "timeout_seconds": 300},
+            ) from exc
+        marker = "WALTER_PROMOTION_VERIFIED="
+        if completed.returncode != 0:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "Reusable tool headless promotion test failed",
+                data={
+                    "test_path": str(test_path),
+                    "returncode": completed.returncode,
+                    "stdout": completed.stdout[-4000:],
+                    "stderr": completed.stderr[-4000:],
+                },
+            )
+        for line in reversed((completed.stdout + "\n" + completed.stderr).splitlines()):
+            if marker in line:
+                raw = line.split(marker, 1)[1]
+                try:
+                    evidence = json.loads(raw)
+                except json.JSONDecodeError as exc:
+                    raise WalterRpcError(
+                        "VERIFIER_UNAVAILABLE",
+                        "FreeCAD verifier returned malformed evidence",
+                        data={"marker": raw},
+                    ) from exc
+                version = evidence.get("freecad_version")
+                if not isinstance(version, str) or not version:
+                    break
+                return {"freecad_version": version}
+        raise WalterRpcError(
+            "VERIFIER_UNAVAILABLE",
+            "FreeCAD verifier did not report its version",
+            data={"test_path": str(test_path)},
+        )
+
+    def _freecad_verifier_command(
+        self,
+        test_path: Path,
+        tool_id: str,
+    ) -> list[str] | None:
+        repository_candidates = [
+            self.root.parent,
+            _DEFAULT_ROOT.parent,
+        ]
+        dependency_paths = [
+            str(path)
+            for candidate in repository_candidates
+            for path in (
+                candidate,
+                candidate / ".freecad-test-deps",
+                *candidate.glob(".venv/lib/python*/site-packages"),
+            )
+        ]
+        python_code = (
+            "import json,os,sys; "
+            f"sys.path[:0]={dependency_paths!r}; "
+            f"os.environ['WALTER_PROMOTION_TEST_TOOL_ID']={tool_id!r}; "
+            "import pytest,FreeCAD; "
+            "print('WALTER_PROMOTION_VERIFIED='+json.dumps("
+            "{'freecad_version': '.'.join(str(v) for v in FreeCAD.Version())}),"
+            "flush=True); "
+            f"result=pytest.main(['-q','-s',{str(test_path)!r}]); "
+            "raise SystemExit(result)"
+        )
+        configured = os.environ.get("WALTER_FREECAD_VERIFIER")
+        if configured:
+            command = shlex.split(configured)
+            return [*command, "-c", python_code] if command else None
+        for key in ("FREECAD_APPIMAGE", "APPIMAGE"):
+            appimage = os.environ.get(key)
+            if appimage and Path(appimage).is_file():
+                return [appimage, "-c", python_code]
+        for executable in ("freecadcmd", "FreeCADCmd"):
+            resolved = shutil.which(executable)
+            if resolved:
+                return [resolved, "-c", python_code]
+        flatpak = shutil.which("flatpak")
+        if flatpak:
+            return [
+                flatpak,
+                "run",
+                "--filesystem=host",
+                "--command=/app/bin/FreeCADCmd",
+                os.environ.get("FREECAD_FLATPAK_ID", "org.freecad.FreeCAD"),
+                "-c",
+                python_code,
+            ]
+        return None
 

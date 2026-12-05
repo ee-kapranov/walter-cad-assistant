@@ -6,10 +6,13 @@ import itertools
 import os
 import socket
 import threading
+import time
 from typing import Any
+from uuid import uuid4
 
 from walter_bridge.protocol import (
     MAX_FRAME_BYTES,
+    PROTOCOL_VERSION,
     ProtocolViolation,
     decode_message,
     request_message,
@@ -17,6 +20,7 @@ from walter_bridge.protocol import (
 
 _RETRY_SAFE_METHODS = {
     "walter.hello",
+    "walter.get_request_status",
     "get_workbench_capabilities",
     "inspect_document",
     "get_selection",
@@ -25,6 +29,32 @@ _RETRY_SAFE_METHODS = {
     "export_semantic_snapshot",
     "get_fem_capabilities",
     "search_reusable_tools",
+}
+_MUTATING_METHODS = {
+    "create_box",
+    "resize_box",
+    "create_body",
+    "create_varset",
+    "set_parameter",
+    "create_sketch",
+    "add_sketch_geometry_and_constraints",
+    "add_datum_plane",
+    "add_pad",
+    "add_pocket",
+    "add_revolution",
+    "add_pattern",
+    "add_dressup",
+    "add_countersunk_hole_pattern",
+    "create_assembly",
+    "add_assembly_component",
+    "add_assembly_joint",
+    "add_sheetmetal_base_wall",
+    "add_sheetmetal_bend",
+    "unfold_sheetmetal",
+    "execute_freecad_python",
+    "run_fem_analysis",
+    "create_techdraw_page",
+    "run_reusable_tool",
 }
 
 
@@ -67,12 +97,14 @@ class WalterClient:
         self._ids = itertools.count(1)
         self._lock = threading.Lock()
         self._buffer = b""
+        self.bridge_instance_id: str | None = None
 
     def close(self) -> None:
         with self._lock:
             self._close_unlocked()
 
     def _close_unlocked(self) -> None:
+        self.bridge_instance_id = None
         if self._socket is not None:
             try:
                 self._socket.close()
@@ -85,7 +117,19 @@ class WalterClient:
         sock.settimeout(self.timeout)
         self._socket = sock
         self._buffer = b""
-        self._exchange_unlocked("walter.hello", {})
+        hello = self._exchange_unlocked("walter.hello", {})
+        actual = hello.get("protocol_version")
+        if actual != PROTOCOL_VERSION:
+            self._close_unlocked()
+            raise WalterClientError(
+                "W.A.L.T.E.R. bridge protocol version is incompatible",
+                error_code="PROTOCOL_VERSION_MISMATCH",
+                data={
+                    "expected_protocol_version": PROTOCOL_VERSION,
+                    "actual_protocol_version": actual,
+                },
+            )
+        self.bridge_instance_id = str(hello.get("bridge_instance_id") or "")
 
     def call(
         self,
@@ -96,6 +140,15 @@ class WalterClient:
     ) -> dict[str, Any]:
         if timeout is not None and (timeout <= 0 or timeout > 60):
             raise ValueError("timeout must be greater than zero and at most 60 seconds")
+        request_params = dict(params or {})
+        request_id = None
+        effective_timeout = timeout if timeout is not None else self.timeout
+        if method in _MUTATING_METHODS:
+            request_id = str(uuid4())
+            request_params["request_id"] = request_id
+            request_params["deadline_ms"] = int(
+                (time.time() + effective_timeout) * 1000
+            )
         with self._lock:
             if self._socket is None:
                 try:
@@ -113,7 +166,7 @@ class WalterClient:
                     previous_socket_timeout = get_timeout()
                 self._socket.settimeout(timeout)
             try:
-                return self._exchange_unlocked(method, params or {})
+                return self._exchange_unlocked(method, request_params)
             except (ConnectionError, TimeoutError, OSError) as exc:
                 self._close_unlocked()
                 if method not in _RETRY_SAFE_METHODS:
@@ -122,19 +175,27 @@ class WalterClient:
                             "W.A.L.T.E.R. request timed out after it was sent; the "
                             "operation outcome is uncertain and was not retried.",
                             error_code="TIMEOUT_EXCEEDED",
-                            data={"method": method, "request_outcome": "unknown"},
+                            data={
+                                "method": method,
+                                "request_outcome": "unknown",
+                                "request_id": request_id,
+                            },
                         ) from exc
                     raise WalterClientError(
                         "W.A.L.T.E.R. connection failed after the request was sent; "
                         "the operation outcome is uncertain and was not retried.",
                         error_code="BRIDGE_UNAVAILABLE",
-                        data={"method": method, "request_outcome": "unknown"},
+                        data={
+                            "method": method,
+                            "request_outcome": "unknown",
+                            "request_id": request_id,
+                        },
                     ) from exc
                 try:
                     self._connect_unlocked()
                     if timeout is not None and self._socket is not None:
                         self._socket.settimeout(timeout)
-                    return self._exchange_unlocked(method, params or {})
+                    return self._exchange_unlocked(method, request_params)
                 except (ConnectionError, TimeoutError, OSError) as reconnect_exc:
                     self._close_unlocked()
                     raise WalterClientError(

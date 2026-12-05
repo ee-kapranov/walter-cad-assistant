@@ -121,6 +121,9 @@
       ],
       "usage_count": 0,
       "test_status": "passing",
+      "source_sha256": "e8fcedfbcaea025925acb249392bed05392ccbe5d55715240ae5dc690e6c222f",
+      "verified_at": "2026-12-05T13:00:00+00:00",
+      "verified_freecad_version": "1.1.1",
       "module": "walter_tools.tools.modeling.cantilever_snap_fit",
       "entrypoint": "run"
     },
@@ -218,6 +221,9 @@
       ],
       "usage_count": 0,
       "test_status": "passing",
+      "source_sha256": "747fc2b9e3f32d85856b9990ae8cb800cfb0a3e879058f42ece22ce42f6594a4",
+      "verified_at": "2026-12-05T13:00:00+00:00",
+      "verified_freecad_version": "1.1.1",
       "module": "walter_tools.tools.modeling.bolt_pattern_holes",
       "entrypoint": "run"
     },
@@ -260,6 +266,9 @@
       "native_objects_created": [],
       "usage_count": 0,
       "test_status": "passing",
+      "source_sha256": "67d95a11b31dec3690f9dd0919fea846222683c38af9a702045e660d35748a82",
+      "verified_at": "2026-12-05T13:00:00+00:00",
+      "verified_freecad_version": "1.1.1",
       "module": "walter_tools.tools.analysis.wall_thickness_analyzer",
       "entrypoint": "run"
     },
@@ -298,6 +307,9 @@
       "native_objects_created": [],
       "usage_count": 0,
       "test_status": "passing",
+      "source_sha256": "d062802fc69ce6739666e90b12198dedc31e6def67d2c395e3f942bfe7ffa2b3",
+      "verified_at": "2026-12-05T13:00:00+00:00",
+      "verified_freecad_version": "1.1.1",
       "module": "walter_tools.tools.analysis.assembly_clearance_matrix",
       "entrypoint": "run"
     },
@@ -358,6 +370,9 @@
       ],
       "usage_count": 0,
       "test_status": "passing",
+      "source_sha256": "299d801ce56f4d3083cb6c36ab6683ff5f0dfb6a566affee6c8c3d2f93c6630e",
+      "verified_at": "2026-12-05T13:00:00+00:00",
+      "verified_freecad_version": "1.1.1",
       "module": "walter_tools.tools.modeling.enclosure_lip_and_groove",
       "entrypoint": "run"
     },
@@ -404,6 +419,9 @@
       "native_objects_created": [],
       "usage_count": 0,
       "test_status": "passing",
+      "source_sha256": "09b633c940e9047486116742d9b79b8ccef7dab632776ffe413fd266e3dfae43",
+      "verified_at": "2026-12-05T13:00:00+00:00",
+      "verified_freecad_version": "1.1.1",
       "module": "walter_tools.tools.export.verified_dxf_sheet_export",
       "entrypoint": "run"
     }

@@ -14,8 +14,15 @@ server = MCPServer(
     "W.A.L.T.E.R.",
     version="0.1.0",
     instructions=(
-        "Use live FreeCAD inspections before writes. Every mutation must pass the latest "
-        "state_revision as expected_revision and must never assume an internal model cache."
+        "W.A.L.T.E.R. is the only interface for work on the active FreeCAD model. "
+        "Use bridge_hello and inspect_document before every write, then pass the latest "
+        "state_revision as expected_revision. Never read, unzip, parse, edit, save, "
+        "reload, restart, or replace a .FCStd file directly, and never run shell, Python, "
+        "FreeCAD CLI, or other external programs to inspect or mutate the active model. "
+        "Use the live MCP tools instead; if a typed tool is missing, use "
+        "search_reusable_tools and execute_freecad_python through W.A.L.T.E.R. "
+        "If the bridge is unavailable or the document is in edit mode, stop and tell "
+        "the engineer to start the W.A.L.T.E.R. bridge or finish the FreeCAD task panel."
     ),
 )
 client = WalterClient()
@@ -23,6 +30,28 @@ client = WalterClient()
 
 class _StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class BridgeHelloResponse(_StrictModel):
+    protocol_version: str
+    bridge_instance_id: str = ""
+    bridge_version: str
+    freecad_version: list[str]
+    process_id: int
+    supported_methods: list[str]
+    active_documents: list[str]
+    active_document: str | None
+    state_revision: int = Field(ge=0)
+
+
+class RequestStatusResponse(_StrictModel):
+    request_id: str = Field(min_length=1)
+    status: Literal["queued", "running", "committed", "aborted", "expired", "unknown"]
+    bridge_instance_id: str
+    method: str | None = None
+    deadline_ms: int | None = Field(default=None, gt=0)
+    state_revision: int | None = Field(default=None, ge=0)
+    error_code: str | None = None
 
 
 class ParameterInput(_StrictModel):
@@ -200,9 +229,17 @@ def _params(**kwargs: Any) -> dict[str, Any]:
 
 
 @server.tool()
-def bridge_hello() -> dict[str, Any]:
+def bridge_hello() -> BridgeHelloResponse:
     """Check W.A.L.T.E.R. connectivity, protocol compatibility, and active document state."""
-    return client.call("walter.hello")
+    return BridgeHelloResponse.model_validate(client.call("walter.hello"))
+
+
+@server.tool()
+def get_request_status(request_id: Annotated[str, Field(min_length=1)]) -> RequestStatusResponse:
+    """Return the authoritative bridge journal state for one mutating request."""
+    return RequestStatusResponse.model_validate(
+        client.call("walter.get_request_status", {"request_id": request_id})
+    )
 
 
 @server.tool()
@@ -991,6 +1028,7 @@ def add_assembly_joint(
         Field(min_length=2, max_length=2),
     ],
     expected_revision: Annotated[int, Field(ge=0)],
+    solve_assembly: bool = True,
     object_name: str = "Joint",
     label: str = "WALTER Joint",
     doc_name: str | None = None,
@@ -1003,6 +1041,7 @@ def add_assembly_joint(
             assembly_name=assembly_name,
             joint_type=joint_type,
             references=references,
+            solve_assembly=solve_assembly,
             object_name=object_name,
             label=label,
             doc_name=doc_name,
@@ -1154,6 +1193,15 @@ def run_reusable_tool(
             doc_name=doc_name,
         ),
     )
+
+
+for registered_tool in server._tool_manager._tools.values():
+    registered_tool.fn_metadata.arg_model.model_config = ConfigDict(
+        extra="forbid",
+        arbitrary_types_allowed=True,
+    )
+    registered_tool.fn_metadata.arg_model.model_rebuild(force=True)
+    registered_tool.parameters["additionalProperties"] = False
 
 
 def main() -> None:

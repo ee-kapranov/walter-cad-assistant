@@ -26,13 +26,15 @@ _EDGE_NAME = re.compile(r"^Edge([1-9][0-9]*)$")
 _SUB_ELEMENT_NAMES = {"Edge": _EDGE_NAME, "Face": _FACE_NAME}
 
 
-@dataclass(frozen=True)
+@dataclass
 class _DressupInsertion:
     structural_base: Any
     final_tip: Any
     first_dressup: Any
     dressups: tuple[Any, ...]
     sub_elements: tuple[str, ...]
+    inserted_objects: list[Any]
+    last_structural_feature: Any
 
 
 def _name(params: dict[str, Any], key: str, default: str | None = None) -> str:
@@ -136,6 +138,22 @@ def _assert_single_solid(document: Any, body: Any) -> None:
                 "body_name": body.Name,
                 "tip_name": getattr(tip, "Name", None),
                 "tip_solid_count": len(tip_solids),
+            },
+        )
+
+
+def _assert_feature_single_solid(feature: Any) -> None:
+    feature.recompute()
+    shape = getattr(feature, "Shape", None)
+    solids = list(getattr(shape, "Solids", [])) if shape is not None else []
+    if len(solids) != 1 or shape is None or not shape.isValid():
+        raise WalterRpcError(
+            "RECOMPUTE_FAILED",
+            f"Inserted feature {feature.Name!r} must produce one valid solid",
+            data={
+                "object_name": feature.Name,
+                "solid_count": len(solids),
+                "valid": bool(shape.isValid()) if shape is not None else False,
             },
         )
 
@@ -324,15 +342,33 @@ def _dressup_insertion(document: Any, body: Any) -> _DressupInsertion | None:
             f"Body {body.Name!r} has an invalid dress-up tail",
             data={"body_name": body.Name},
         )
+    dressups[-1].Base = (first_base, [])
     body.Tip = first_base
-    document.recompute()
     return _DressupInsertion(
         structural_base=first_base,
         final_tip=tip,
         first_dressup=dressups[-1],
         dressups=tuple(reversed(dressups)),
         sub_elements=first_sub_elements,
+        inserted_objects=[],
+        last_structural_feature=first_base,
     )
+
+
+def _new_body_object(
+    document: Any,
+    body: Any,
+    type_id: str,
+    object_name: str,
+    insertion: _DressupInsertion | None = None,
+) -> Any:
+    if insertion is None:
+        return body.newObject(type_id, object_name)
+    obj = body.newObject(type_id, object_name)
+    insertion.inserted_objects.append(obj)
+    if type_id != "Sketcher::SketchObject":
+        insertion.last_structural_feature = obj
+    return obj
 
 
 def _reject_dressup_dependency(
@@ -458,6 +494,12 @@ def _finish_dressup_insertion(
         insertion.sub_elements,
     )
     insertion.first_dressup.Base = (inserted_feature, mapped)
+    current_group = list(body.Group)
+    inserted_ids = {obj.Name for obj in insertion.inserted_objects}
+    reordered = [obj for obj in current_group if obj.Name not in inserted_ids]
+    target_index = reordered.index(insertion.structural_base) + 1
+    reordered[target_index:target_index] = insertion.inserted_objects
+    body.setObjects(reordered)
     body.Tip = insertion.final_tip
     document.recompute()
     _assert_single_solid(document, body)
@@ -801,7 +843,7 @@ def _add_feature(document: Any, params: dict[str, Any], type_id: str) -> dict[st
         raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} already exists")
     insertion = _dressup_insertion(document, body)
     _reject_dressup_dependency(sketch, insertion, role="Sketch")
-    feature = body.newObject(type_id, object_name)
+    feature = _new_body_object(document, body, type_id, object_name, insertion)
     feature.Label = _label(params, object_name)
     feature.Profile = sketch
     if "length" in params:
@@ -812,9 +854,12 @@ def _add_feature(document: Any, params: dict[str, Any], type_id: str) -> dict[st
         feature.Length = 1.0
     if "length_expression" in params:
         _set_expression(feature, "Length", params["length_expression"])
-    body.Tip = feature
-    document.recompute()
-    _assert_single_solid(document, body)
+    if insertion is None:
+        body.Tip = feature
+        document.recompute()
+        _assert_single_solid(document, body)
+    else:
+        _assert_feature_single_solid(feature)
     dressup_insertion = _finish_dressup_insertion(document, body, feature, insertion)
     return _result(
         feature,
@@ -862,7 +907,13 @@ def add_revolution(document: Any, params: dict[str, Any]) -> dict[str, Any]:
         )
     insertion = _dressup_insertion(document, body)
     _reject_dressup_dependency(sketch, insertion, role="Sketch")
-    revolution = body.newObject("PartDesign::Revolution", object_name)
+    revolution = _new_body_object(
+        document,
+        body,
+        "PartDesign::Revolution",
+        object_name,
+        insertion,
+    )
     revolution.Label = _label(params, object_name)
     revolution.Profile = sketch
     revolution.ReferenceAxis = (sketch, [axis_name])
@@ -877,9 +928,12 @@ def add_revolution(document: Any, params: dict[str, Any]) -> dict[str, Any]:
         revolution.Angle = 360.0
     if "angle_expression" in params:
         _set_expression(revolution, "Angle", params["angle_expression"])
-    body.Tip = revolution
-    document.recompute()
-    _assert_single_solid(document, body)
+    if insertion is None:
+        body.Tip = revolution
+        document.recompute()
+        _assert_single_solid(document, body)
+    else:
+        _assert_feature_single_solid(revolution)
     dressup_insertion = _finish_dressup_insertion(document, body, revolution, insertion)
     return _result(
         revolution,
@@ -914,7 +968,7 @@ def add_pattern(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     type_id = (
         "PartDesign::LinearPattern" if pattern_type == "linear" else "PartDesign::PolarPattern"
     )
-    pattern = body.newObject(type_id, object_name)
+    pattern = _new_body_object(document, body, type_id, object_name, insertion)
     pattern.Label = _label(params, object_name)
     pattern.Originals = [original]
     pattern.Occurrences = occurrences
@@ -941,9 +995,12 @@ def add_pattern(document: Any, params: dict[str, Any]) -> dict[str, Any]:
             pattern.Angle = 360.0
         if "angle_expression" in params:
             _set_expression(pattern, "Angle", params["angle_expression"])
-    body.Tip = pattern
-    document.recompute()
-    _assert_single_solid(document, body)
+    if insertion is None:
+        body.Tip = pattern
+        document.recompute()
+        _assert_single_solid(document, body)
+    else:
+        _assert_feature_single_solid(pattern)
     dressup_insertion = _finish_dressup_insertion(document, body, pattern, insertion)
     return _result(
         pattern,
@@ -1038,13 +1095,20 @@ def _create_circle_sketch(
     centers: list[Any],
     diameter: float,
     diameter_expression: str | None,
+    insertion: _DressupInsertion | None = None,
 ) -> Any:
     import Part
     from Sketcher import Constraint
 
     if document.getObject(object_name) is not None:
         raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} already exists")
-    sketch = body.newObject("Sketcher::SketchObject", object_name)
+    sketch = _new_body_object(
+        document,
+        body,
+        "Sketcher::SketchObject",
+        object_name,
+        insertion,
+    )
     sketch.Label = object_name
     sketch.AttachmentSupport = (support, sub_elements)
     sketch.MapMode = "FlatFace"
@@ -1089,7 +1153,10 @@ def _create_circle_sketch(
                 f"Constraints[{diameter_constraint}]",
                 diameter_expression,
             )
-    document.recompute()
+    if insertion is None:
+        document.recompute()
+    else:
+        sketch.recompute()
     diagnostics = _sketch_diagnostics(sketch)
     if not diagnostics["solver_ok"] or not diagnostics["fully_constrained"]:
         raise WalterRpcError(
@@ -1108,18 +1175,28 @@ def _countersink_pocket(
     object_name: str,
     length: float,
     length_expression: str | None,
+    insertion: _DressupInsertion | None = None,
 ) -> Any:
     if document.getObject(object_name) is not None:
         raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} already exists")
-    pocket = body.newObject("PartDesign::Pocket", object_name)
+    pocket = _new_body_object(
+        document,
+        body,
+        "PartDesign::Pocket",
+        object_name,
+        insertion,
+    )
     pocket.Label = object_name
     pocket.Profile = sketch
     pocket.Length = length
     if length_expression is not None:
         _set_expression(pocket, "Length", length_expression)
-    body.Tip = pocket
-    document.recompute()
-    _assert_single_solid(document, body)
+    if insertion is None:
+        body.Tip = pocket
+        document.recompute()
+        _assert_single_solid(document, body)
+    else:
+        _assert_feature_single_solid(pocket)
     return pocket
 
 
@@ -1169,6 +1246,7 @@ def add_countersunk_hole_pattern(
         centers=centers,
         diameter=hole_diameter,
         diameter_expression=params.get("hole_diameter_expression"),
+        insertion=insertion,
     )
     through_pocket = _countersink_pocket(
         document,
@@ -1177,6 +1255,7 @@ def add_countersunk_hole_pattern(
         object_name=f"{prefix}Holes",
         length=hole_depth,
         length_expression=params.get("hole_depth_expression"),
+        insertion=insertion,
     )
     countersink_sketch = _create_circle_sketch(
         document,
@@ -1187,6 +1266,7 @@ def add_countersunk_hole_pattern(
         centers=centers,
         diameter=countersink_diameter,
         diameter_expression=params.get("countersink_diameter_expression"),
+        insertion=insertion,
     )
     countersink_pocket = _countersink_pocket(
         document,
@@ -1195,6 +1275,7 @@ def add_countersunk_hole_pattern(
         object_name=f"{prefix}Countersinks",
         length=countersink_depth,
         length_expression=params.get("countersink_depth_expression"),
+        insertion=insertion,
     )
     dressup_insertion = _finish_dressup_insertion(
         document,

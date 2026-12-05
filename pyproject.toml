@@ -27,7 +27,7 @@ include = ["walter_bridge*", "walter_mcp*", "walter_tools*"]
 
 [tool.pytest.ini_options]
 addopts = "-ra"
-testpaths = ["tests"]
+testpaths = ["tests", "walter_tools/tests"]
 
 [tool.ruff]
 line-length = 100

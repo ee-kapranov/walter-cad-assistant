@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shutil
@@ -132,7 +131,7 @@ def run_smoke() -> None:
     try:
         shutil.copytree(ROOT / "walter_tools", temporary_root, dirs_exist_ok=True)
         session_one = ToolLoader(temporary_root)
-        registered = session_one.register_candidate(_candidate_entry(), _candidate_source())
+        session_one.register_candidate(_candidate_entry(), _candidate_source())
         if session_one.search("native_test_boss")["count"] != 0:
             raise AssertionError("Untested candidate leaked into stable discovery")
         test_path = temporary_root / "tests" / "test_native_test_boss.py"
@@ -140,15 +139,7 @@ def run_smoke() -> None:
             "def test_native_test_boss_is_promotable():\n    assert True\n",
             encoding="utf-8",
         )
-        evidence = {
-            "tool_id": "native_test_boss",
-            "passed": True,
-            "test_path": str(test_path),
-            "source_sha256": hashlib.sha256(
-                Path(registered["source_path"]).read_bytes()
-            ).hexdigest(),
-        }
-        session_one.promote_candidate("native_test_boss", evidence)
+        session_one.promote_candidate("native_test_boss")
 
         if DOCUMENT_NAME in App.listDocuments():
             App.closeDocument(DOCUMENT_NAME)

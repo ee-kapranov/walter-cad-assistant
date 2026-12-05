@@ -51,14 +51,19 @@ class WalterRequestHandler(socketserver.StreamRequestHandler):
             try:
                 request = decode_request(frame)
                 request_id = request.request_id
-                future = self.server.dispatcher.submit(request.method, request.params)
-                try:
-                    result = future.result(timeout=DISPATCH_TIMEOUT_SECONDS)
-                except TimeoutError as exc:
-                    raise WalterRpcError(
-                        "TIMEOUT_EXCEEDED",
-                        f"Main-thread dispatch exceeded {DISPATCH_TIMEOUT_SECONDS:g} seconds",
-                    ) from exc
+                if request.method == "walter.get_request_status":
+                    result = self.server.dispatcher.get_request_status(
+                        request.params.get("request_id")
+                    )
+                else:
+                    future = self.server.dispatcher.submit(request.method, request.params)
+                    try:
+                        result = future.result(timeout=DISPATCH_TIMEOUT_SECONDS)
+                    except TimeoutError as exc:
+                        raise WalterRpcError(
+                            "TIMEOUT_EXCEEDED",
+                            f"Main-thread dispatch exceeded {DISPATCH_TIMEOUT_SECONDS:g} seconds",
+                        ) from exc
                 self._write(result_message(request.request_id, result))
             except ProtocolViolation as exc:
                 self._write(
@@ -165,6 +170,14 @@ class WalterBridgeServer:
         self._thread = None
         self.dispatcher.stop()
 
+    def status(self) -> dict[str, Any]:
+        return {
+            "running": self.running,
+            "host": self.host,
+            "port": self.bound_port,
+            "recent_transactions": self.dispatcher.recent_transactions,
+        }
+
 
 def environment_port() -> int:
     import os
@@ -182,14 +195,19 @@ def environment_port() -> int:
 _active_server: WalterBridgeServer | None = None
 
 
-def start_bridge(app: Any, gui: Any | None = None) -> WalterBridgeServer:
+def start_bridge(
+    app: Any,
+    gui: Any | None = None,
+    *,
+    port: int | None = None,
+) -> WalterBridgeServer:
     """Start the process singleton from FreeCAD's Qt main thread."""
     global _active_server
     if _active_server is not None and _active_server.running:
         return _active_server
     _active_server = WalterBridgeServer(
         BridgeDispatcher(app, gui),
-        port=environment_port(),
+        port=environment_port() if port is None else port,
     )
     _active_server.start()
     return _active_server
@@ -201,3 +219,7 @@ def stop_bridge() -> None:
     if _active_server is not None:
         _active_server.stop()
         _active_server = None
+
+
+def active_bridge() -> WalterBridgeServer | None:
+    return _active_server if _active_server is not None and _active_server.running else None

@@ -82,3 +82,143 @@ def test_unverified_sheetmetal_rejects_before_document_mutation(
 
     assert rejected.value.error_code == "WORKBENCH_UNAVAILABLE"
     assert rejected.value.data["capability"] == capability
+
+
+def test_assembly_joint_invokes_solver_and_reports_placement_delta(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    placements = []
+
+    def placement(x: float) -> Any:
+        value = SimpleNamespace(
+            Base=SimpleNamespace(x=x, y=0.0, z=0.0),
+            Rotation=SimpleNamespace(Q=(0.0, 0.0, 0.0, 1.0)),
+        )
+        placements.append(value)
+        return value
+
+    first_link = SimpleNamespace(
+        Name="FirstLink",
+        Label="First",
+        TypeId="App::Link",
+        LinkedObject=object(),
+        Placement=placement(10.0),
+    )
+    second_link = SimpleNamespace(
+        Name="SecondLink",
+        Label="Second",
+        TypeId="App::Link",
+        LinkedObject=object(),
+        Placement=placement(30.0),
+    )
+
+    joint = SimpleNamespace(Name="Joint", Label="Joint")
+
+    class JointGroup:
+        TypeId = "Assembly::JointGroup"
+        Name = "Joints"
+
+        def newObject(self, _type_id: str, name: str) -> Any:
+            joint.Name = name
+            return joint
+
+    def solve(_redo: bool) -> int:
+        first_link.Placement = placement(0.0)
+        second_link.Placement = placement(5.0)
+        return 0
+
+    group = JointGroup()
+    assembly = SimpleNamespace(
+        Name="Assembly",
+        TypeId="Assembly::AssemblyObject",
+        OutList=[group, first_link, second_link],
+        solve=solve,
+        isDerivedFrom=lambda type_id: type_id == "Assembly::AssemblyObject",
+    )
+    document = SimpleNamespace(
+        getObject=lambda name: {
+            "Assembly": assembly,
+            "FirstLink": first_link,
+            "SecondLink": second_link,
+        }.get(name),
+        recompute=lambda: None,
+    )
+    monkeypatch.setattr(
+        workbenches,
+        "_require_assembly",
+        lambda: SimpleNamespace(Joint=lambda _joint, _kind: None),
+    )
+    monkeypatch.setattr(
+        workbenches,
+        "object_summary",
+        lambda obj, **_kwargs: {"Name": obj.Name},
+    )
+
+    result = workbenches.add_assembly_joint(
+        document,
+        {
+            "assembly_name": "Assembly",
+            "joint_type": "Fixed",
+            "references": [
+                {"object_name": "FirstLink"},
+                {"object_name": "SecondLink"},
+            ],
+        },
+    )
+
+    assert result["solver_invoked"] is True
+    assert result["solver"]["solved"] is True
+    assert result["placement_delta"]["FirstLink"]["translation"] == [-10.0, 0.0, 0.0]
+    assert result["placement_delta"]["SecondLink"]["translation"] == [-25.0, 0.0, 0.0]
+
+
+def test_assembly_joint_can_skip_solver(monkeypatch: pytest.MonkeyPatch) -> None:
+    joint = SimpleNamespace(Name="Joint", Label="Joint")
+    group = SimpleNamespace(
+        TypeId="Assembly::JointGroup",
+        Name="Joints",
+        newObject=lambda *_args: joint,
+    )
+    link = SimpleNamespace(
+        Name="Link",
+        Label="Link",
+        TypeId="App::Link",
+        LinkedObject=object(),
+        Placement=SimpleNamespace(
+            Base=SimpleNamespace(x=0.0, y=0.0, z=0.0),
+            Rotation=SimpleNamespace(Q=(0.0, 0.0, 0.0, 1.0)),
+        ),
+    )
+    assembly = SimpleNamespace(
+        Name="Assembly",
+        OutList=[group, link],
+        isDerivedFrom=lambda _type: True,
+    )
+    document = SimpleNamespace(
+        getObject=lambda name: {
+            "Assembly": assembly,
+            "Link": link,
+        }.get(name)
+    )
+    monkeypatch.setattr(
+        workbenches,
+        "_require_assembly",
+        lambda: SimpleNamespace(Joint=lambda *_args: None),
+    )
+    monkeypatch.setattr(
+        workbenches,
+        "object_summary",
+        lambda obj, **_kwargs: {"Name": obj.Name},
+    )
+
+    result = workbenches.add_assembly_joint(
+        document,
+        {
+            "assembly_name": "Assembly",
+            "joint_type": "Fixed",
+            "references": [{"object_name": "Link"}, {"object_name": "Link"}],
+            "solve_assembly": False,
+        },
+    )
+    assert result["solver_invoked"] is False
+    assert result["solver"]["requested"] is False

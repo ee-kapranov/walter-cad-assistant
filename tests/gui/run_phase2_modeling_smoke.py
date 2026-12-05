@@ -18,6 +18,7 @@ import FreeCADGui as Gui  # noqa: E402
 from PySide import QtCore, QtWidgets  # noqa: E402
 
 from walter_bridge.dispatcher import BridgeDispatcher  # noqa: E402
+from walter_bridge.observer import capture_console  # noqa: E402
 from walter_bridge.server import WalterBridgeServer  # noqa: E402
 from walter_mcp.client import WalterClient, WalterClientError  # noqa: E402
 
@@ -314,17 +315,28 @@ def run_smoke() -> None:
                 "constraints": boss_constraints(),
             },
         )
-        inserted, revision = write(
-            client,
-            revision,
-            "add_pad",
-            {
-                "body_name": "Body",
-                "sketch_name": "BossSketch",
-                "object_name": "BossPad",
-                "length": 2,
-            },
-        )
+        with capture_console(App) as insertion_console:
+            inserted, revision = write(
+                client,
+                revision,
+                "add_pad",
+                {
+                    "body_name": "Body",
+                    "sketch_name": "BossSketch",
+                    "object_name": "BossPad",
+                    "length": 2,
+                },
+            )
+        invalid_link_messages = [
+            entry["message"]
+            for entry in insertion_console.entries
+            if "invalid edge link" in entry["message"].casefold()
+            or "missing element reference" in entry["message"].casefold()
+        ]
+        if invalid_link_messages:
+            raise AssertionError(
+                f"Dress-up insertion emitted transient link warnings: {invalid_link_messages}"
+            )
         if (
             document.Body.Tip is not document.CornerFillet
             or document.CornerFillet.Base[0] is not document.BossPad
@@ -595,6 +607,7 @@ def run_smoke() -> None:
                         "assembly_name": "Assembly",
                         "object_name": object_name,
                         "joint_type": joint_type,
+                        "solve_assembly": False,
                         "references": [
                             {"object_name": "BracketLink"},
                             {"object_name": "SecondLink"},

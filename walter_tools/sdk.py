@@ -105,6 +105,7 @@ _REQUIRED_ENTRY_KEYS = {
     "module",
     "entrypoint",
 }
+_SOURCE_HASH = re.compile(r"^[0-9a-f]{64}$")
 _CATEGORIES = {"modeling", "analysis", "dfm", "export", "inspection"}
 _SCHEMA_TYPES = {"object", "array", "string", "number", "integer", "boolean"}
 _SCHEMA_KEYS = {
@@ -263,6 +264,20 @@ def validate_registry_entry(entry: Any) -> None:
             "INVALID_REQUEST",
             f"Tool {identifier!r} has invalid test_status",
         )
+    if entry["test_status"] == "passing":
+        if not isinstance(entry.get("source_sha256"), str) or not _SOURCE_HASH.fullmatch(
+            entry["source_sha256"]
+        ):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Passing tool {identifier!r} requires a valid source_sha256",
+            )
+        for field in ("verified_at", "verified_freecad_version"):
+            if not isinstance(entry.get(field), str) or not entry[field]:
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    f"Passing tool {identifier!r} requires {field}",
+                )
     for field in ("parameters", "returns"):
         schema = entry[field]
         _validate_json_schema(schema, f"{identifier}.{field}")

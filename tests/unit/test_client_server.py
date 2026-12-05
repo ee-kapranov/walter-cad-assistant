@@ -217,15 +217,62 @@ def test_client_does_not_retry_uncertain_mutation(
     assert exc_info.value.data == {
         "method": "create_box",
         "request_outcome": "unknown",
+        "request_id": exc_info.value.data["request_id"],
     }
     assert attempts == 1
+    assert exc_info.value.data["request_id"]
+
+
+def test_client_marks_mutations_with_deadline_and_request_id(
+    bridge_server: WalterBridgeServer,
+) -> None:
+    client = WalterClient(port=bridge_server.bound_port, timeout=5.0)
+    try:
+        result = client.call("create_box", {"expected_revision": 3})
+    finally:
+        client.close()
+    assert result["params"]["expected_revision"] == 3
+    assert result["params"]["request_id"]
+    assert result["params"]["deadline_ms"] > 0
+
+
+def test_client_rejects_protocol_version_mismatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = WalterClient()
+    class FakeSocket:
+        def settimeout(self, _timeout: float) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(
+        "walter_mcp.client.socket.create_connection",
+        lambda *_args, **_kwargs: FakeSocket(),
+    )
+    monkeypatch.setattr(
+        client,
+        "_exchange_unlocked",
+        lambda _method, _params: {
+            "protocol_version": "999",
+            "bridge_instance_id": "wrong",
+        },
+    )
+    with pytest.raises(WalterClientError) as exc_info:
+        client._connect_unlocked()
+    assert exc_info.value.error_code == "PROTOCOL_VERSION_MISMATCH"
 
 
 def test_mcp_tools_publish_expected_strict_schemas() -> None:
+    assert "W.A.L.T.E.R. is the only interface" in mcp_server.instructions
+    assert "Never read, unzip, parse, edit, save" in mcp_server.instructions
+    assert "never run shell, Python" in mcp_server.instructions
+    assert "start the W.A.L.T.E.R. bridge" in mcp_server.instructions
+
     tools = {tool.name: tool for tool in asyncio.run(mcp_server.list_tools())}
 
     assert set(tools) == {
         "bridge_hello",
+        "get_request_status",
         "get_workbench_capabilities",
         "get_fem_capabilities",
         "inspect_document",
@@ -262,6 +309,7 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "run_reusable_tool",
     }
     assert tools["create_box"].input_schema["required"] == ["expected_revision"]
+    assert all(tool.input_schema["additionalProperties"] is False for tool in tools.values())
     assert tools["audit_geometry"].input_schema["required"] == ["object_names"]
     assert tools["audit_geometry"].input_schema["properties"]["object_names"][
         "minItems"
@@ -403,6 +451,9 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     ]
     assert fem["properties"]["analysis_type"]["enum"] == ["static", "frequency"]
     assert fem["properties"]["timeout_seconds"]["maximum"] == 55
+    tool_model = mcp_server._tool_manager._tools["create_box"].fn_metadata.arg_model
+    with pytest.raises(ValueError):
+        tool_model.model_validate({"expected_revision": 0, "unknown": True})
 
 
 def test_mcp_viewport_preserves_image_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
