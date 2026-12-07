@@ -39,19 +39,20 @@ request timeout reconciliation, and two native-modeling stability gaps.
    `FreeCAD.ParamGet("User parameter:BaseApp/Preferences/Mod/WalterBridge")`.
 5. Add `walter_bridge/panel.py`, guarded by `FreeCAD.GuiUp`, with a PySide6/2
    `QDockWidget` showing:
-   - Bridge Start/Stop and `127.0.0.1:<port>`;
-   - active document and `state_revision`;
-   - Edit-Mode readiness;
-   - recent `WALTER:` transaction action/status/duration;
-   - **Copy MCP Config**;
-   - **Launch AI CLI**.
-6. Launch the configured terminal/AI command with `QProcess.startDetached`.
+   - Bridge Start/Stop;
+   - recent user-meaningful AI changes with applied/not-applied status and
+     one-step Undo guidance;
+   - one **Launch AI CLI** action for normal sessions.
+6. Add **AI Connection Settings...** to the W.A.L.T.E.R. menu. Keep bridge port
+   and AI CLI selection there, including the one-time action that registers
+   MCP, verifies it, and restarts into a fresh CLI session.
+7. Launch the configured terminal/AI command with `QProcess.startDetached`.
    Use an isolated `QProcessEnvironment` that strips AppImage-injected
    `LD_LIBRARY_PATH`, `PYTHONHOME`, `PYTHONPATH`, and unsafe `QT_*` variables
    while preserving host `PATH` and `HOME`.
-7. Use the active `.FCStd` directory as the launch working directory, falling
+8. Use the active `.FCStd` directory as the launch working directory, falling
    back to the configured workspace/repository for unsaved documents.
-8. Keep `InitGui.py` and `panel.py` safe for headless imports and never perform
+9. Keep `InitGui.py` and `panel.py` safe for headless imports and never perform
    GUI or document operations from the TCP thread.
 
 ### Verification
@@ -180,8 +181,9 @@ request timeout reconciliation, and two native-modeling stability gaps.
 
 - A symlinked addon installs into standard/AppImage or Flatpak user `Mod/` and
   launches from FreeCAD launched outside the repository.
-- FreeCAD GUI provides Start/Stop, live status/revision/edit-mode/transactions,
-  **Copy MCP Config**, and **Launch AI CLI** with a sanitized host environment.
+- FreeCAD GUI provides Start/Stop, a concise AI-change history, and **Launch AI
+  CLI**. Technical MCP connection controls live in the W.A.L.T.E.R. settings
+  menu with a sanitized host environment.
 - Promotion executes real FreeCAD tests, pins the tested source hash, and uses
   locked atomic registry writes.
 - Expired writes do not mutate the document; uncertain timeout outcomes are

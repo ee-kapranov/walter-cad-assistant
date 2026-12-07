@@ -6,11 +6,15 @@ from pathlib import Path
 import pytest
 
 from walter_bridge.runtime import (
+    AI_CONNECTION_PROMPT,
     available_ai_clis,
+    connection_setup_script,
+    format_ai_activity,
     launch_spec,
     load_config,
     mcp_config,
     read_preferences,
+    recent_ai_activity,
     sanitize_launch_environment,
     tools_root,
     workspace_path,
@@ -145,3 +149,127 @@ def test_available_ai_clis_lists_installed_supported_commands(
         else None,
     )
     assert available_ai_clis() == ["copilot", "agy"]
+
+
+@pytest.mark.parametrize("cli", ["copilot", "agy"])
+def test_connection_setup_script_registers_verifies_and_restarts(
+    cli: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "walter_bridge.runtime.shutil.which",
+        lambda name: f"/usr/bin/{name}" if name == cli else None,
+    )
+
+    script = connection_setup_script(
+        ai_cli_command=cli,
+        config={"workspace_path": "/workspace"},
+        port=43991,
+    )
+
+    lines = script.splitlines()
+    assert lines[0] == "set -e"
+    assert lines[1].startswith(
+        f"{cli} mcp add --env WALTER_BRIDGE_PORT=43991 walter "
+    )
+    if cli == "copilot":
+        assert " walter -- " in lines[1]
+    assert "/workspace/.venv/bin/walter-mcp" in lines[1]
+    assert lines[2].startswith(f"{cli} --prompt ")
+    assert AI_CONNECTION_PROMPT in lines[2]
+    assert lines[3] == f"exec {cli}"
+
+
+def test_connection_setup_script_rejects_unknown_cli(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "walter_bridge.runtime.shutil.which",
+        lambda name: f"/usr/bin/{name}" if name == "custom-agent" else None,
+    )
+
+    with pytest.raises(ValueError, match="Automatic MCP setup is not supported"):
+        connection_setup_script(ai_cli_command="custom-agent")
+
+
+def test_format_ai_activity_explains_committed_undo() -> None:
+    text, tooltip = format_ai_activity(
+        {
+            "method": "set_parameter",
+            "status": "committed",
+            "duration_ms": 12.4,
+            "state_revision": 7,
+        }
+    )
+
+    assert text == "Applied: Change parameter · 12 ms · Ctrl+Z available"
+    assert "state_revision=7" in tooltip
+    long_text, _ = format_ai_activity(
+        {
+            "method": "execute_freecad_python",
+            "status": "committed",
+            "duration_ms": 83_275,
+        }
+    )
+    assert "1m 23s" in long_text
+
+
+@pytest.mark.parametrize(
+    ("error_code", "reason"),
+    [
+        ("BUSY_IN_EDIT_MODE", "FreeCAD was in edit mode"),
+        ("REVISION_MISMATCH", "The document changed first"),
+    ],
+)
+def test_format_ai_activity_explains_unapplied_failures(
+    error_code: str,
+    reason: str,
+) -> None:
+    text, tooltip = format_ai_activity(
+        {
+            "method": "add_pad",
+            "status": "aborted",
+            "duration_ms": 4,
+            "error_code": error_code,
+        }
+    )
+
+    assert text == f"Not applied: Add pad · {reason}"
+    assert error_code in tooltip
+
+
+def test_recent_ai_activity_hides_internal_custom_python() -> None:
+    entries = recent_ai_activity(
+        [
+            {
+                "method": "execute_freecad_python",
+                "status": "committed",
+                "duration_ms": 200,
+            },
+            {
+                "method": "add_pad",
+                "status": "committed",
+                "duration_ms": 20,
+            },
+        ]
+    )
+
+    assert len(entries) == 1
+    assert entries[0][0].startswith("Applied: Add pad")
+
+
+def test_recent_ai_activity_uses_custom_python_reason() -> None:
+    entries = recent_ai_activity(
+        [
+            {
+                "method": "execute_freecad_python",
+                "summary": "Add the mounting bosses selected by the engineer",
+                "status": "committed",
+                "duration_ms": 200,
+            }
+        ]
+    )
+
+    assert entries[0][0].startswith(
+        "Applied: Add the mounting bosses selected by the engineer"
+    )

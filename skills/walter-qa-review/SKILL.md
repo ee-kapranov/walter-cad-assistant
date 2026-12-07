@@ -14,6 +14,8 @@ description: Review native geometry with BOP and collision audits, multi-view or
 7. Use `create_techdraw_page` only after geometric review. Pass the latest `expected_revision`; verify the returned page contains native Front/Top/Right projections and linked overall dimensions, and use one-step Undo to check rollback when running a live acceptance harness.
 8. Hand process-specific fabrication checks and verified manufacturing exports to the
    analysis/DFM workflow; do not duplicate their rules here.
+9. After review, use `cleanup_model_tree` to hide retained reference objects and
+   delete confirmed temporary geometry in one revision-locked transaction.
 
 This skill does not define geometry creation, process-specific DFM thresholds,
 FEM behavior, manufacturing export verification, or reusable-tool promotion.

@@ -90,9 +90,31 @@ if getattr(App, "GuiUp", False):
             return local_gui.getMainWindow() is not None
 
 
+    class WalterConnectionSettingsCommand:
+        def GetResources(self) -> dict[str, str]:
+            return {
+                "MenuText": "AI Connection Settings...",
+                "ToolTip": "Configure the MCP port and AI CLI connection",
+            }
+
+        def Activated(self) -> None:
+            from walter_bridge.panel import show_connection_settings
+
+            show_connection_settings()
+
+        def IsActive(self) -> bool:
+            import FreeCADGui as local_gui
+
+            return local_gui.getMainWindow() is not None
+
+
     Gui.addCommand("WalterStartBridge", WalterStartBridgeCommand())
     Gui.addCommand("WalterStopBridge", WalterStopBridgeCommand())
     Gui.addCommand("WalterShowPanel", WalterShowPanelCommand())
+    Gui.addCommand(
+        "WalterConnectionSettings",
+        WalterConnectionSettingsCommand(),
+    )
 
 
     class WalterWorkbench(Gui.Workbench):
@@ -102,7 +124,10 @@ if getattr(App, "GuiUp", False):
         def Initialize(self) -> None:
             commands = ["WalterStartBridge", "WalterStopBridge", "WalterShowPanel"]
             self.appendToolbar("W.A.L.T.E.R.", commands)
-            self.appendMenu("W.A.L.T.E.R.", commands)
+            self.appendMenu(
+                "W.A.L.T.E.R.",
+                [*commands, "WalterConnectionSettings"],
+            )
 
         def Activated(self) -> None:
             import FreeCAD as local_app

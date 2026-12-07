@@ -6,19 +6,25 @@ import json
 import socket
 import threading
 from concurrent.futures import Future
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from walter_bridge.server import WalterBridgeServer
+from walter_mcp.audit import AuditMiddleware, McpAuditLog
 from walter_mcp.client import WalterClient, WalterClientError
 from walter_mcp.server import ClipPlaneInput
+from walter_mcp.server import activate_document as activate_document_tool
 from walter_mcp.server import audit_dfm as audit_dfm_tool
 from walter_mcp.server import capture_viewport as capture_viewport_tool
 from walter_mcp.server import create_techdraw_page as create_techdraw_page_tool
 from walter_mcp.server import export_manufacturing as export_manufacturing_tool
 from walter_mcp.server import export_semantic_snapshot as export_semantic_snapshot_tool
+from walter_mcp.server import open_document as open_document_tool
 from walter_mcp.server import run_fem_analysis as run_fem_analysis_tool
+from walter_mcp.server import save_document_as as save_document_as_tool
 from walter_mcp.server import server as mcp_server
 
 
@@ -151,6 +157,91 @@ def test_client_preserves_remote_structured_error() -> None:
     assert exc_info.value.data["state_revision"] == 7
 
 
+def test_audit_log_records_bridge_call_without_exposing_python_code(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    audit = McpAuditLog(tmp_path / "audit.jsonl")
+    monkeypatch.setattr("walter_mcp.client.audit_log", audit)
+    client = _socket_response(
+        {
+            "jsonrpc": "2.0",
+            "result": {"status": "committed", "state_revision": 4},
+        }
+    )
+    try:
+        result = client.call(
+            "execute_freecad_python",
+            {
+                "expected_revision": 3,
+                "code": "App.ActiveDocument.addObject('PartDesign::Body', 'Body')",
+                "password": "not-for-the-log",
+            },
+        )
+    finally:
+        client.close()
+
+    assert result["status"] == "committed"
+    summary = audit.summary()
+    assert summary["event_count"] == 1
+    event = summary["recent"][0]
+    assert event["event_type"] == "bridge_call"
+    assert event["mutates_live_document"] is True
+    assert event["params"]["code"]["redacted"] is True
+    assert event["params"]["password"] == "<redacted>"
+    assert event["result"]["state_revision"] == 4
+    assert audit.path.stat().st_mode & 0o777 == 0o600
+
+
+def test_audit_middleware_distinguishes_tool_and_resource_reads(
+    tmp_path: Path,
+) -> None:
+    audit = McpAuditLog(tmp_path / "audit.jsonl")
+    middleware = AuditMiddleware(audit)
+
+    async def call_next(context: Any) -> SimpleNamespace:
+        audit.record(
+            "bridge_call",
+            status="ok",
+            method=context.params.get("name", "resource_read"),
+        )
+        return SimpleNamespace(is_error=False, content=[])
+
+    asyncio.run(
+        middleware(
+            SimpleNamespace(
+                method="tools/call",
+                request_id=1,
+                params={"name": "inspect_document", "arguments": {"depth": 2}},
+            ),
+            call_next,
+        )
+    )
+    asyncio.run(
+        middleware(
+            SimpleNamespace(
+                method="resources/read",
+                request_id=2,
+                params={"uri": "file:///tmp/design.FCStd"},
+            ),
+            call_next,
+        )
+    )
+
+    summary = audit.summary()
+    assert summary["event_counts"] == {
+        "bridge_call": 2,
+        "mcp_resource_read": 1,
+        "mcp_tool_call": 1,
+    }
+    assert summary["observability"]["external_ai_file_reads"] == ("not_observable_by_mcp_server")
+    assert summary["recent"][0]["trace_id"] == summary["recent"][1]["trace_id"]
+    assert summary["recent"][1]["tool_name"] == "inspect_document"
+    assert summary["recent"][2]["trace_id"] == summary["recent"][3]["trace_id"]
+    assert summary["recent"][3]["uri"] == "file:///tmp/design.FCStd"
+    assert summary["recent"][0]["trace_id"] != summary["recent"][2]["trace_id"]
+
+
 def test_client_reconnects_once_after_connection_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     client = WalterClient()
     attempts = 0
@@ -236,6 +327,33 @@ def test_client_marks_mutations_with_deadline_and_request_id(
     assert result["params"]["deadline_ms"] > 0
 
 
+@pytest.mark.parametrize(
+    ("method", "params"),
+    [
+        (
+            "save_document_as",
+            {"output_path": "/tmp/copy.FCStd", "expected_revision": 1},
+        ),
+        ("open_document", {"file_path": "/tmp/source.FCStd"}),
+        ("activate_document", {"doc_name": "Source"}),
+    ],
+)
+def test_document_lifecycle_calls_are_not_retried_as_safe_reads(
+    bridge_server: WalterBridgeServer,
+    method: str,
+    params: dict[str, Any],
+) -> None:
+    client = WalterClient(port=bridge_server.bound_port, timeout=5.0)
+    try:
+        result = client.call(method, params)
+    finally:
+        client.close()
+
+    assert result["method"] == method
+    assert result["params"]["request_id"]
+    assert result["params"]["deadline_ms"] > 0
+
+
 def test_client_rejects_protocol_version_mismatch(monkeypatch: pytest.MonkeyPatch) -> None:
     client = WalterClient()
     class FakeSocket:
@@ -266,13 +384,18 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert "W.A.L.T.E.R. is the only interface" in mcp_server.instructions
     assert "Never read, unzip, parse, edit, save" in mcp_server.instructions
     assert "never run shell, Python" in mcp_server.instructions
+    assert "not observable in the MCP audit log" in mcp_server.instructions
     assert "start the W.A.L.T.E.R. bridge" in mcp_server.instructions
 
     tools = {tool.name: tool for tool in asyncio.run(mcp_server.list_tools())}
 
     assert set(tools) == {
         "bridge_hello",
+        "open_document",
+        "activate_document",
+        "save_document_as",
         "get_request_status",
+        "get_mcp_audit_summary",
         "get_workbench_capabilities",
         "get_fem_capabilities",
         "inspect_document",
@@ -286,6 +409,7 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "capture_viewport",
         "create_box",
         "resize_box",
+        "cleanup_model_tree",
         "create_body",
         "create_varset",
         "set_parameter",
@@ -309,6 +433,17 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "run_reusable_tool",
     }
     assert tools["create_box"].input_schema["required"] == ["expected_revision"]
+    assert tools["save_document_as"].input_schema["required"] == [
+        "output_path",
+        "expected_revision",
+    ]
+    assert tools["save_document_as"].input_schema["properties"]["overwrite"] == {
+        "default": False,
+        "title": "Overwrite",
+        "type": "boolean",
+    }
+    assert tools["open_document"].input_schema["required"] == ["file_path"]
+    assert tools["activate_document"].input_schema["required"] == ["doc_name"]
     assert all(tool.input_schema["additionalProperties"] is False for tool in tools.values())
     assert tools["audit_geometry"].input_schema["required"] == ["object_names"]
     assert tools["audit_geometry"].input_schema["properties"]["object_names"][
@@ -345,6 +480,12 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "title": "Overwrite",
         "type": "boolean",
     }
+    snapshot_annotations = tools["export_semantic_snapshot"].annotations
+    assert snapshot_annotations is not None
+    assert snapshot_annotations.read_only_hint is True
+    assert snapshot_annotations.destructive_hint is False
+    assert snapshot_annotations.idempotent_hint is True
+    assert snapshot_annotations.open_world_hint is False
     assert tools["create_techdraw_page"].input_schema["required"] == [
         "object_names",
         "expected_revision",
@@ -435,6 +576,10 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "reason",
         "expected_revision",
     ]
+    cleanup = tools["cleanup_model_tree"].input_schema
+    assert cleanup["required"] == ["expected_revision"]
+    assert cleanup["properties"]["hide_object_names"]["anyOf"][0]["minItems"] == 1
+    assert cleanup["properties"]["delete_object_names"]["anyOf"][0]["minItems"] == 1
     assert tools["search_reusable_tools"].input_schema["properties"]["category"]["anyOf"][0][
         "enum"
     ] == ["modeling", "analysis", "dfm", "export", "inspection"]
@@ -454,6 +599,39 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     tool_model = mcp_server._tool_manager._tools["create_box"].fn_metadata.arg_model
     with pytest.raises(ValueError):
         tool_model.model_validate({"expected_revision": 0, "unknown": True})
+
+
+def test_mcp_document_tools_forward_controlled_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda method, params: calls.append((method, params)) or {"ok": True},
+    )
+
+    assert save_document_as_tool(
+        "/tmp/bracket-copy.FCStd",
+        7,
+        overwrite=True,
+        doc_name="Document",
+    ) == {"ok": True}
+    assert open_document_tool("/tmp/bracket-copy.FCStd") == {"ok": True}
+    assert activate_document_tool("BracketCopy") == {"ok": True}
+
+    assert calls == [
+        (
+            "save_document_as",
+            {
+                "output_path": "/tmp/bracket-copy.FCStd",
+                "expected_revision": 7,
+                "overwrite": True,
+                "doc_name": "Document",
+            },
+        ),
+        ("open_document", {"file_path": "/tmp/bracket-copy.FCStd"}),
+        ("activate_document", {"doc_name": "BracketCopy"}),
+    ]
 
 
 def test_mcp_viewport_preserves_image_metadata(monkeypatch: pytest.MonkeyPatch) -> None:

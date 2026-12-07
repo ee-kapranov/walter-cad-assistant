@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from threading import Event, Thread, get_ident
 from typing import Any
 
@@ -92,6 +93,12 @@ class FakeDocument:
     def isSaved(self) -> bool:
         return False
 
+    def saveAs(self, file_path: str) -> None:
+        path = Path(file_path)
+        path.write_bytes(b"FCStd test document")
+        self.FileName = str(path)
+        self.observer_event(self)
+
     def getObject(self, name: str) -> Any | None:
         return self.objects.get(name)
 
@@ -102,6 +109,10 @@ class FakeDocument:
         self.Objects.append(body)
         self.observer_event(body)
         return body
+
+    def removeObject(self, name: str) -> None:
+        obj = self.objects.pop(name)
+        self.Objects.remove(obj)
 
     def openTransaction(self, _name: str) -> None:
         self.open_count += 1
@@ -144,25 +155,38 @@ class FakeApp:
     def __init__(self, document: FakeDocument | None) -> None:
         self.ActiveDocument = document
         self.Console = FakeConsole()
-        self._document = document
+        self._documents = {document.Name: document} if document is not None else {}
         self._observer: Any = None
 
     def listDocuments(self) -> dict[str, FakeDocument]:
-        return {self._document.Name: self._document} if self._document else {}
+        return dict(self._documents)
 
-    def getDocument(self, _name: str) -> FakeDocument:
-        assert self._document is not None
-        return self._document
+    def getDocument(self, name: str) -> FakeDocument:
+        return self._documents[name]
+
+    def setActiveDocument(self, name: str) -> None:
+        self.ActiveDocument = self._documents[name]
+
+    def openDocument(self, file_path: str) -> FakeDocument:
+        path = Path(file_path)
+        name = path.stem
+        if name in self._documents:
+            name = f"{name}1"
+        document = FakeDocument(Name=name, FileName=str(path))
+        self._documents[name] = document
+        self.ActiveDocument = document
+        document.observer = self._observer
+        return document
 
     def addDocumentObserver(self, observer: Any) -> None:
         self._observer = observer
-        if self._document is not None:
-            self._document.observer = observer
+        for document in self._documents.values():
+            document.observer = observer
 
     def removeDocumentObserver(self, _observer: Any) -> None:
         self._observer = None
-        if self._document is not None:
-            self._document.observer = None
+        for document in self._documents.values():
+            document.observer = None
 
     def Version(self) -> list[str]:
         return ["1", "1", "4"]
@@ -274,6 +298,146 @@ def test_create_box_is_one_native_atomic_transaction() -> None:
     assert result["state_revision"] == 1
 
 
+def test_save_document_as_updates_live_path_in_one_transaction(
+    tmp_path: Path,
+) -> None:
+    bridge, document, gui = dispatcher()
+    output_path = tmp_path / "bracket-copy.FCStd"
+
+    result = bridge.execute(
+        "save_document_as",
+        {
+            "expected_revision": 0,
+            "output_path": str(output_path),
+        },
+    )
+
+    assert result["file_path"] == str(output_path)
+    assert result["previous_file_path"] == ""
+    assert result["doc_name"] == document.Name
+    assert result["state_revision"] == 1
+    assert document.FileName == str(output_path)
+    assert output_path.is_file()
+    assert document.open_count == document.commit_count == 1
+    assert document.abort_count == 0
+    assert gui.update_count == 1
+
+
+def test_save_document_as_requires_explicit_overwrite(tmp_path: Path) -> None:
+    bridge, document, gui = dispatcher()
+    output_path = tmp_path / "existing.FCStd"
+    output_path.write_bytes(b"existing")
+
+    with pytest.raises(WalterRpcError, match="overwrite=true") as exc_info:
+        bridge.execute(
+            "save_document_as",
+            {
+                "expected_revision": 0,
+                "output_path": str(output_path),
+            },
+        )
+
+    assert exc_info.value.error_code == "INVALID_REQUEST"
+    assert output_path.read_bytes() == b"existing"
+    assert document.FileName == ""
+    assert document.open_count == document.abort_count == 1
+    assert gui.update_count == 0
+
+
+def test_open_document_activates_fcstd_without_transaction(tmp_path: Path) -> None:
+    bridge, original, gui = dispatcher()
+    file_path = tmp_path / "opened.FCStd"
+    file_path.write_bytes(b"FCStd test")
+
+    result = bridge.execute("open_document", {"file_path": str(file_path)})
+
+    assert result == {
+        "doc_name": "opened",
+        "file_path": str(file_path),
+        "already_open": False,
+        "active_document": "opened",
+        "state_revision": 0,
+        "console": [],
+    }
+    assert bridge.app.ActiveDocument.Name == "opened"
+    assert bridge.app.ActiveDocument.FileName == str(file_path)
+    assert original.FileName == ""
+    assert original.open_count == 0
+    assert gui.update_count == 1
+
+
+def test_open_document_reuses_already_open_canonical_path(tmp_path: Path) -> None:
+    bridge, document, gui = dispatcher()
+    file_path = tmp_path / "already-open.FCStd"
+    file_path.write_bytes(b"FCStd test")
+    document.FileName = str(file_path)
+
+    result = bridge.execute("open_document", {"file_path": str(file_path)})
+
+    assert result["doc_name"] == document.Name
+    assert result["already_open"] is True
+    assert result["active_document"] == document.Name
+    assert result["state_revision"] == 0
+    assert len(bridge.app.listDocuments()) == 1
+    assert document.open_count == 0
+    assert gui.update_count == 1
+
+
+def test_open_document_resolves_relative_filename_next_to_active_file(
+    tmp_path: Path,
+) -> None:
+    bridge, document, gui = dispatcher()
+    current_path = tmp_path / "Mount.FCStd"
+    file_path = tmp_path / "Mount - improved.FCStd"
+    current_path.write_bytes(b"current")
+    file_path.write_bytes(b"improved")
+    document.FileName = str(current_path)
+
+    result = bridge.execute(
+        "open_document",
+        {"file_path": "Mount - improved.FCStd"},
+    )
+
+    assert result["file_path"] == str(file_path)
+    assert result["active_document"] == "Mount - improved"
+    assert bridge.app.ActiveDocument.Name == "Mount - improved"
+    assert gui.update_count == 1
+
+
+def test_activate_document_switches_without_reopening_or_reloading() -> None:
+    bridge, original, gui = dispatcher()
+    other = FakeDocument(Name="Improved", FileName="/tmp/improved.FCStd")
+    bridge.app._documents[other.Name] = other
+
+    result = bridge.execute("activate_document", {"doc_name": "Improved"})
+
+    assert result == {
+        "doc_name": "Improved",
+        "file_path": "/tmp/improved.FCStd",
+        "active_document": "Improved",
+        "state_revision": 0,
+        "console": [],
+    }
+    assert bridge.app.ActiveDocument is other
+    assert original.open_count == 0
+    assert gui.update_count == 1
+
+
+def test_open_document_rejects_active_edit_mode(tmp_path: Path) -> None:
+    _bridge, document, _gui = dispatcher()
+    file_path = tmp_path / "opened.FCStd"
+    file_path.write_bytes(b"FCStd test")
+    gui = FakeGui(editor=object())
+    bridge = BridgeDispatcher(FakeApp(document), gui)
+    bridge.revisions.attach(bridge.app)
+
+    with pytest.raises(WalterRpcError, match="edit mode") as exc_info:
+        bridge.execute("open_document", {"file_path": str(file_path)})
+
+    assert exc_info.value.error_code == "BUSY_IN_EDIT_MODE"
+    assert bridge.app.ActiveDocument is document
+
+
 def test_revision_mismatch_prevents_transaction() -> None:
     bridge, document, _gui = dispatcher()
     document.addObject("PartDesign::Body", "HumanEdit")
@@ -352,6 +516,7 @@ def test_controlled_python_executes_inside_atomic_transaction() -> None:
     assert document.open_count == document.commit_count == 1
     assert document.abort_count == 0
     assert gui.update_count == 1
+    assert bridge.recent_transactions[-1]["summary"] == "Calculate a live model summary"
 
 
 def test_reusable_tool_runs_inside_atomic_transaction(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -573,11 +738,89 @@ def test_techdraw_page_is_one_atomic_transaction(
     assert gui.update_count == 1
 
 
+def test_cleanup_model_tree_hides_and_deletes_explicit_objects() -> None:
+    bridge, document, gui = dispatcher()
+    reference = document.addObject("PartDesign::Body", "ReferenceMesh")
+    temporary = document.addObject("PartDesign::Body", "TempShape")
+    datum = document.addObject("PartDesign::Body", "Dimensions")
+    expected_revision = bridge.revisions.revision(document)
+
+    result = bridge.execute(
+        "cleanup_model_tree",
+        {
+            "expected_revision": expected_revision,
+            "hide_object_names": ["ReferenceMesh", "Dimensions"],
+            "delete_object_names": ["TempShape"],
+        },
+    )
+
+    assert result["hidden_objects"][0]["Name"] == "ReferenceMesh"
+    assert result["hidden_objects"][1]["Name"] == "Dimensions"
+    assert result["deleted_objects"][0]["Name"] == "TempShape"
+    assert reference.ViewObject.Visibility is False
+    assert datum.ViewObject.Visibility is False
+    assert document.getObject("TempShape") is None
+    assert temporary not in document.Objects
+    assert document.open_count == document.commit_count == 1
+    assert document.abort_count == 0
+    assert gui.update_count == 1
+
+
+def test_cleanup_model_tree_validates_all_objects_before_mutating() -> None:
+    bridge, document, gui = dispatcher()
+    datum = document.addObject("PartDesign::Body", "DatumPlane")
+    expected_revision = bridge.revisions.revision(document)
+
+    with pytest.raises(WalterRpcError, match="were not found") as exc_info:
+        bridge.execute(
+            "cleanup_model_tree",
+            {
+                "expected_revision": expected_revision,
+                "hide_object_names": ["DatumPlane", "Missing"],
+            },
+        )
+
+    assert exc_info.value.error_code == "INVALID_REQUEST"
+    assert datum.ViewObject.Visibility is True
+    assert document.open_count == document.abort_count == 1
+    assert document.commit_count == 0
+    assert gui.update_count == 0
+
+
+def test_cleanup_model_tree_restores_visibility_when_mutation_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bridge, document, _gui = dispatcher()
+    datum = document.addObject("PartDesign::Body", "DatumPlane")
+    document.addObject("PartDesign::Body", "TempShape")
+    expected_revision = bridge.revisions.revision(document)
+
+    def fail_remove(_name: str) -> None:
+        raise RuntimeError("delete failed")
+
+    monkeypatch.setattr(document, "removeObject", fail_remove)
+
+    with pytest.raises(WalterRpcError, match="delete failed"):
+        bridge.execute(
+            "cleanup_model_tree",
+            {
+                "expected_revision": expected_revision,
+                "hide_object_names": ["DatumPlane"],
+                "delete_object_names": ["TempShape"],
+            },
+        )
+
+    assert datum.ViewObject.Visibility is True
+    assert document.open_count == document.abort_count == 1
+    assert document.commit_count == 0
+
+
 @pytest.mark.parametrize(
     ("code", "message"),
     [
         ("import os\n", "rejects Import"),
         ("document.removeObject('Body')\n", "Attribute 'removeObject'"),
+        ("document.getObject('Body').ViewObject.Visibility = False\n", "Attribute 'ViewObject'"),
         ("document.saveAs('/tmp/model.FCStd')\n", "Attribute 'saveAs'"),
         ("document.openTransaction('bypass')\n", "Attribute 'openTransaction'"),
         ("App.getDocument('Other')\n", "Name 'App'"),

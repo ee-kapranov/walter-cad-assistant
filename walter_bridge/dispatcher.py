@@ -13,7 +13,9 @@ from uuid import uuid4
 
 from walter_bridge import __version__
 from walter_bridge.analysis import audit_geometry
+from walter_bridge.cleanup import cleanup_model_tree
 from walter_bridge.dfm import audit_dfm
+from walter_bridge.documents import activate_document, open_document, save_document_as
 from walter_bridge.drawing import create_techdraw_page
 from walter_bridge.execution import execute_python
 from walter_bridge.exporter import export_manufacturing
@@ -68,11 +70,15 @@ _MODELING_WRITE_METHODS = {
 _WRITE_METHODS = {
     "create_box",
     "resize_box",
+    "cleanup_model_tree",
     "execute_freecad_python",
     "run_fem_analysis",
     "create_techdraw_page",
     "run_reusable_tool",
+    "save_document_as",
 } | _MODELING_WRITE_METHODS | set(WORKBENCH_WRITE_METHODS)
+_LIFECYCLE_METHODS = {"open_document", "activate_document"}
+_JOURNALED_METHODS = _WRITE_METHODS | _LIFECYCLE_METHODS
 
 
 @dataclass(slots=True)
@@ -150,7 +156,7 @@ class BridgeDispatcher:
         future: Future[dict[str, Any]] = Future()
         request_id = None
         deadline_ms = None
-        if method in _WRITE_METHODS:
+        if method in _JOURNALED_METHODS:
             request_id = params.get("request_id")
             deadline_ms = params.get("deadline_ms")
             if not isinstance(request_id, str) or not request_id.strip():
@@ -238,10 +244,18 @@ class BridgeDispatcher:
 
     def execute(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         """Execute a validated call on the Qt main thread."""
-        if method in _WRITE_METHODS:
+        if method in _JOURNALED_METHODS:
             started = time.perf_counter()
+            summary = None
+            reason = params.get("reason")
+            if method == "execute_freecad_python" and isinstance(reason, str):
+                summary = reason.strip()[:160] or None
             try:
-                result = self._execute_write(method, params)
+                result = (
+                    self._execute_lifecycle(method, params)
+                    if method in _LIFECYCLE_METHODS
+                    else self._execute_write(method, params)
+                )
             except BaseException as exc:
                 self._recent_transactions.append(
                     {
@@ -249,6 +263,7 @@ class BridgeDispatcher:
                         "status": "aborted",
                         "duration_ms": round((time.perf_counter() - started) * 1000, 3),
                         "error_code": getattr(exc, "error_code", "INTERNAL_ERROR"),
+                        **({"summary": summary} if summary is not None else {}),
                     }
                 )
                 raise
@@ -258,6 +273,7 @@ class BridgeDispatcher:
                     "status": "committed",
                     "duration_ms": round((time.perf_counter() - started) * 1000, 3),
                     "state_revision": result.get("state_revision"),
+                    **({"summary": summary} if summary is not None else {}),
                 }
             )
             return result
@@ -269,7 +285,9 @@ class BridgeDispatcher:
                 "bridge_version": __version__,
                 "freecad_version": list(self.app.Version()),
                 "process_id": __import__("os").getpid(),
-                "supported_methods": sorted(_READ_METHODS | _WRITE_METHODS),
+                "supported_methods": sorted(
+                    _READ_METHODS | _WRITE_METHODS | _LIFECYCLE_METHODS
+                ),
                 "active_documents": sorted(self.app.listDocuments()),
                 "active_document": document.Name if document is not None else None,
                 "state_revision": self.revisions.revision(document) if document else 0,
@@ -398,6 +416,7 @@ class BridgeDispatcher:
         action = {
             "create_box": "Create native box",
             "resize_box": "Resize native box",
+            "cleanup_model_tree": "Clean up model tree",
             "create_body": "Create native body",
             "create_varset": "Create parameter set",
             "set_parameter": "Set parameter",
@@ -420,6 +439,7 @@ class BridgeDispatcher:
             "run_fem_analysis": "Run native FEM analysis",
             "create_techdraw_page": "Create native TechDraw page",
             "run_reusable_tool": "Run reusable FreeCAD tool",
+            "save_document_as": "Save FreeCAD document as",
         }[method]
         object_names_before = {obj.Name for obj in document.Objects}
         body_tips_before = {
@@ -443,6 +463,15 @@ class BridgeDispatcher:
         fem_visual_state = (
             _snapshot_visual_state(self.gui, document)
             if method == "run_fem_analysis"
+            else None
+        )
+        cleanup_visibility_before = (
+            {
+                obj.Name: bool(obj.ViewObject.Visibility)
+                for obj in document.Objects
+                if getattr(obj, "ViewObject", None) is not None
+            }
+            if method == "cleanup_model_tree"
             else None
         )
         usage_token: UsageToken | None = None
@@ -491,6 +520,14 @@ class BridgeDispatcher:
                     if body is not None and tip is not None:
                         body.Tip = tip
                 document.recompute()
+                if cleanup_visibility_before is not None:
+                    for obj in document.Objects:
+                        object_view = getattr(obj, "ViewObject", None)
+                        if (
+                            obj.Name in cleanup_visibility_before
+                            and object_view is not None
+                        ):
+                            object_view.Visibility = cleanup_visibility_before[obj.Name]
                 _restore_visual_state(self.gui, document, fem_visual_state)
                 if usage_token is not None:
                     self.tool_loader.rollback_usage(usage_token)
@@ -504,6 +541,41 @@ class BridgeDispatcher:
             "state_revision": self.revisions.revision(document),
         }
 
+    def _execute_lifecycle(
+        self,
+        method: str,
+        params: dict[str, Any],
+    ) -> dict[str, Any]:
+        if method not in _LIFECYCLE_METHODS:
+            raise AssertionError(f"Unhandled lifecycle method {method}")
+        if self.gui is not None:
+            active_gui_document = self.gui.ActiveDocument
+            if active_gui_document is not None:
+                editor = active_gui_document.getInEdit()
+                if editor is not None:
+                    current_document = self.app.ActiveDocument
+                    raise WalterRpcError(
+                        "BUSY_IN_EDIT_MODE",
+                        "FreeCAD has an active Task Panel or Sketch edit mode",
+                        data={
+                            "state_revision": (
+                                self.revisions.revision(current_document)
+                                if current_document is not None
+                                else 0
+                            )
+                        },
+                    )
+        with capture_console(self.app) as console:
+            result = (
+                open_document(self.app, params, self.revisions.revision)
+                if method == "open_document"
+                else activate_document(self.app, params, self.revisions.revision)
+            )
+            result["console"] = console.entries
+        if self.gui is not None:
+            self.gui.updateGui()
+        return result
+
     def _mutate(self, method: str, params: dict[str, Any], document: Any) -> dict[str, Any]:
         if method in _MODELING_WRITE_METHODS:
             return execute_modeling(method, params, document)
@@ -514,6 +586,10 @@ class BridgeDispatcher:
                 document=document,
                 params=params,
             )
+        if method == "cleanup_model_tree":
+            return cleanup_model_tree(document, params)
+        if method == "save_document_as":
+            return save_document_as(document, params)
         if method == "run_fem_analysis":
             return run_fem_analysis(
                 self.app,
