@@ -35,6 +35,9 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0029](0029-cnc-stock-allowance-contract.md)                  | CNC Stock Containment and Allowance Contract                       | Accepted | 2026-12-05 | `walter_bridge`, `walter_mcp`, `tests`, `skills`, `docs` |
 | ADR-0030                                                          | Phase 5 Hardening, Native Addon UX, and Verified Promotion         | Proposed | 2026-12-05 | `walter_bridge`, `walter_mcp`, `walter_tools`, `scripts`, `tests`, `docs` |
 | [ADR-0031](0031-controlled-python-liveness-budget.md)              | Controlled Python Liveness Budget                                  | Accepted | 2026-12-05 | `walter_bridge`, `tests`                                   |
+| [ADR-0032](0032-local-mcp-audit-trail.md)                          | Local MCP Audit Trail                                             | Accepted | 2026-12-05 | `walter_mcp`, `tests`, `docs`                              |
+| [ADR-0033](0033-safe-model-tree-cleanup-rpc.md)                    | Safe Model-Tree Cleanup RPC                                       | Accepted | 2026-12-05 | `walter_bridge`, `walter_mcp`, `tests`, `skills`, `docs`   |
+| [ADR-0034](0034-controlled-document-lifecycle-rpc.md)         | Controlled Document Lifecycle RPC                                  | Accepted | 2026-12-05 | `walter_bridge`, `walter_mcp`, `tests`, `docs`             |
 
 ## Quick Rules
 

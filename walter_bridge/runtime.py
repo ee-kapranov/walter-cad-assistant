@@ -20,6 +20,47 @@ FORBIDDEN_LAUNCH_ENVIRONMENT = {
     "PYTHONPATH",
 }
 AI_CLI_CANDIDATES = ("copilot", "agy", "claude", "gemini", "codex")
+AI_CONNECTION_PROMPT = (
+    "Verify that the W.A.L.T.E.R. MCP server is registered for this AI CLI. "
+    "Call bridge_hello and inspect_document, then report the active FreeCAD "
+    "document and state_revision. Do not unpack FCStd files or bypass the live "
+    "W.A.L.T.E.R. bridge."
+)
+AI_ACTIVITY_LABELS = {
+    "create_box": "Create box",
+    "resize_box": "Resize box",
+    "cleanup_model_tree": "Clean up model tree",
+    "create_body": "Create PartDesign body",
+    "create_varset": "Create parameter set",
+    "set_parameter": "Change parameter",
+    "create_sketch": "Create sketch",
+    "add_sketch_geometry_and_constraints": "Constrain sketch",
+    "add_datum_plane": "Create datum plane",
+    "add_pad": "Add pad",
+    "add_pocket": "Add pocket",
+    "add_revolution": "Add revolution",
+    "add_pattern": "Add pattern",
+    "add_dressup": "Add fillet or chamfer",
+    "add_countersunk_hole_pattern": "Add countersunk holes",
+    "create_assembly": "Create assembly",
+    "add_assembly_component": "Add assembly component",
+    "add_assembly_joint": "Add assembly joint",
+    "add_sheetmetal_base_wall": "Create SheetMetal wall",
+    "add_sheetmetal_bend": "Add SheetMetal bend",
+    "unfold_sheetmetal": "Unfold SheetMetal part",
+    "run_fem_analysis": "Run FEM analysis",
+    "create_techdraw_page": "Create TechDraw page",
+    "run_reusable_tool": "Run reusable CAD tool",
+}
+HIDDEN_AI_ACTIVITY_METHODS = {"execute_freecad_python"}
+AI_ACTIVITY_ERROR_LABELS = {
+    "BUSY_IN_EDIT_MODE": "FreeCAD was in edit mode",
+    "RECOMPUTE_FAILED": "FreeCAD could not rebuild the model",
+    "REVISION_MISMATCH": "The document changed first",
+    "EXPIRED_BEFORE_EXECUTION": "The request expired before it ran",
+    "INVALID_REQUEST": "The AI request was invalid",
+    "TIMEOUT_EXCEEDED": "The operation timed out",
+}
 
 
 def load_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
@@ -61,17 +102,22 @@ def tools_root(config: dict[str, Any] | None = None) -> Path:
     return path.resolve()
 
 
-def mcp_config(config: dict[str, Any] | None = None, *, port: int = DEFAULT_BRIDGE_PORT) -> str:
+def mcp_command(config: dict[str, Any] | None = None) -> Path:
+    """Resolve the configured W.A.L.T.E.R. stdio MCP executable."""
     settings = load_config() if config is None else config
     raw = settings.get("mcp_command")
     if raw is None:
-        command = workspace_path(settings) / ".venv" / "bin" / "walter-mcp"
+        return workspace_path(settings) / ".venv" / "bin" / "walter-mcp"
     elif not isinstance(raw, str) or not raw.strip():
         raise ValueError("mcp_command must be a non-empty string")
-    else:
-        command = Path(raw).expanduser()
-        if not command.is_absolute():
-            command = workspace_path(settings) / command
+    command = Path(raw).expanduser()
+    if not command.is_absolute():
+        command = workspace_path(settings) / command
+    return command
+
+
+def mcp_config(config: dict[str, Any] | None = None, *, port: int = DEFAULT_BRIDGE_PORT) -> str:
+    command = mcp_command(config)
     return json.dumps(
         {
             "mcpServers": {
@@ -83,6 +129,65 @@ def mcp_config(config: dict[str, Any] | None = None, *, port: int = DEFAULT_BRID
         },
         indent=2,
     )
+
+
+def format_ai_activity(item: dict[str, Any]) -> tuple[str, str]:
+    """Render a write transaction as user-facing panel text and a debug tooltip."""
+    method = str(item.get("method", "unknown"))
+    summary = item.get("summary")
+    normalized_summary = (
+        " ".join(str(summary).split())[:120] if isinstance(summary, str) else ""
+    )
+    label = (
+        normalized_summary
+        if normalized_summary
+        else AI_ACTIVITY_LABELS.get(method, method.replace("_", " ").capitalize())
+    )
+    duration = item.get("duration_ms")
+    if not isinstance(duration, (int, float)):
+        duration_text = "unknown time"
+    elif float(duration) < 1000:
+        duration_text = f"{float(duration):.0f} ms"
+    elif float(duration) < 60_000:
+        duration_text = f"{float(duration) / 1000:.1f} s"
+    else:
+        minutes, seconds = divmod(round(float(duration) / 1000), 60)
+        duration_text = f"{minutes}m {seconds}s"
+    if item.get("status") == "committed":
+        text = f"Applied: {label} · {duration_text} · Ctrl+Z available"
+        revision = item.get("state_revision")
+        tooltip = f"{method}: committed"
+        if revision is not None:
+            tooltip += f", state_revision={revision}"
+        return text, f"{tooltip}, duration={duration_text}"
+
+    error_code = str(item.get("error_code", "INTERNAL_ERROR"))
+    reason = AI_ACTIVITY_ERROR_LABELS.get(
+        error_code,
+        error_code.replace("_", " ").capitalize(),
+    )
+    text = f"Not applied: {label} · {reason}"
+    return text, f"{method}: aborted, error_code={error_code}, duration={duration_text}"
+
+
+def recent_ai_activity(
+    transactions: list[dict[str, Any]],
+    *,
+    limit: int = 8,
+) -> list[tuple[str, str]]:
+    """Return only user-meaningful AI changes, newest first."""
+    visible = [
+        item
+        for item in transactions
+        if (
+            item.get("method") not in HIDDEN_AI_ACTIVITY_METHODS
+            or (
+                isinstance(item.get("summary"), str)
+                and bool(str(item["summary"]).strip())
+            )
+        )
+    ]
+    return [format_ai_activity(item) for item in reversed(visible[-limit:])]
 
 
 def read_preferences(app: Any) -> dict[str, Any]:
@@ -173,3 +278,59 @@ def launch_spec(
     else:
         args.extend(["-e", *ai_cli])
     return program, args, str(working_directory)
+
+
+def connection_setup_script(
+    *,
+    ai_cli_command: str,
+    config: dict[str, Any] | None = None,
+    port: int = DEFAULT_BRIDGE_PORT,
+) -> str:
+    """Build one terminal session that registers, verifies, and restarts the AI CLI."""
+    ai_cli = shlex.split(ai_cli_command)
+    if not ai_cli:
+        raise ValueError("ai_cli_command must contain a command")
+    cli_name = Path(ai_cli[0]).name
+    cli_path = shutil.which(ai_cli[0])
+    if cli_path is None and not Path(ai_cli[0]).is_file():
+        raise ValueError(
+            f"AI CLI executable {ai_cli[0]!r} was not found in PATH; "
+            "install it or update W.A.L.T.E.R. launch preferences"
+        )
+    server = mcp_command(config)
+    environment = f"WALTER_BRIDGE_PORT={port}"
+    if cli_name in {"copilot", "codex"}:
+        setup = [
+            *ai_cli,
+            "mcp",
+            "add",
+            "--env",
+            environment,
+            "walter",
+            "--",
+            str(server),
+        ]
+    elif cli_name in {"agy", "claude", "gemini"}:
+        setup = [*ai_cli, "mcp", "add", "--env", environment, "walter", str(server)]
+    else:
+        raise ValueError(
+            f"Automatic MCP setup is not supported for AI CLI {cli_name!r}; "
+            "use copilot, agy, claude, gemini, or codex"
+        )
+
+    verify = (
+        [*ai_cli, "exec", AI_CONNECTION_PROMPT]
+        if cli_name == "codex"
+        else [*ai_cli, "--prompt", AI_CONNECTION_PROMPT]
+    )
+    commands = (
+        "set -e",
+        shlex.join(setup),
+        (
+            f"{shlex.join(verify)} || "
+            "printf '\\nW.A.L.T.E.R. verification prompt failed; "
+            "starting a fresh session so you can inspect the connection.\\n' >&2"
+        ),
+        f"exec {shlex.join(ai_cli)}",
+    )
+    return "\n".join(commands)

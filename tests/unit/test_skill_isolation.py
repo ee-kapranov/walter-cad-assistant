@@ -39,7 +39,7 @@ def _route(prompt: str) -> set[str]:
 @pytest.mark.parametrize(
     "case",
     CONTRACT["cases"],
-    ids=[f"prompt-{index:02d}" for index in range(1, 16)],
+    ids=[f"prompt-{index:02d}" for index in range(1, 17)],
 )
 def test_skill_prompt_routing(case: dict[str, Any]) -> None:
     assert _route(case["prompt"]) == set(case["expected"])
@@ -60,7 +60,7 @@ def test_routing_contract_matches_the_five_skill_files() -> None:
 
 
 def test_skill_trigger_phrases_are_unambiguous_and_complete() -> None:
-    assert len(CONTRACT["cases"]) == 15
+    assert len(CONTRACT["cases"]) == 16
     prompts = [case["prompt"] for case in CONTRACT["cases"]]
     assert len(prompts) == len(set(prompts))
     owners: dict[str, str] = {}

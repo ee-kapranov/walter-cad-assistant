@@ -17,6 +17,7 @@ from walter_bridge.protocol import (
     decode_message,
     request_message,
 )
+from walter_mcp.audit import audit_log, result_summary
 
 _RETRY_SAFE_METHODS = {
     "walter.hello",
@@ -33,6 +34,7 @@ _RETRY_SAFE_METHODS = {
 _MUTATING_METHODS = {
     "create_box",
     "resize_box",
+    "cleanup_model_tree",
     "create_body",
     "create_varset",
     "set_parameter",
@@ -55,6 +57,9 @@ _MUTATING_METHODS = {
     "run_fem_analysis",
     "create_techdraw_page",
     "run_reusable_tool",
+    "save_document_as",
+    "open_document",
+    "activate_document",
 }
 
 
@@ -214,31 +219,57 @@ class WalterClient:
         if self._socket is None:
             raise ConnectionError("Walter client has no socket")
         request_id = next(self._ids)
+        started = time.perf_counter()
         try:
-            self._socket.sendall(request_message(request_id, method, params))
-        except TimeoutError as exc:
-            raise TimeoutError("Walter bridge request timed out while sending") from exc
-        response = self._read_unlocked()
-        if response.get("id") != request_id:
-            raise WalterClientError(
-                "Walter bridge response id did not match the request",
-                error_code="INVALID_REQUEST",
-                data={"expected_id": request_id, "actual_id": response.get("id")},
+            try:
+                self._socket.sendall(request_message(request_id, method, params))
+            except TimeoutError as exc:
+                raise TimeoutError("Walter bridge request timed out while sending") from exc
+            response = self._read_unlocked()
+            if response.get("id") != request_id:
+                raise WalterClientError(
+                    "Walter bridge response id did not match the request",
+                    error_code="INVALID_REQUEST",
+                    data={"expected_id": request_id, "actual_id": response.get("id")},
+                )
+            error = response.get("error")
+            if isinstance(error, dict):
+                data = error.get("data") if isinstance(error.get("data"), dict) else {}
+                raise WalterClientError(
+                    str(error.get("message") or "Walter bridge request failed"),
+                    error_code=str(data.get("error_code") or "INVALID_REQUEST"),
+                    data=data,
+                )
+            result = response.get("result")
+            if not isinstance(result, dict):
+                raise WalterClientError(
+                    "Walter bridge result must be a JSON object",
+                    error_code="INVALID_REQUEST",
+                )
+        except BaseException as exc:
+            audit_log.record(
+                "bridge_call",
+                status="error",
+                duration_ms=(time.perf_counter() - started) * 1000,
+                bridge_request_id=request_id,
+                method=method,
+                mutates_live_document=method in _MUTATING_METHODS,
+                params=params,
+                error_type=type(exc).__name__,
+                error_code=getattr(exc, "error_code", None),
+                error=str(exc),
             )
-        error = response.get("error")
-        if isinstance(error, dict):
-            data = error.get("data") if isinstance(error.get("data"), dict) else {}
-            raise WalterClientError(
-                str(error.get("message") or "Walter bridge request failed"),
-                error_code=str(data.get("error_code") or "INVALID_REQUEST"),
-                data=data,
-            )
-        result = response.get("result")
-        if not isinstance(result, dict):
-            raise WalterClientError(
-                "Walter bridge result must be a JSON object",
-                error_code="INVALID_REQUEST",
-            )
+            raise
+        audit_log.record(
+            "bridge_call",
+            status="ok",
+            duration_ms=(time.perf_counter() - started) * 1000,
+            bridge_request_id=request_id,
+            method=method,
+            mutates_live_document=method in _MUTATING_METHODS,
+            params=params,
+            result=result_summary(result),
+        )
         return result
 
     def _read_unlocked(self) -> dict[str, Any]:

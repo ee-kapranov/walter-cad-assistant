@@ -14,7 +14,7 @@ import FreeCAD as App  # noqa: E402
 import FreeCADGui as Gui  # noqa: E402
 from PySide import QtCore, QtWidgets  # noqa: E402
 
-from walter_bridge.panel import show_panel  # noqa: E402
+from walter_bridge.panel import show_connection_settings, show_panel  # noqa: E402
 from walter_bridge.runtime import read_preferences, write_preferences  # noqa: E402
 from walter_bridge.server import active_bridge, stop_bridge  # noqa: E402
 
@@ -43,10 +43,6 @@ def main() -> None:
         panel = show_panel()
         if panel is None or not panel.isVisible():
             raise AssertionError("Control panel did not open")
-        panel.ai_cli_selector.setEditText("/usr/bin/true --manual")
-        panel.ai_cli_changed()
-        if read_preferences(App)["ai_cli_command"] != "/usr/bin/true --manual":
-            raise AssertionError("Manual AI CLI selection was not persisted")
         preferences = read_preferences(App)
         preferences["ai_cli_command"] = "/usr/bin/true"
         write_preferences(App, preferences)
@@ -57,12 +53,20 @@ def main() -> None:
             raise AssertionError("Control panel did not start the bridge")
         if "stopped" in panel.status_label.text().lower():
             raise AssertionError("Panel status did not refresh")
-        panel.launch_ai_cli()
-        QtWidgets.QApplication.processEvents()
-        if panel.status_label.text() != "AI CLI launch requested":
-            raise AssertionError(
-                f"Configured QProcess launch did not start: {panel.status_label.text()}"
-            )
+        if panel.launch_button.text() != "Launch AI CLI":
+            raise AssertionError("Control panel is missing the AI CLI launch button")
+        if any(
+            hasattr(panel, attribute)
+            for attribute in ("port_input", "ai_cli_selector", "address_label")
+        ):
+            raise AssertionError("Technical connection fields leaked into the control panel")
+        if panel.transactions.maximumHeight() != 150:
+            raise AssertionError("Recent AI activity should remain compact")
+        settings = show_connection_settings()
+        if settings is None or settings.connect_button.text() != "Set Up AI Connection":
+            raise AssertionError("AI connection setup is missing from settings")
+        settings.ai_cli_selector.setEditText("/usr/bin/true --manual")
+        settings.close()
         panel.stop_clicked()
         if active_bridge() is not None:
             raise AssertionError("Control panel did not stop the bridge")

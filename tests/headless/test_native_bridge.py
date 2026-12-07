@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import FreeCAD as App
 import pytest
 
@@ -75,3 +77,37 @@ def test_revision_guard_preserves_human_edit(bridge, document) -> None:
     assert exc_info.value.error_code == "REVISION_MISMATCH"
     assert document.getObject("HumanBody") is human
     assert document.Box.Length.Value == pytest.approx(10)
+
+
+def test_save_as_and_open_live_document(
+    bridge,
+    document,
+    tmp_path: Path,
+) -> None:
+    saved_path = tmp_path / "saved.FCStd"
+    saved = bridge.execute(
+        "save_document_as",
+        {
+            "expected_revision": 0,
+            "output_path": str(saved_path),
+        },
+    )
+
+    assert document.FileName == str(saved_path)
+    assert saved_path.is_file()
+    assert saved["state_revision"] == 1
+
+    source_path = tmp_path / "source.FCStd"
+    source = App.newDocument("WalterOpenSource")
+    source.saveAs(str(source_path))
+    App.closeDocument(source.Name)
+
+    opened = bridge.execute("open_document", {"file_path": str(source_path)})
+    try:
+        assert opened["doc_name"] in App.listDocuments()
+        assert opened["already_open"] is False
+        assert Path(opened["file_path"]).is_file()
+        assert App.ActiveDocument.Name == opened["doc_name"]
+    finally:
+        if opened["doc_name"] in App.listDocuments():
+            App.closeDocument(opened["doc_name"])

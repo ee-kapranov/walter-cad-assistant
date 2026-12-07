@@ -6,13 +6,16 @@ import base64
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Image, MCPServer
+from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
+from walter_mcp.audit import AuditMiddleware, audit_log
 from walter_mcp.client import WalterClient
 
 server = MCPServer(
     "W.A.L.T.E.R.",
     version="0.1.0",
+    middleware=[AuditMiddleware(audit_log)],
     instructions=(
         "W.A.L.T.E.R. is the only interface for work on the active FreeCAD model. "
         "Use bridge_hello and inspect_document before every write, then pass the latest "
@@ -21,6 +24,12 @@ server = MCPServer(
         "FreeCAD CLI, or other external programs to inspect or mutate the active model. "
         "Use the live MCP tools instead; if a typed tool is missing, use "
         "search_reusable_tools and execute_freecad_python through W.A.L.T.E.R. "
+        "For document lifecycle work, use save_document_as, open_document, or "
+        "activate_document. open_document both opens and activates the requested "
+        "FCStd. When the bridge is healthy, never instruct the engineer to open "
+        "or switch FCStd files manually; report a precise error only if the tool fails. "
+        "Never bypass W.A.L.T.E.R. with client-side file, shell, Python, or FreeCAD "
+        "reads: those external actions are not observable in the MCP audit log. "
         "If the bridge is unavailable or the document is in edit mode, stop and tell "
         "the engineer to start the W.A.L.T.E.R. bridge or finish the FreeCAD task panel."
     ),
@@ -235,11 +244,54 @@ def bridge_hello() -> BridgeHelloResponse:
 
 
 @server.tool()
+def save_document_as(
+    output_path: Annotated[str, Field(min_length=1)],
+    expected_revision: Annotated[int, Field(ge=0)],
+    overwrite: bool = False,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Save the live FreeCAD document to an audited .FCStd path as one transaction."""
+    return client.call(
+        "save_document_as",
+        _params(
+            output_path=output_path,
+            expected_revision=expected_revision,
+            overwrite=overwrite,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def open_document(
+    file_path: Annotated[str, Field(min_length=1)],
+) -> dict[str, Any]:
+    """Open and activate an FCStd; relative paths use the active file directory."""
+    return client.call("open_document", _params(file_path=file_path))
+
+
+@server.tool()
+def activate_document(
+    doc_name: Annotated[str, Field(min_length=1)],
+) -> dict[str, Any]:
+    """Switch to an already open FreeCAD document without closing or reloading it."""
+    return client.call("activate_document", _params(doc_name=doc_name))
+
+
+@server.tool()
 def get_request_status(request_id: Annotated[str, Field(min_length=1)]) -> RequestStatusResponse:
     """Return the authoritative bridge journal state for one mutating request."""
     return RequestStatusResponse.model_validate(
         client.call("walter.get_request_status", {"request_id": request_id})
     )
+
+
+@server.tool()
+def get_mcp_audit_summary(
+    limit: Annotated[int, Field(ge=1, le=500)] = 50,
+) -> dict[str, Any]:
+    """Summarize the local MCP/bridge audit trail without exposing payload contents."""
+    return audit_log.summary(limit=limit)
 
 
 @server.tool()
@@ -505,7 +557,14 @@ def export_manufacturing(
     )
 
 
-@server.tool()
+@server.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    )
+)
 def export_semantic_snapshot(
     output_path: str | None = None,
     overwrite: bool = False,
@@ -1156,6 +1215,31 @@ def execute_freecad_python(
             expected_revision=expected_revision,
             code=code,
             reason=reason,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def cleanup_model_tree(
+    expected_revision: Annotated[int, Field(ge=0)],
+    hide_object_names: Annotated[
+        list[Annotated[str, Field(min_length=1)]],
+        Field(min_length=1),
+    ] | None = None,
+    delete_object_names: Annotated[
+        list[Annotated[str, Field(min_length=1)]],
+        Field(min_length=1),
+    ] | None = None,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Hide or delete explicit temporary/reference objects in one undoable cleanup."""
+    return client.call(
+        "cleanup_model_tree",
+        _params(
+            expected_revision=expected_revision,
+            hide_object_names=hide_object_names,
+            delete_object_names=delete_object_names,
             doc_name=doc_name,
         ),
     )

@@ -2,21 +2,27 @@
   "version": 1,
   "skills": {
     "walter-live-workflow": {
-      "description": "Inspect or safely edit the live FreeCAD document, resolve selected-face references, preserve revisions, handle modal edit state, and keep native writes atomic and undoable.",
+      "description": "Inspect, open, activate, or safely edit the live FreeCAD document, resolve selected-face references, preserve revisions, handle modal edit state, and keep native writes atomic and undoable.",
       "triggers": [
         "live document",
         "selected face",
         "revision mismatch",
         "busy in edit mode",
         "stale operation",
-        "single-step undo"
+        "single-step undo",
+        "open FCStd",
+        ".FCStd",
+        "activate document",
+        "switch document",
+        "save as FCStd"
       ],
       "owns": [
         "live document coordination",
         "selection provenance",
         "revision locking",
         "modal edit protection",
-        "atomic Undo"
+        "atomic Undo",
+        "document lifecycle"
       ]
     },
     "walter-native-modeling": {
@@ -104,6 +110,12 @@
     }
   },
   "cases": [
+    {
+      "prompt": "Open Mount - improved.FCStd with W.A.L.T.E.R. and make it active.",
+      "expected": [
+        "walter-live-workflow"
+      ]
+    },
     {
       "prompt": "Inspect the live document and resolve the selected face.",
       "expected": [

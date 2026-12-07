@@ -139,27 +139,22 @@ The workbench also provides:
 FreeCAD's Python console reports structured startup failures. The default port
 can be changed for both sides with `WALTER_BRIDGE_PORT`.
 
-### 5. Register the MCP server
+### 5. Configure the AI connection
 
-Register a stdio MCP server in your AI client. A typical JSON configuration is:
+In the W.A.L.T.E.R. dock panel:
 
-```json
-{
-  "mcpServers": {
-    "walter": {
-      "command": "/absolute/path/to/walter-cad-assistant/.venv/bin/walter-mcp",
-      "env": {
-        "WALTER_BRIDGE_PORT": "43871"
-      }
-    }
-  }
-}
-```
+1. Open **W.A.L.T.E.R. → AI Connection Settings...**.
+2. Select an installed AI CLI and the bridge port.
+3. Click **Set Up AI Connection** once.
 
-Use your AI client's MCP configuration UI/file and replace the command with the
-absolute path to this repository's virtual environment. Do not invoke
-`walter-mcp` separately in a terminal during normal use; the MCP client should
-launch it over stdio and keep it running.
+The settings action starts the bridge if needed, registers the `walter` stdio
+MCP server with the selected CLI, runs a short live-connection prompt, and then
+starts a fresh interactive CLI session. After setup, the dock panel keeps only
+the normal **Launch AI CLI** action and user-meaningful AI changes; connection
+details remain in the settings dialog.
+
+Do not invoke `walter-mcp` separately in a terminal during normal use; the MCP
+client launches it over stdio.
 
 To smoke-test the process and its installed entry point:
 
@@ -170,7 +165,8 @@ To smoke-test the process and its installed entry point:
 It waits for MCP messages on standard input. A blank terminal with no immediate
 output is normal. Stop it with `Ctrl+C`, then let the MCP client launch it.
 
-Restart or reconnect the MCP client after changing its configuration.
+For an already-open AI CLI session, close that old session and use **Launch AI
+CLI** from the dock panel for subsequent sessions.
 
 ## First live session
 
@@ -345,6 +341,27 @@ For a saved document:
 For an unsaved document, supply a path ending in `.fcstd.snapshot.json`. The
 snapshot is deterministic and is intended for human-readable Git diffs; it is
 not proof of geometric validity.
+
+### Save As and open document
+
+To preserve the current live DAG under another name:
+
+> Save the active document as `/absolute/path/bracket-v2.FCStd`. Refuse
+> overwrite unless I explicitly approve it.
+
+To open another native document without restarting FreeCAD:
+
+> Open `/absolute/path/reference.FCStd` in W.A.L.T.E.R. and make it the active
+> document.
+
+Relative filenames are resolved next to the active document, and an already
+open document can be switched to by internal `Name` without reopening it:
+
+> Activate the already open `MountImproved` document.
+
+These operations are typed MCP calls executed inside the FreeCAD bridge. The
+controlled Python escape hatch still blocks direct `saveAs`, `saveCopy`,
+`openDocument`, `App`, and `FreeCAD` access.
 
 ### TechDraw
 

@@ -4,14 +4,14 @@
 
 1. Виберіть W.A.L.T.E.R. workbench.
 2. Натисніть **Start** у док-панелі.
-3. Перевірте, чи показано адресу `127.0.0.1:43871`.
+3. Для перевірки Port відкрийте **W.A.L.T.E.R. → AI Connection Settings...**.
 
 Якщо port зайнятий другим FreeCAD:
 
-1. змініть Port у панелі;
-2. натисніть **Copy MCP Config**;
-3. оновіть `WALTER_BRIDGE_PORT` у AI MCP config;
-4. reconnect AI client.
+1. відкрийте **W.A.L.T.E.R. → AI Connection Settings...**;
+2. змініть Port і натисніть
+   **Set Up AI Connection**;
+3. використовуйте свіжий AI CLI terminal, який відкрила кнопка.
 
 ## `BUSY_IN_EDIT_MODE`
 
@@ -39,11 +39,11 @@ Use the new state_revision and confirm the target before retrying.
 
 ## AI CLI не запускається
 
-1. Відкрийте поле **AI CLI** у W.A.L.T.E.R. панелі.
+1. Відкрийте **W.A.L.T.E.R. → AI Connection Settings...**.
 2. Виберіть `copilot` або `agy`.
 3. Або введіть повну command name/custom path.
 4. Натисніть Enter.
-5. Повторіть **Launch AI CLI**.
+5. Повторіть **Set Up AI Connection**, а далі використовуйте **Launch AI CLI**.
 
 Якщо executable відсутній, W.A.L.T.E.R. показує explicit error і не відкриває
 порожній terminal.
@@ -59,14 +59,40 @@ agy --version
 
 ## MCP config не працює
 
-1. Натисніть **Copy MCP Config** у FreeCAD-панелі.
-2. Замініть/вставте конфігурацію у ваш AI client.
-3. Перевірте absolute path до `.venv/bin/walter-mcp`.
-4. Переконайтесь, що port у config збігається з панеллю.
-5. Повністю reconnect/restart AI client.
+1. Закрийте стару AI CLI-сесію.
+2. Відкрийте **W.A.L.T.E.R. → AI Connection Settings...** і натисніть
+   **Set Up AI Connection**.
+3. Зачекайте перевірний prompt і запуск нового terminal.
+4. Продовжуйте роботу лише у свіжій AI CLI-сесії.
+5. Якщо панель показує unsupported command, виберіть `copilot`, `agy`,
+   `claude`, `gemini` або `codex`.
 
 Не запускайте `walter-mcp` вручну під час звичайної роботи: AI client має
 запускати його як stdio process.
+
+## Перевірка того, що саме викликав AI
+
+Попросіть AI викликати `get_mcp_audit_summary`. Перевірте:
+
+- `event_counts["mcp_tool_call"]` — скільки tool calls прийшов MCP-сервер;
+- `event_counts["bridge_call"]` — скільки frames дійшло до FreeCAD Bridge;
+- `status`, `method`, `duration_ms`, `error_code`;
+- `observability.external_ai_file_reads`, який має значення
+  `not_observable_by_mcp_server`.
+
+Локальний JSONL-файл:
+
+```bash
+tail -n 50 ~/.local/state/walter-cad/mcp-audit.jsonl
+```
+
+Якщо tool call є в log, а bridge call немає, проблема до socket boundary:
+найчастіше schema validation або недоступний Bridge. Якщо bridge call має
+`error`, перевірте `error_code` замість повторювати mutation.
+
+Пряме читання `.FCStd` або repository file через окремий AI CLI/IDE file tool не
+потрапляє до цього log. Для повного desktop/process audit потрібні hooks самого
+AI client або OS-level tracing.
 
 ## `NO_ACTIVE_DOCUMENT`
 
@@ -91,6 +117,23 @@ Inspect the newly active document and report its state_revision.
 2. Переконайтесь, що `Cube.Visibility = true`.
 3. Перевірте, чи `Length`, `Width`, `Height` додатні.
 4. Попросіть AI inspect document і geometry audit.
+
+## У дереві залишилися reference/temporary objects
+
+Не просіть AI обходити sandbox через `execute_freecad_python` для `removeObject`
+або `ViewObject.Visibility`. Ці прямі атрибути навмисно заблоковані.
+
+Натомість попросіть AI:
+
+1. повторно виконати `inspect_document`;
+2. визначити точні внутрішні `Name`;
+3. викликати `cleanup_model_tree` з актуальним `expected_revision`;
+4. передати reference/DatumPlane objects у `hide_object_names`, а підтверджені
+   одноразові helper objects — у `delete_object_names`.
+
+Операція виконується як одна undoable FreeCAD transaction. Вона відхилиться до
+зміни, якщо будь-яка назва відсутня або один object вказаний одночасно для hide
+і delete.
 
 ## Швидка локальна перевірка
 
