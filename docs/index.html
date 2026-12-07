@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>W.A.L.T.E.R. — Live Bi-Directional AI Engineering Partner for FreeCAD</title>
+  <meta
+    name="description"
+    content="W.A.L.T.E.R. connects AI clients directly to the live FreeCAD document DAG via an in-process Qt main-thread bridge with atomic Ctrl+Z transactions and optimistic revision locking."
+  >
+  <link rel="stylesheet" href="assets/css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#top" aria-label="W.A.L.T.E.R. Home">
+        <svg class="brand-mark" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" />
+          <line x1="12" y1="5" x2="12" y2="19" stroke="currentColor" stroke-width="1.2" />
+          <line x1="5" y1="12" x2="19" y2="12" stroke="currentColor" stroke-width="1.2" />
+          <circle cx="12" cy="12" r="3" fill="none" stroke="var(--accent)" stroke-width="1.5" />
+        </svg>
+        <span class="brand-name">W.A.L.T.E.R.</span>
+        <span class="brand-meta mono">FreeCAD <span data-bind="freecad_version">1.1.1</span> · MCP 0.1.0</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#simulator">Simulator</a>
+        <a href="#guarantees">Guarantees</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#tools">Tools</a>
+        <a href="#quickstart">Quick Start</a>
+        <a href="#verification">Verification &amp; ADRs</a>
+      </nav>
+
+      <button
+        type="button"
+        id="theme-toggle"
+        class="btn btn-ghost mono"
+        aria-label="Toggle color theme"
+        title="Switch between Dark Graphite and Light Technical Blueprint"
+      >
+        <span class="theme-dot" aria-hidden="true"></span>
+        <span id="theme-label">Graphite</span>
+      </button>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- 1. Hero + Interactive Triangle Simulator -->
+    <section id="simulator" class="section hero-section">
+      <div class="container">
+        <div class="hero-header">
+          <p class="eyebrow mono">FreeCAD — AI — Engineer</p>
+          <h1>Live bi-directional AI engineering partner inside FreeCAD</h1>
+          <p class="hero-lead">
+            W.A.L.T.E.R. treats the live FreeCAD document DAG in memory as the single source of truth.
+            Human engineers and AI tools co-edit the same native <code>PartDesign</code> model in real time
+            with zero restarts, optimistic revision checks, and single-step <code>Ctrl+Z</code> Undo.
+          </p>
+
+          <dl class="metrics-strip" aria-label="Verified repository metrics">
+            <div class="metric-item">
+              <dt class="mono">Unit Tests</dt>
+              <dd class="mono"><span data-bind="unit_tests">211</span> <span class="metric-sub">pytest</span></dd>
+            </div>
+            <div class="metric-item">
+              <dt class="mono">Headless FreeCAD</dt>
+              <dd class="mono"><span data-bind="headless_tests">45</span> <span class="metric-sub">FreeCADCmd</span></dd>
+            </div>
+            <div class="metric-item">
+              <dt class="mono">GUI E2E &amp; Smoke</dt>
+              <dd class="mono"><span data-bind="gui_scripts">13</span> <span class="metric-sub">FreeCAD <span data-bind="freecad_version">1.1.1</span></span></dd>
+            </div>
+            <div class="metric-item">
+              <dt class="mono">Live Tool Surface</dt>
+              <dd class="mono"><span data-bind="mcp_tools">41</span> <span class="metric-sub">MCP + <span data-bind="reusable_tools">6</span> tools</span></dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="simulator-shell" aria-label="Interactive FreeCAD-AI-Engineer Triangle Simulator">
+          <div class="simulator-bar">
+            <div class="sim-title mono">
+              <span class="status-led" id="sim-led" aria-hidden="true"></span>
+              <span>LIVE TRIANGLE SIMULATOR</span>
+              <span class="sim-sep">·</span>
+              <span>Bracket_Live.FCStd</span>
+            </div>
+            <div class="sim-status-group mono">
+              <span class="badge" id="sim-rev-badge">state_revision: 4</span>
+              <span class="badge badge-ok" id="sim-mode-badge">Edit Mode: Ready</span>
+            </div>
+          </div>
+
+          <div class="simulator-grid">
+            <!-- Left Panel: Live FreeCAD DAG -->
+            <div class="sim-panel">
+              <div class="panel-head">
+                <h2 class="panel-title">1. Live FreeCAD DAG</h2>
+                <span class="mono panel-meta">DocumentObserver</span>
+              </div>
+              <ul class="dag-tree mono" id="sim-dag-tree" aria-label="Document object tree"></ul>
+              <div class="dag-inspector mono" id="sim-dag-inspector">
+                Select a node in the DAG or click <strong>Face7</strong> in the viewport.
+              </div>
+            </div>
+
+            <!-- Center Panel: Interactive Blueprint Viewport -->
+            <div class="sim-panel sim-viewport-panel">
+              <div class="panel-head">
+                <h2 class="panel-title">2. FreeCAD Viewport</h2>
+                <span class="mono panel-meta" id="sim-selection-label">Selection: None</span>
+              </div>
+
+              <div class="viewport-stage">
+                <svg
+                  id="sim-viewport-svg"
+                  viewBox="0 0 420 270"
+                  role="img"
+                  aria-label="Interactive parametric mounting bracket schematic"
+                >
+                  <defs>
+                    <pattern id="vp-grid" width="20" height="20" patternUnits="userSpaceOnUse">
+                      <path d="M 20 0 L 0 0 0 20" fill="none" stroke="currentColor" stroke-opacity="0.08" stroke-width="1" />
+                    </pattern>
+                  </defs>
+                  <rect width="420" height="270" fill="url(#vp-grid)" class="vp-bg-grid" />
+
+                  <!-- Coordinate triad -->
+                  <g class="vp-triad mono" transform="translate(32, 232)">
+                    <line x1="0" y1="0" x2="26" y2="0" stroke="var(--danger)" stroke-width="1.5" />
+                    <text x="30" y="4" fill="var(--danger)" font-size="10">X</text>
+                    <line x1="0" y1="0" x2="0" y2="-26" stroke="var(--accent-alt)" stroke-width="1.5" />
+                    <text x="-3" y="-30" fill="var(--accent-alt)" font-size="10">Z</text>
+                  </g>
+
+                  <!-- Bracket Isometric Extrusion -->
+                  <g id="vp-part" transform="translate(80, 52)">
+                    <!-- Bottom / side extrusion faces whose height responds to VarSet.Thickness -->
+                    <polygon
+                      id="vp-side-front"
+                      points="0,95 200,95 200,113 0,113"
+                      class="vp-side"
+                    />
+                    <polygon
+                      id="vp-side-right"
+                      points="200,95 260,35 260,53 200,113"
+                      class="vp-side-shade"
+                    />
+                    <!-- Top face: Face7 (clickable) -->
+                    <polygon
+                      id="vp-face7"
+                      points="0,95 60,35 260,35 200,95"
+                      class="vp-face"
+                      tabindex="0"
+                      role="button"
+                      aria-label="Select Face7 on BasePlate"
+                    />
+                    <text x="122" y="69" class="vp-face-label mono" font-size="11">Face7</text>
+
+                    <!-- 4x M4 Pattern Holes (toggled when M4_Pattern feature is active) -->
+                    <g id="vp-holes" hidden>
+                      <ellipse cx="74" cy="52" rx="7" ry="4" class="vp-hole" />
+                      <ellipse cx="204" cy="52" rx="7" ry="4" class="vp-hole" />
+                      <ellipse cx="44" cy="80" rx="7" ry="4" class="vp-hole" />
+                      <ellipse cx="174" cy="80" rx="7" ry="4" class="vp-hole" />
+                    </g>
+
+                    <!-- Thickness dimension callout -->
+                    <g id="vp-dim-thickness" class="vp-dim mono">
+                      <line x1="272" y1="35" x2="272" y2="53" stroke="currentColor" stroke-width="1.2" />
+                      <line x1="266" y1="35" x2="278" y2="35" stroke="currentColor" stroke-width="1" />
+                      <line x1="266" y1="53" x2="278" y2="53" stroke="currentColor" stroke-width="1" />
+                      <text x="282" y="48" id="vp-thickness-text" font-size="11">6.0 mm</text>
+                    </g>
+                  </g>
+
+                  <!-- Edit mode guard banner inside viewport -->
+                  <g id="vp-edit-overlay" hidden>
+                    <rect x="78" y="12" width="264" height="26" rx="3" class="vp-edit-pill" />
+                    <text x="210" y="29" text-anchor="middle" class="mono vp-edit-text" font-size="11">
+                      Task Panel Open: BaseSketch (getInEdit)
+                    </text>
+                  </g>
+                </svg>
+              </div>
+
+              <div class="viewport-controls">
+                <label class="slider-control mono" for="sim-thickness-slider">
+                  <span>VarSet.Thickness</span>
+                  <input
+                    id="sim-thickness-slider"
+                    type="range"
+                    min="3"
+                    max="14"
+                    step="0.5"
+                    value="6"
+                  >
+                  <strong id="sim-thickness-val">6.0 mm</strong>
+                </label>
+                <button type="button" class="btn btn-sm mono" id="sim-select-face7">
+                  Select Face7
+                </button>
+              </div>
+            </div>
+
+            <!-- Right Panel: W.A.L.T.E.R. Console -->
+            <div class="sim-panel">
+              <div class="panel-head">
+                <h2 class="panel-title">3. W.A.L.T.E.R. Console</h2>
+                <span class="mono panel-meta">127.0.0.1:43871</span>
+              </div>
+
+              <div class="sim-actions">
+                <button type="button" class="btn btn-primary" id="sim-btn-holes">
+                  Add 4x M4 holes on selected face
+                </button>
+                <button type="button" class="btn" id="sim-btn-editmode">
+                  Simulate Open Sketch (<code>BUSY_IN_EDIT_MODE</code>)
+                </button>
+                <button type="button" class="btn" id="sim-btn-undo" disabled>
+                  Press <code>Ctrl+Z</code> (Atomic Undo)
+                </button>
+              </div>
+
+              <pre class="console-log mono" id="sim-console" aria-live="polite"></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Engineering Guarantees -->
+    <section id="guarantees" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow mono">Core Invariants</p>
+          <h2>Engineering guarantees enforced in code</h2>
+          <p class="section-sub">
+            Every write path in <code>walter_bridge</code> and <code>walter_mcp</code> upholds five architectural invariants verified by unit, headless, and GUI tests.
+          </p>
+        </div>
+
+        <div class="card-grid guarantees-grid">
+          <article class="card">
+            <div class="card-index mono">01</div>
+            <h3>Real-time co-editing without restarts</h3>
+            <p>
+              <code>DocumentObserver</code> tracks every human and AI change via a monotonic <code>state_revision</code>.
+              Write tools require <code>expected_revision</code> and reject stale edits with <code>REVISION_MISMATCH</code> instead of overwriting human work.
+            </p>
+            <div class="card-footer mono">doc.recompute() + Gui.updateGui()</div>
+          </article>
+
+          <article class="card">
+            <div class="card-index mono">02</div>
+            <h3>Atomic <code>Ctrl+Z</code> &amp; edit-mode guard</h3>
+            <p>
+              Every mutating RPC runs on Qt's main thread via <code>QTimer</code> inside a single <code>WALTER:</code> transaction.
+              If a Sketch or Task Panel is open, <code>getInEdit()</code> aborts immediately with <code>BUSY_IN_EDIT_MODE</code>.
+            </p>
+            <div class="card-footer mono">openTransaction() / commitTransaction()</div>
+          </article>
+
+          <article class="card">
+            <div class="card-index mono">03</div>
+            <h3>Native parametric cleanliness</h3>
+            <p>
+              Features are authored natively with <code>PartDesign::Body</code>, <code>App::VarSet</code> expressions,
+              <code>DoF = 0</code> sketches, and Origin or <code>DatumPlane</code> anchoring—keeping dress-ups at the Body tail.
+            </p>
+            <div class="card-footer mono">DoF == 0 · TNP-safe supports</div>
+          </article>
+
+          <article class="card">
+            <div class="card-index mono">04</div>
+            <h3>Verified manufacturing exports</h3>
+            <p>
+              <code>STEP</code>, <code>3MF</code>, <code>STL</code>, and face-normal <code>DXF</code> exports undergo automated round-trip verification
+              in a temporary hidden document before returning success, checking bounding dimensions within <code>0.01 mm</code>.
+            </p>
+            <div class="card-footer mono">1:1 face-normal DXF · round-trip check</div>
+          </article>
+
+          <article class="card">
+            <div class="card-index mono">05</div>
+            <h3>Self-evolving <code>walter_tools/</code> library</h3>
+            <p>
+              Reusable Python tools in <code>walter_tools/</code> are searched before custom code, hot-reloaded with
+              <code>importlib.reload()</code>, and promoted only after passing an AST safety gate, SHA-256 pinning, and headless <code>FreeCADCmd</code> tests.
+            </p>
+            <div class="card-footer mono">AST gate · source_sha256 · hot-reload</div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Architecture at a Glance -->
+    <section id="architecture" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow mono">System Topology</p>
+          <h2>Architecture at a glance</h2>
+          <p class="section-sub">
+            Strict process and thread boundaries keep MCP validation stateless while isolating FreeCAD's Qt/Coin3D state on the main GUI thread.
+          </p>
+        </div>
+
+        <div class="arch-frame">
+          <svg
+            class="arch-svg"
+            viewBox="0 0 980 270"
+            role="img"
+            aria-label="W.A.L.T.E.R. architecture diagram: AI Client to walter_mcp over stdio, walter_bridge over loopback TCP 127.0.0.1:43871 and QTimer main thread, into the Live FreeCAD DAG"
+          >
+            <defs>
+              <marker id="arrow-fwd" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 1 L 8 5 L 0 9 z" fill="var(--accent)" />
+              </marker>
+              <marker id="arrow-rev" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 10 1 L 2 5 L 10 9 z" fill="var(--accent-alt)" />
+              </marker>
+            </defs>
+
+            <!-- Node 1: AI Client -->
+            <g transform="translate(18, 45)">
+              <rect width="195" height="170" rx="4" class="arch-box" />
+              <text x="16" y="28" class="arch-kicker mono">STDIO HOST</text>
+              <text x="16" y="52" class="arch-title">AI Client</text>
+              <text x="16" y="78" class="arch-line mono">Claude Code</text>
+              <text x="16" y="98" class="arch-line mono">Gemini CLI / Codex</text>
+              <text x="16" y="128" class="arch-note">Sends typed tools/call</text>
+              <text x="16" y="146" class="arch-note">Reads viewport PNGs</text>
+            </g>
+
+            <!-- Connector 1 -->
+            <g transform="translate(213, 118)">
+              <line x1="6" y1="0" x2="62" y2="0" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arrow-fwd)" />
+              <line x1="6" y1="16" x2="62" y2="16" stroke="var(--accent-alt)" stroke-width="1.4" marker-start="url(#arrow-rev)" />
+              <text x="34" y="-12" text-anchor="middle" class="arch-conn mono">stdio</text>
+              <text x="34" y="34" text-anchor="middle" class="arch-conn-sub mono">JSON Schema</text>
+            </g>
+
+            <!-- Node 2: walter_mcp -->
+            <g transform="translate(281, 45)">
+              <rect width="205" height="170" rx="4" class="arch-box" />
+              <text x="16" y="28" class="arch-kicker mono">THIN PROXY</text>
+              <text x="16" y="52" class="arch-title">walter_mcp</text>
+              <text x="16" y="78" class="arch-line mono">41 typed MCP tools</text>
+              <text x="16" y="98" class="arch-line mono">Pydantic strict models</text>
+              <text x="16" y="128" class="arch-note">Local 0600 audit JSONL</text>
+              <text x="16" y="146" class="arch-note">Timeout reconciliation</text>
+            </g>
+
+            <!-- Connector 2 -->
+            <g transform="translate(486, 118)">
+              <line x1="6" y1="0" x2="72" y2="0" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arrow-fwd)" />
+              <line x1="6" y1="16" x2="72" y2="16" stroke="var(--accent-alt)" stroke-width="1.4" marker-start="url(#arrow-rev)" />
+              <text x="39" y="-12" text-anchor="middle" class="arch-conn mono">127.0.0.1:43871</text>
+              <text x="39" y="34" text-anchor="middle" class="arch-conn-sub mono">NDJSON RPC</text>
+            </g>
+
+            <!-- Node 3: walter_bridge -->
+            <g transform="translate(564, 45)">
+              <rect width="205" height="170" rx="4" class="arch-box arch-box-accent" />
+              <text x="16" y="28" class="arch-kicker mono">IN-PROCESS ADDON</text>
+              <text x="16" y="52" class="arch-title">walter_bridge</text>
+              <text x="16" y="78" class="arch-line mono">TCP thread + Queue</text>
+              <text x="16" y="98" class="arch-line mono">QTimer main-thread</text>
+              <text x="16" y="128" class="arch-note">getInEdit() guard</text>
+              <text x="16" y="146" class="arch-note">Request journal &amp; Undo</text>
+            </g>
+
+            <!-- Connector 3 -->
+            <g transform="translate(769, 118)">
+              <line x1="6" y1="0" x2="46" y2="0" stroke="var(--accent)" stroke-width="1.6" marker-end="url(#arrow-fwd)" />
+              <line x1="6" y1="16" x2="46" y2="16" stroke="var(--accent-alt)" stroke-width="1.4" marker-start="url(#arrow-rev)" />
+              <text x="26" y="-12" text-anchor="middle" class="arch-conn mono">Qt</text>
+              <text x="26" y="34" text-anchor="middle" class="arch-conn-sub mono">DAG</text>
+            </g>
+
+            <!-- Node 4: Live FreeCAD DAG -->
+            <g transform="translate(821, 45)">
+              <rect width="141" height="170" rx="4" class="arch-box" />
+              <text x="14" y="28" class="arch-kicker mono">TRUTH</text>
+              <text x="14" y="52" class="arch-title">FreeCAD</text>
+              <text x="14" y="78" class="arch-line mono">PartDesign</text>
+              <text x="14" y="98" class="arch-line mono">Sketcher</text>
+              <text x="14" y="118" class="arch-line mono">VarSet / FEM</text>
+              <text x="14" y="146" class="arch-note">Coin3D Viewport</text>
+            </g>
+
+            <!-- Bottom caption inside diagram -->
+            <text x="490" y="250" text-anchor="middle" class="arch-caption mono">
+              request_id · deadline_ms · expected_revision · atomic WALTER: transaction · ConsoleObserver diagnostics
+            </text>
+          </svg>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Interactive Capability & Tool Explorer -->
+    <section id="tools" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow mono">Repository-Synced Catalog</p>
+          <h2>Capability &amp; tool explorer</h2>
+          <p class="section-sub">
+            Every tool listed below is extracted directly from <code>walter_mcp/server.py</code> and <code>walter_tools/registry.json</code> via <code>scripts/build_site.py</code>.
+          </p>
+        </div>
+
+        <div class="explorer-controls">
+          <div class="explorer-tabs" role="tablist" aria-label="Tool catalog source">
+            <button
+              type="button"
+              role="tab"
+              aria-selected="true"
+              class="tab-btn active mono"
+              data-source="mcp"
+              id="tab-mcp"
+            >
+              MCP Tools (<span data-bind="mcp_tools">41</span>)
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected="false"
+              class="tab-btn mono"
+              data-source="reusable"
+              id="tab-reusable"
+            >
+              walter_tools/ (<span data-bind="reusable_tools">6</span>)
+            </button>
+          </div>
+
+          <label class="search-box">
+            <span class="sr-only">Filter tools</span>
+            <input
+              type="search"
+              id="tool-search"
+              placeholder="Search tool name, parameter, or description..."
+              autocomplete="off"
+            >
+          </label>
+        </div>
+
+        <div class="filter-bar" id="tool-category-filters" aria-label="Category filters"></div>
+        <div class="tool-count-bar mono" id="tool-count-bar"></div>
+        <div class="tool-grid" id="tool-grid"></div>
+      </div>
+    </section>
+
+    <!-- 5. Zero-Friction Quick Start Configurator -->
+    <section id="quickstart" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow mono">Local Setup</p>
+          <h2>Zero-friction quick start configurator</h2>
+          <p class="section-sub">
+            Select your AI client and FreeCAD installation to generate the exact addon install command, MCP registration snippet, and live handshake prompt.
+          </p>
+        </div>
+
+        <div class="configurator">
+          <div class="config-controls">
+            <div class="control-group">
+              <span class="control-label mono">AI Client</span>
+              <div class="segmented" role="group" aria-label="Select AI client" id="qs-client-group">
+                <button type="button" class="seg-btn active mono" data-client="claude">Claude Code</button>
+                <button type="button" class="seg-btn mono" data-client="gemini">Gemini CLI</button>
+                <button type="button" class="seg-btn mono" data-client="codex">Codex</button>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <span class="control-label mono">FreeCAD Install</span>
+              <div class="segmented" role="group" aria-label="Select FreeCAD installation" id="qs-install-group">
+                <button type="button" class="seg-btn active mono" data-install="appimage">AppImage</button>
+                <button type="button" class="seg-btn mono" data-install="flatpak">Flatpak</button>
+                <button type="button" class="seg-btn mono" data-install="system">System</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="config-outputs">
+            <div class="code-card">
+              <div class="code-head">
+                <span class="mono">1. Install Python environment &amp; FreeCAD WalterBridge addon</span>
+                <button type="button" class="btn btn-sm mono copy-btn" data-copy-target="qs-install-cmd">Copy</button>
+              </div>
+              <pre class="code-block mono" id="qs-install-cmd"></pre>
+            </div>
+
+            <div class="code-card">
+              <div class="code-head">
+                <span class="mono" id="qs-mcp-title">2. Register W.A.L.T.E.R. MCP server</span>
+                <button type="button" class="btn btn-sm mono copy-btn" data-copy-target="qs-mcp-cmd">Copy</button>
+              </div>
+              <pre class="code-block mono" id="qs-mcp-cmd"></pre>
+            </div>
+
+            <div class="code-card">
+              <div class="code-head">
+                <span class="mono">3. Portable MCP JSON snippet (alternative manual config)</span>
+                <button type="button" class="btn btn-sm mono copy-btn" data-copy-target="qs-json-snippet">Copy</button>
+              </div>
+              <pre class="code-block mono" id="qs-json-snippet"></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Verification, Honest Scope & ADR Log -->
+    <section id="verification" class="section">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow mono">Verification &amp; Decisions</p>
+          <h2>Test coverage, honest scope &amp; ADR log</h2>
+          <p class="section-sub">
+            Local verification runs via <code>scripts/verify_local.sh</code>. Architectural changes are tracked append-only in <code>docs/adr/</code>.
+          </p>
+        </div>
+
+        <div class="two-col-grid">
+          <div class="panel-card">
+            <h3>Local Verification Pipeline</h3>
+            <p class="panel-lead mono">scripts/verify_local.sh · FreeCAD <span data-bind="freecad_version">1.1.1</span></p>
+            <ul class="check-list" id="verify-checklist">
+              <li>
+                <span class="check-badge mono">PASS</span>
+                <div>
+                  <strong>Pure Python Unit Suite</strong>
+                  <p class="muted"><span data-bind="unit_tests">211</span> unit tests covering JSON-RPC framing, queue marshaling, <code>state_revision</code> locking, schema validation, and the AST safety gate.</p>
+                </div>
+              </li>
+              <li>
+                <span class="check-badge mono">FREE</span>
+                <div>
+                  <strong>Headless FreeCAD Suite</strong>
+                  <p class="muted"><span data-bind="headless_tests">45</span> test functions across <code>tests/headless/</code> and <code>walter_tools/tests/</code> covering native modeling, <code>DoF = 0</code>, DFM, FEM, TechDraw, and export round-trips.</p>
+                </div>
+              </li>
+              <li>
+                <span class="check-badge mono">E2E</span>
+                <div>
+                  <strong>GUI Smoke &amp; Collaborative E2E</strong>
+                  <p class="muted"><span data-bind="gui_scripts">13</span> <code>xvfb-run</code> FreeCAD GUI verification scripts (including <span data-bind="e2e_scripts">4</span> multi-turn E2E workflows) testing <code>Ctrl+Z</code>, <code>BUSY_IN_EDIT_MODE</code>, and tool promotion.</p>
+                </div>
+              </li>
+              <li>
+                <span class="check-badge mono">LINT</span>
+                <div>
+                  <strong>Ruff &amp; ADR Immutability</strong>
+                  <p class="muted">Enforces <code>ruff check</code> across all Python packages and runs <code>scripts/check_adr_append_only.py</code>.</p>
+                </div>
+              </li>
+            </ul>
+          </div>
+
+          <div class="panel-card">
+            <h3>Current Scope &amp; Limits</h3>
+            <p class="panel-lead mono">Transparent engineering boundaries</p>
+            <ul class="limits-list">
+              <li>
+                <strong>FEM Scope</strong>
+                <p>Runs bounded linear static stress and modal frequency analyses using FreeCAD's native FEM workbench (<code>Gmsh</code> + <code>CalculiX</code>). Nonlinear contact, buckling, fatigue, and thermal-fluid coupling are out of scope.</p>
+              </li>
+              <li>
+                <strong>DFM Heuristics</strong>
+                <p><code>audit_dfm</code> inspects B-Rep geometry (<code>Part.BOPCheck</code>, opposing-face wall thickness, overhang angles, SheetMetal bend radius/K-factor, CNC internal corner radius, and swept tool-reach clearance) rather than simulating full CAM G-code toolpaths.</p>
+              </li>
+              <li>
+                <strong>Local Loopback Security</strong>
+                <p><code>walter_bridge</code> binds exclusively to <code>127.0.0.1:43871</code> with <code>walter_mcp</code> running over local <code>stdio</code> and logging calls to <code>0600</code> audit JSONL. It is designed for local workstation co-editing, not remote network exposure.</p>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="adr-panel">
+          <div class="adr-header">
+            <div>
+              <h3>Architecture Decision Records (<span data-bind="adrs">34</span>)</h3>
+              <p class="muted">Synced from <code>docs/adr/README.md</code>. Foundational contracts (<code>ADR-0001</code>–<code>ADR-0006</code>) through recent hardening decisions.</p>
+            </div>
+            <div class="adr-filters" id="adr-filters" role="group" aria-label="Filter ADRs">
+              <button type="button" class="chip active mono" data-adr-filter="foundational">Foundational (0001–0006)</button>
+              <button type="button" class="chip mono" data-adr-filter="all">All (<span data-bind="adrs">34</span>)</button>
+              <button type="button" class="chip mono" data-adr-filter="proposed">Proposed</button>
+            </div>
+          </div>
+
+          <div class="adr-table-wrap">
+            <table class="adr-table">
+              <thead>
+                <tr>
+                  <th class="mono">ID</th>
+                  <th>Decision</th>
+                  <th class="mono">Status</th>
+                  <th class="mono">Date</th>
+                  <th class="mono">Modules</th>
+                </tr>
+              </thead>
+              <tbody id="adr-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner mono">
+      <span>W.A.L.T.E.R. — Workbench Assistant for Live Topology, Engineering &amp; Review</span>
+      <span>Static site · Pure HTML5 + CSS + Vanilla JS · Synced via scripts/build_site.py</span>
+    </div>
+  </footer>
+
+  <script type="module" src="assets/js/main.js"></script>
+</body>
+</html>
