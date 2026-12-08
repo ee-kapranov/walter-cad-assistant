@@ -9,6 +9,7 @@ from walter_bridge.runtime import (
     AI_CONNECTION_PROMPT,
     available_ai_clis,
     connection_setup_script,
+    detect_terminal,
     format_ai_activity,
     launch_spec,
     load_config,
@@ -16,6 +17,7 @@ from walter_bridge.runtime import (
     read_preferences,
     recent_ai_activity,
     sanitize_launch_environment,
+    shell_command,
     tools_root,
     workspace_path,
 )
@@ -93,6 +95,82 @@ def test_launch_spec_reports_missing_ai_cli() -> None:
             ai_cli_command="walter-definitely-missing-cli",
             working_directory=Path("/tmp/design"),
         )
+
+
+def test_launch_spec_uses_windows_terminal_working_directory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("walter_bridge.runtime.sys.platform", "win32")
+    monkeypatch.setattr(
+        "walter_bridge.runtime.shutil.which",
+        lambda name: {
+            "wt.exe": r"C:\Windows\wt.exe",
+            "copilot.exe": r"C:\Tools\copilot.exe",
+        }.get(name),
+    )
+
+    program, arguments, working_directory = launch_spec(
+        terminal_command="wt.exe --tabColor #336699",
+        ai_cli_command="copilot.exe --agent freecad",
+        working_directory=Path(r"C:\Projects\CAD"),
+    )
+
+    assert program == "wt.exe"
+    assert arguments == [
+        "--tabColor",
+        "#336699",
+        "-d",
+        r"C:\Projects\CAD",
+        "--",
+        "copilot.exe",
+        "--agent",
+        "freecad",
+    ]
+    assert working_directory == r"C:\Projects\CAD"
+
+
+def test_windows_terminal_falls_back_to_powershell(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("walter_bridge.runtime.sys.platform", "win32")
+    monkeypatch.setattr(
+        "walter_bridge.runtime.shutil.which",
+        lambda name: r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+        if name == "powershell.exe"
+        else None,
+    )
+
+    assert detect_terminal() == "powershell.exe"
+    assert shell_command("Write-Host 'ready'") == [
+        "powershell.exe",
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-NoExit",
+        "-Command",
+        "Write-Host 'ready'",
+    ]
+
+
+def test_windows_connection_setup_uses_powershell(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("walter_bridge.runtime.sys.platform", "win32")
+    monkeypatch.setattr(
+        "walter_bridge.runtime.shutil.which",
+        lambda name: rf"C:\Tools\{name}" if name == "copilot.exe" else None,
+    )
+
+    script = connection_setup_script(
+        ai_cli_command="copilot.exe",
+        config={"workspace_path": r"C:\Walter", "mcp_command": r"C:\Walter\walter.exe"},
+        port=43991,
+    )
+
+    assert script.startswith("$ErrorActionPreference = 'Stop'")
+    assert "'copilot.exe' 'mcp' 'add'" in script
+    assert r"C:\Walter\walter.exe" in script
+    assert "/bin/sh" not in script
 
 
 def test_invalid_config_surfaces_error(tmp_path: Path) -> None:

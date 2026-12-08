@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shlex
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +20,7 @@ if getattr(App, "GuiUp", False):
         read_preferences,
         recent_ai_activity,
         sanitize_launch_environment,
+        shell_command,
         workspace_path,
         write_preferences,
     )
@@ -240,7 +240,7 @@ if getattr(App, "GuiUp", False):
                 )
                 program, arguments, working_dir = launch_spec(
                     terminal_command=preferences["terminal_command"],
-                    ai_cli_command=f"/bin/sh -c {shlex.quote(script)}",
+                    ai_cli_command=shell_command(script),
                     working_directory=working_directory,
                 )
                 environment = QtCore.QProcessEnvironment()

@@ -21,6 +21,24 @@ def test_addon_targets_cover_appimage_and_flatpak(tmp_path: Path) -> None:
     assert targets["flatpak"].as_posix().endswith(
         ".var/app/org.freecad.FreeCAD/data/FreeCAD/v1-1/Mod/WalterBridge"
     )
+    assert targets["system"].as_posix().endswith(
+        ".local/share/FreeCAD/Mod/WalterBridge"
+    )
+
+
+def test_addon_targets_resolve_windows_appdata(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    appdata = tmp_path / "AppData" / "Roaming"
+    monkeypatch.setattr(install_addon.sys, "platform", "win32")
+
+    targets = install_addon.addon_targets(tmp_path, appdata=appdata)
+    selected = install_addon._selected_targets(targets, "auto")
+
+    assert selected == {
+        "windows": appdata / "FreeCAD" / "Mod" / "WalterBridge"
+    }
 
 
 def test_install_status_and_uninstall_round_trip(tmp_path: Path) -> None:

@@ -11,4 +11,5 @@ dist/
 *.FCStd1
 *.fcbak
 *.log
+*.registry.lock
 tests/gui/artifacts/
