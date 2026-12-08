@@ -6,12 +6,24 @@ import json
 import os
 import shlex
 import shutil
-from pathlib import Path
+import subprocess
+import sys
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 DEFAULT_BRIDGE_PORT = 43871
 BRIDGE_PREFERENCES = "User parameter:BaseApp/Preferences/Mod/WalterBridge"
-CONFIG_PATH = Path("~/.config/walter-cad/config.json").expanduser()
+if sys.platform == "win32":
+    CONFIG_PATH = (
+        Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming")))
+        / "walter-cad"
+        / "config.json"
+    )
+else:
+    config_home = Path(
+        os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))
+    )
+    CONFIG_PATH = config_home / "walter-cad" / "config.json"
 PACKAGE_DIR = Path(__file__).resolve().parent
 REPOSITORY_ROOT = PACKAGE_DIR.parent
 FORBIDDEN_LAUNCH_ENVIRONMENT = {
@@ -107,11 +119,16 @@ def mcp_command(config: dict[str, Any] | None = None) -> Path:
     settings = load_config() if config is None else config
     raw = settings.get("mcp_command")
     if raw is None:
-        return workspace_path(settings) / ".venv" / "bin" / "walter-mcp"
+        scripts_dir = "Scripts" if sys.platform == "win32" else "bin"
+        executable = "walter-mcp.exe" if sys.platform == "win32" else "walter-mcp"
+        return workspace_path(settings) / ".venv" / scripts_dir / executable
     elif not isinstance(raw, str) or not raw.strip():
         raise ValueError("mcp_command must be a non-empty string")
     command = Path(raw).expanduser()
-    if not command.is_absolute():
+    command_is_absolute = command.is_absolute() or (
+        sys.platform == "win32" and PureWindowsPath(raw).is_absolute()
+    )
+    if not command_is_absolute:
         command = workspace_path(settings) / command
     return command
 
@@ -195,7 +212,14 @@ def read_preferences(app: Any) -> dict[str, Any]:
     port = group.GetInt("port", DEFAULT_BRIDGE_PORT)
     if not 1 <= port <= 65535:
         port = DEFAULT_BRIDGE_PORT
-    default_terminal = shutil.which("gnome-terminal") or "gnome-terminal"
+    default_terminal = detect_terminal()
+    configured_terminal = group.GetString("terminal_command", default_terminal)
+    if _command_available(configured_terminal):
+        terminal_command = configured_terminal
+    else:
+        terminal_command = default_terminal
+        if configured_terminal != terminal_command:
+            group.SetString("terminal_command", terminal_command)
     default_ai = detect_ai_cli()
     configured_ai = group.GetString("ai_cli_command", default_ai)
     if _command_available(configured_ai):
@@ -208,7 +232,7 @@ def read_preferences(app: Any) -> dict[str, Any]:
         "auto_start": bool(group.GetBool("auto_start", False)),
         "port": port,
         "ai_cli_command": ai_cli_command,
-        "terminal_command": group.GetString("terminal_command", default_terminal),
+        "terminal_command": terminal_command,
     }
 
 
@@ -216,12 +240,22 @@ def detect_ai_cli() -> str:
     return next((name for name in AI_CLI_CANDIDATES if shutil.which(name)), "codex")
 
 
+def detect_terminal() -> str:
+    """Return an installed external terminal command for the current platform."""
+    candidates = (
+        ("wt.exe", "powershell.exe", "pwsh.exe", "cmd.exe")
+        if sys.platform == "win32"
+        else ("gnome-terminal", "konsole", "xfce4-terminal", "xterm")
+    )
+    return next((name for name in candidates if shutil.which(name)), candidates[0])
+
+
 def available_ai_clis() -> list[str]:
     return [name for name in AI_CLI_CANDIDATES if shutil.which(name)]
 
 
 def _command_available(command: str) -> bool:
-    tokens = shlex.split(command)
+    tokens = _split_command(command)
     if not tokens:
         return False
     executable = Path(tokens[0]).expanduser()
@@ -251,15 +285,54 @@ def sanitize_launch_environment(
     }
 
 
+def _split_command(command: str | list[str]) -> list[str]:
+    if isinstance(command, list):
+        return command.copy()
+    if sys.platform != "win32":
+        return shlex.split(command)
+    tokens = shlex.split(command, posix=False)
+    return [
+        token[1:-1]
+        if len(token) >= 2 and token[0] == token[-1] and token[0] in {'"', "'"}
+        else token
+        for token in tokens
+    ]
+
+
+def _powershell_quote(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _powershell_invocation(arguments: list[str]) -> str:
+    if not arguments:
+        raise ValueError("Command arguments cannot be empty")
+    return "& " + " ".join(_powershell_quote(value) for value in arguments)
+
+
+def shell_command(script: str) -> list[str]:
+    """Return a host shell invocation suitable for an external terminal."""
+    if sys.platform == "win32":
+        return [
+            "powershell.exe",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-NoExit",
+            "-Command",
+            script,
+        ]
+    return ["/bin/sh", "-c", script]
+
+
 def launch_spec(
     *,
     terminal_command: str,
-    ai_cli_command: str,
+    ai_cli_command: str | list[str],
     working_directory: Path,
 ) -> tuple[str, list[str], str]:
     """Build a detached terminal request for a host-installed AI CLI."""
-    terminal = shlex.split(terminal_command)
-    ai_cli = shlex.split(ai_cli_command)
+    terminal = _split_command(terminal_command)
+    ai_cli = _split_command(ai_cli_command)
     if not terminal or not ai_cli:
         raise ValueError("terminal_command and ai_cli_command must contain commands")
     terminal_path = shutil.which(terminal[0])
@@ -273,8 +346,23 @@ def launch_spec(
         )
     program = terminal[0]
     args = terminal[1:]
-    if Path(program).name == "gnome-terminal":
+    executable_name = Path(program).name.casefold()
+    if executable_name == "gnome-terminal":
         args.extend(["--working-directory", str(working_directory), "--", *ai_cli])
+    elif sys.platform == "win32" and executable_name == "wt.exe":
+        args.extend(["-d", str(working_directory), "--", *ai_cli])
+    elif sys.platform == "win32" and executable_name in {"powershell.exe", "pwsh.exe"}:
+        location = (
+            f"Set-Location -LiteralPath {_powershell_quote(str(working_directory))}; "
+            f"{_powershell_invocation(ai_cli)}"
+        )
+        args.extend(["-NoExit", "-Command", location])
+    elif sys.platform == "win32" and executable_name == "cmd.exe":
+        command = (
+            f'cd /d "{str(working_directory)}" && '
+            f"call {subprocess.list2cmdline(ai_cli)}"
+        )
+        args.extend(["/D", "/S", "/K", command])
     else:
         args.extend(["-e", *ai_cli])
     return program, args, str(working_directory)
@@ -287,10 +375,12 @@ def connection_setup_script(
     port: int = DEFAULT_BRIDGE_PORT,
 ) -> str:
     """Build one terminal session that registers, verifies, and restarts the AI CLI."""
-    ai_cli = shlex.split(ai_cli_command)
+    ai_cli = _split_command(ai_cli_command)
     if not ai_cli:
         raise ValueError("ai_cli_command must contain a command")
-    cli_name = Path(ai_cli[0]).name
+    cli_name = Path(ai_cli[0]).name.casefold()
+    if cli_name.endswith(".exe"):
+        cli_name = cli_name[:-4]
     cli_path = shutil.which(ai_cli[0])
     if cli_path is None and not Path(ai_cli[0]).is_file():
         raise ValueError(
@@ -323,6 +413,22 @@ def connection_setup_script(
         if cli_name == "codex"
         else [*ai_cli, "--prompt", AI_CONNECTION_PROMPT]
     )
+    if sys.platform == "win32":
+        setup_invocation = _powershell_invocation(setup)
+        verify_invocation = _powershell_invocation(verify)
+        restart_invocation = _powershell_invocation(ai_cli)
+        commands = (
+            "$ErrorActionPreference = 'Stop'",
+            setup_invocation,
+            (
+                f"try {{ {verify_invocation} }} catch {{ "
+                "Write-Host 'W.A.L.T.E.R. verification prompt failed; "
+                "starting a fresh session so you can inspect the connection.' "
+                "-ForegroundColor Yellow }"
+            ),
+            restart_invocation,
+        )
+        return "\n".join(commands)
     commands = (
         "set -e",
         shlex.join(setup),

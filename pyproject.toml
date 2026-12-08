@@ -12,6 +12,7 @@ dependencies = [
     "mcp>=2.0,<3",
     "pydantic>=2.0,<3",
 ]
+license = { file = "LICENSE.md" }
 
 [project.optional-dependencies]
 dev = [

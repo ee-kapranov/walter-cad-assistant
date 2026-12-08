@@ -289,7 +289,12 @@ def _mesh_native(mesh: Any, deadline: float) -> dict[str, Any]:
     try:
         tool = gmshtools.GmshTools(mesh)
         tool.prepare()
-        working_directory = _owned_working_directory(tool.working_dir)
+        raw_working_directory = getattr(
+            tool,
+            "working_dir",
+            getattr(tool.obj, "WorkingDirectory", ""),
+        )
+        working_directory = _owned_working_directory(raw_working_directory)
         tool.compute()
         remaining_ms = max(1, int(_remaining_seconds(deadline, "meshing") * 1000))
         if not tool.process.waitForFinished(remaining_ms):
@@ -741,7 +746,7 @@ def run_fem_analysis(
         )
         solver.WorkingDir = ""
         solver.AnalysisType = analysis_type
-        solver.GeometricalNonlinearity = "linear"
+        solver.GeometricalNonlinearity = False
         solver.ThermoMechSteadyState = False
         solver.MatrixSolverType = "default"
         solver.IterationsControlParameterTimeUse = False

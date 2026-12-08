@@ -119,6 +119,26 @@ Typical targets use the addon name `WalterBridge` below the versioned FreeCAD
 
 Restart FreeCAD after installing the workbench.
 
+### One-shot bundle installers
+
+The standalone installers can use an unpacked bundle passed as their first
+argument, or download `walter-cad-assistant-bundle.zip` when no argument is
+provided.
+
+Linux AppImage/System and Flatpak:
+
+```bash
+./scripts/installers/install-walter-linux.sh /path/to/unpacked/bundle
+```
+
+Windows 10/11 (currently experimental until verified on native Windows):
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass `
+  -File .\scripts\installers\install-walter-windows.ps1 `
+  -BundlePath C:\path\to\unpacked\bundle
+```
+
 ### 4. Start the bridge in FreeCAD
 
 1. Open FreeCAD.

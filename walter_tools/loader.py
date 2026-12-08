@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import importlib
 import importlib.util
@@ -30,6 +29,11 @@ from walter_tools.sdk import (
     validate_tool_source,
     version_tuple,
 )
+
+if sys.platform != "win32":
+    import fcntl
+else:
+    import msvcrt
 
 _DEFAULT_ROOT = Path(__file__).resolve().parent
 _REGISTRY_SCHEMA_VERSION = 1
@@ -508,12 +512,18 @@ class ToolLoader:
         self.root.mkdir(parents=True, exist_ok=True)
         lock_path = self.root / ".registry.lock"
         with lock_path.open("a+", encoding="utf-8") as lock:
+            if sys.platform == "win32" and lock.tell() == 0:
+                lock.seek(0)
+                if not lock.read(1):
+                    lock.write("\0")
+                    lock.flush()
+                lock.seek(0)
             deadline = time.monotonic() + _REGISTRY_LOCK_TIMEOUT_SECONDS
             while True:
                 try:
-                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self._lock_file(lock)
                     break
-                except BlockingIOError as exc:
+                except (BlockingIOError, PermissionError) as exc:
                     if time.monotonic() >= deadline:
                         raise WalterRpcError(
                             "REGISTRY_LOCK_TIMEOUT",
@@ -527,7 +537,21 @@ class ToolLoader:
             try:
                 yield self._load_registry()
             finally:
-                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+                self._unlock_file(lock)
+
+    @staticmethod
+    def _lock_file(lock: Any) -> None:
+        if sys.platform == "win32":
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            return
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    @staticmethod
+    def _unlock_file(lock: Any) -> None:
+        if sys.platform == "win32":
+            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            return
+        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
     def _run_headless_test(self, test_path: Path, tool_id: str) -> dict[str, Any]:
         command = self._freecad_verifier_command(test_path, tool_id)

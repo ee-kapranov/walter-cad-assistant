@@ -5,10 +5,12 @@ import json
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from walter_bridge.protocol import WalterRpcError
+from walter_tools import loader as loader_module
 from walter_tools.loader import ToolLoader
 from walter_tools.sdk import validate_tool_source
 
@@ -97,6 +99,35 @@ def test_registry_search_exposes_only_stable_matching_tools(tmp_path: Path) -> N
     assert loader.search("dynamic")["count"] == 1
     assert loader.search(category="modeling")["count"] == 0
     assert failing.search()["count"] == 0
+
+
+def test_registry_lock_uses_windows_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loader = _write_fixture(
+        tmp_path,
+        "def run(document, params):\n    return {'value': params['value']}\n",
+    )
+    calls: list[tuple[int, int, int]] = []
+    fake_msvcrt = SimpleNamespace(
+        LK_NBLCK=1,
+        LK_UNLCK=2,
+        locking=lambda descriptor, operation, length: calls.append(
+            (descriptor, operation, length)
+        ),
+    )
+    monkeypatch.setattr(loader_module.sys, "platform", "win32")
+    monkeypatch.setattr(loader_module, "msvcrt", fake_msvcrt, raising=False)
+
+    with loader._registry_transaction() as registry:
+        assert registry["schema_version"] == 1
+
+    assert [operation for _, operation, _ in calls] == [
+        fake_msvcrt.LK_NBLCK,
+        fake_msvcrt.LK_UNLCK,
+    ]
+    assert all(length == 1 for _, _, length in calls)
 
 
 def test_tool_rejects_unverified_hot_reload(tmp_path: Path) -> None:
