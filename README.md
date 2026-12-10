@@ -32,10 +32,31 @@ troubleshooting are available in the
 - Round-trip-verified STEP, 3MF, STL and face-normal DXF exports.
 - Native TechDraw pages and deterministic semantic document snapshots.
 - Searchable, hot-reloadable and AST-gated reusable FreeCAD tools.
+- Transferable project engineering memory in `.walter/project-memory.md`.
 
 W.A.L.T.E.R. is native-first: primary geometry is created with FreeCAD
 parametric objects. It does not use a second copy of the model as an external
 source of truth.
+
+## Project memory
+
+W.A.L.T.E.R. stores durable, project-specific engineering decisions in
+`.walter/project-memory.md` below the AI process working directory. The
+**Connect AI** flow starts the AI in the saved FCStd's directory, so the memory
+file travels with the CAD project and remains readable by engineers and
+different AI agents/models.
+
+Use `get_project_memory` at the beginning of resumed or multi-step work and
+`append_project_memory` only after the engineer confirms a durable decision,
+constraint, preference, or workflow. Project memory must not contain secrets,
+credentials, transient conversation history, or geometry. The live FreeCAD DAG
+remains the sole source of truth for model state; project memory is context,
+not a second model. If `.walter/project-memory.md` is absent in an existing
+project, the first read creates it with the standard template.
+
+Set `WALTER_PROJECT_ROOT` before launching W.A.L.T.E.R. MCP when the project
+directory must be selected explicitly. The host-local MCP audit log is
+separate and remains under XDG state by default.
 
 ## How the pieces connect
 
