@@ -41,3 +41,7 @@ Establish `walter_tools/` as a versioned, hot-reloading local library of reusabl
 - AST gate test: attempt to register tools containing `os.remove(...)`, `subprocess.Popen(...)`, or `eval(...)` — assert rejection with policy violation code.
 - Headless tool suite: `freecadcmd -c "import pytest, sys; sys.exit(pytest.main(['walter_tools/tests/']))"` passes 100% with valid `BOPCheck`.
 - `E2E-4: Tool Discovery & Promotion` (Session 1 creates & promotes a snap-fit clip tool; Session 2 discovers and reuses it without rewriting raw Python).
+
+## Append-Only Log
+
+- **2026-12-10 — Extended by ADR-0036:** Promotion verification now additionally rejects dunder-name traversal and installs an audit-event guard in the isolated verifier process. Stable tool execution remains hash-bound and native.

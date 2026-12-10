@@ -64,7 +64,10 @@ def start_session(root: Path) -> tuple[WalterBridgeServer, WalterClient]:
     dispatcher = BridgeDispatcher(App, Gui, tool_loader=ToolLoader(root))
     bridge = WalterBridgeServer(dispatcher, port=0)
     bridge.start()
-    return bridge, WalterClient(port=bridge.bound_port)
+    return bridge, WalterClient(
+        port=bridge.bound_port,
+        auth_token=bridge.auth_token,
+    )
 
 
 def stop_session(bridge: WalterBridgeServer, client: WalterClient) -> None:

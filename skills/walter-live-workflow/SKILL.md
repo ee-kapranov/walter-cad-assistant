@@ -1,11 +1,13 @@
 ---
 name: walter-live-workflow
-description: Inspect, open, activate, or safely edit the live FreeCAD document, resolve selected-face references, preserve revisions, handle modal edit state, and keep native writes atomic and undoable.
+description: Inspect, open, activate, or safely edit the live FreeCAD document, resolve selected-face references, preserve revisions, handle modal edit state, keep native writes atomic and undoable, and bootstrap OSCAR MCP availability when requested.
 ---
 
 # Live FreeCAD workflow
 
 1. Call `bridge_hello` and `inspect_document` before every write. Resolve the engineer's references with `get_selection`; never rely on cached geometry or labels.
+   For ambiguous or multi-step CAD work, use `walter-design-alignment` as the
+   mandatory pre-mutation gate before any write.
 2. When the requested `.FCStd` is not active, call `open_document`. A relative
    filename is resolved next to the active document; `open_document` also
    activates the opened file. Never ask the engineer to use File → Open merely
@@ -22,5 +24,22 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
 10. Use `cleanup_model_tree` with explicit internal object names to hide reference
    geometry and delete confirmed temporary objects. Do not attempt direct
    `removeObject` or `ViewObject` access through `execute_freecad_python`.
+11. When the request calls out OSCAR (`OSCAR`, `O.S.C.A.R.`, `oscar-mcp`, `photo-to-part`,
+    `каліброване фото`, `реверс-інжиніринг з фото`), first verify that `oscar` MCP
+    tools are present in the current session.
+12. If `oscar` tools are missing, immediately register `oscar` without changing
+    `walter`: use `<cli> mcp add oscar <oscar-mcp-command>` for `agy`/`claude`/`gemini`
+    and `<cli> mcp add oscar -- <oscar-mcp-command>` for `copilot`/`codex`.
+    When the active CLI cannot run `mcp add`, update `~/.gemini/config/mcp_config.json`
+    with an `oscar` server entry that points to the discovered `oscar-mcp` binary.
+13. Explicitly confirm whether `oscar-mcp` was found. If registration happened after
+    the current chat started, tell the engineer that MCP tool discovery may require
+    restarting the CLI session.
+14. If the external OSCAR skill file is not loaded, align with
+    the configured OSCAR workspace's `skills/oscar-photo-to-part/SKILL.md` (commonly
+    the sibling directory `../oscar-cad-vision`)
+    before continuing the photo-to-part flow.
 
-This skill does not define geometry-construction strategy, sketch constraint policy, analysis, exports, or reusable-tool promotion.
+This skill does not define pre-mutation engineering alignment,
+geometry-construction strategy, sketch constraint policy, analysis, exports,
+or reusable-tool promotion.

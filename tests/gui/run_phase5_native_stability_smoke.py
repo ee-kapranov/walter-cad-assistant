@@ -92,7 +92,10 @@ def run_smoke() -> None:
         dispatcher = BridgeDispatcher(App, Gui)
         bridge = WalterBridgeServer(dispatcher, port=0)
         bridge.start()
-        client = WalterClient(port=bridge.bound_port)
+        client = WalterClient(
+            port=bridge.bound_port,
+            auth_token=bridge.auth_token,
+        )
         revision = 0
         _assembly, revision = write(
             client,

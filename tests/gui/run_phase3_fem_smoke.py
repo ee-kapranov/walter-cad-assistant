@@ -77,7 +77,10 @@ def run_smoke() -> None:
         document.UndoMode = 1
         Gui.updateGui()
         bridge.start()
-        client = WalterClient(port=bridge.bound_port)
+        client = WalterClient(
+            port=bridge.bound_port,
+            auth_token=bridge.auth_token,
+        )
 
         capabilities = rpc(client, "get_fem_capabilities", {})
         if capabilities["status"] != "available":

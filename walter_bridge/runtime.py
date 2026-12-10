@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -24,6 +25,7 @@ else:
         os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))
     )
     CONFIG_PATH = config_home / "walter-cad" / "config.json"
+BRIDGE_TOKEN_PATH = CONFIG_PATH.with_name("bridge-token")
 PACKAGE_DIR = Path(__file__).resolve().parent
 REPOSITORY_ROOT = PACKAGE_DIR.parent
 FORBIDDEN_LAUNCH_ENVIRONMENT = {
@@ -32,12 +34,6 @@ FORBIDDEN_LAUNCH_ENVIRONMENT = {
     "PYTHONPATH",
 }
 AI_CLI_CANDIDATES = ("copilot", "agy", "claude", "gemini", "codex")
-AI_CONNECTION_PROMPT = (
-    "Verify that the W.A.L.T.E.R. MCP server is registered for this AI CLI. "
-    "Call bridge_hello and inspect_document, then report the active FreeCAD "
-    "document and state_revision. Do not unpack FCStd files or bypass the live "
-    "W.A.L.T.E.R. bridge."
-)
 AI_ACTIVITY_LABELS = {
     "create_box": "Create box",
     "resize_box": "Resize box",
@@ -88,6 +84,86 @@ def load_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
     return value
 
 
+def bridge_token_path(config: dict[str, Any] | None = None) -> Path:
+    settings = load_config() if config is None else config
+    raw = settings.get("bridge_token_path")
+    if raw is None:
+        return BRIDGE_TOKEN_PATH
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError("bridge_token_path must be a non-empty string")
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = CONFIG_PATH.parent / path
+    return path.absolute()
+
+
+def ensure_bridge_token(config: dict[str, Any] | None = None) -> str:
+    """Create or validate the per-user bridge credential with private permissions."""
+    path = bridge_token_path(config)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        raise ValueError(f"W.A.L.T.E.R. bridge token path must not be a symlink: {path}")
+    if not path.exists():
+        descriptor: int | None = None
+        try:
+            descriptor = os.open(
+                path,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                0o600,
+            )
+            token = secrets.token_urlsafe(32)
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                descriptor = None
+                stream.write(token + "\n")
+        except FileExistsError:
+            pass
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
+    try:
+        os.chmod(path, 0o600)
+        token = path.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise ValueError(f"Cannot read W.A.L.T.E.R. bridge token {path}: {exc}") from exc
+    if len(token) < 32:
+        raise ValueError(
+            f"W.A.L.T.E.R. bridge token {path} must contain at least 32 characters"
+        )
+    return token
+
+
+def read_bridge_token() -> str | None:
+    """Resolve a token from an explicit value or the protected token file."""
+    direct = os.environ.get("WALTER_BRIDGE_TOKEN", "").strip()
+    if direct:
+        if len(direct) < 32:
+            raise ValueError(
+                "WALTER_BRIDGE_TOKEN must contain at least 32 characters"
+            )
+        return direct
+    configured = os.environ.get("WALTER_BRIDGE_TOKEN_FILE")
+    path = Path(configured).expanduser() if configured else bridge_token_path()
+    try:
+        if path.is_symlink():
+            raise ValueError(
+                f"W.A.L.T.E.R. bridge token path must not be a symlink: {path}"
+            )
+        if os.name != "nt" and path.stat().st_mode & 0o077:
+            raise ValueError(
+                f"W.A.L.T.E.R. bridge token {path} must have mode 0600"
+            )
+        token = path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise ValueError(f"Cannot read W.A.L.T.E.R. bridge token {path}: {exc}") from exc
+    if token and len(token) < 32:
+        raise ValueError(
+            f"W.A.L.T.E.R. bridge token {path} must contain at least 32 characters"
+        )
+    return token or None
+
+
 def workspace_path(config: dict[str, Any] | None = None) -> Path:
     settings = load_config() if config is None else config
     raw = settings.get("workspace_path")
@@ -133,19 +209,62 @@ def mcp_command(config: dict[str, Any] | None = None) -> Path:
     return command
 
 
-def mcp_config(config: dict[str, Any] | None = None, *, port: int = DEFAULT_BRIDGE_PORT) -> str:
-    command = mcp_command(config)
-    return json.dumps(
-        {
-            "mcpServers": {
-                "walter": {
-                    "command": str(command),
-                    "env": {"WALTER_BRIDGE_PORT": str(port)},
-                }
-            }
-        },
-        indent=2,
+def oscar_workspace_path(config: dict[str, Any] | None = None) -> Path:
+    settings = load_config() if config is None else config
+    raw = settings.get("oscar_workspace_path")
+    if raw is None:
+        return (workspace_path(settings).parent / "oscar-cad-vision").resolve()
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError("oscar_workspace_path must be a non-empty string")
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = workspace_path(settings) / path
+    return path.resolve()
+
+
+def oscar_mcp_command(config: dict[str, Any] | None = None) -> Path | None:
+    settings = load_config() if config is None else config
+    raw = settings.get("oscar_mcp_command")
+    if raw is not None and (not isinstance(raw, str) or not raw.strip()):
+        raise ValueError("oscar_mcp_command must be a non-empty string")
+
+    def _candidate_from_workspace(base: Path, command_name: str) -> Path | None:
+        for scripts_dir in ("Scripts", "bin"):
+            candidate = base / ".venv" / scripts_dir / command_name
+            if candidate.is_file():
+                return candidate.resolve()
+        return None
+
+    command_name = "oscar-mcp.exe" if sys.platform == "win32" else "oscar-mcp"
+    if isinstance(raw, str):
+        explicit = Path(raw).expanduser()
+        explicit_is_absolute = explicit.is_absolute() or (
+            sys.platform == "win32" and PureWindowsPath(raw).is_absolute()
+        )
+        if explicit_is_absolute:
+            return explicit.resolve() if explicit.is_file() else None
+        oscar_root = oscar_workspace_path(settings)
+        for candidate in (
+            oscar_root / explicit,
+            workspace_path(settings) / explicit,
+        ):
+            if candidate.is_file():
+                return candidate.resolve()
+        resolved = shutil.which(raw)
+        return Path(resolved).resolve() if resolved else None
+
+    oscar_root = oscar_workspace_path(settings)
+    local = _candidate_from_workspace(oscar_root, command_name)
+    if local is not None:
+        return local
+    sibling = _candidate_from_workspace(
+        workspace_path(settings).parent / "oscar-cad-vision",
+        command_name,
     )
+    if sibling is not None:
+        return sibling
+    resolved = shutil.which("oscar-mcp")
+    return Path(resolved).resolve() if resolved else None
 
 
 def format_ai_activity(item: dict[str, Any]) -> tuple[str, str]:
@@ -368,13 +487,13 @@ def launch_spec(
     return program, args, str(working_directory)
 
 
-def connection_setup_script(
+def mcp_registration_commands(
     *,
     ai_cli_command: str,
     config: dict[str, Any] | None = None,
     port: int = DEFAULT_BRIDGE_PORT,
-) -> str:
-    """Build one terminal session that registers, verifies, and restarts the AI CLI."""
+) -> list[tuple[str, list[str]]]:
+    """Build non-interactive MCP registration commands for an AI CLI."""
     ai_cli = _split_command(ai_cli_command)
     if not ai_cli:
         raise ValueError("ai_cli_command must contain a command")
@@ -388,55 +507,132 @@ def connection_setup_script(
             "install it or update W.A.L.T.E.R. launch preferences"
         )
     server = mcp_command(config)
-    environment = f"WALTER_BRIDGE_PORT={port}"
+    if not server.is_file():
+        raise ValueError(f"W.A.L.T.E.R. MCP executable was not found: {server}")
+    oscar_server = oscar_mcp_command(config)
+    environment = [
+        "--env",
+        f"WALTER_BRIDGE_PORT={port}",
+        "--env",
+        f"WALTER_BRIDGE_TOKEN_FILE={bridge_token_path(config)}",
+    ]
     if cli_name in {"copilot", "codex"}:
-        setup = [
+        walter_command = [
             *ai_cli,
             "mcp",
             "add",
-            "--env",
-            environment,
+            *environment,
             "walter",
             "--",
             str(server),
         ]
+        oscar_command = (
+            [*ai_cli, "mcp", "add", "oscar", "--", str(oscar_server)]
+            if oscar_server is not None
+            else None
+        )
     elif cli_name in {"agy", "claude", "gemini"}:
-        setup = [*ai_cli, "mcp", "add", "--env", environment, "walter", str(server)]
+        walter_command = [
+            *ai_cli,
+            "mcp",
+            "add",
+            *environment,
+            "walter",
+            str(server),
+        ]
+        oscar_command = (
+            [*ai_cli, "mcp", "add", "oscar", str(oscar_server)]
+            if oscar_server is not None
+            else None
+        )
     else:
         raise ValueError(
             f"Automatic MCP setup is not supported for AI CLI {cli_name!r}; "
             "use copilot, agy, claude, gemini, or codex"
         )
+    commands = [("walter", walter_command)]
+    if oscar_command is not None:
+        commands.append(("oscar", oscar_command))
+    return commands
 
-    verify = (
-        [*ai_cli, "exec", AI_CONNECTION_PROMPT]
-        if cli_name == "codex"
-        else [*ai_cli, "--prompt", AI_CONNECTION_PROMPT]
+
+def register_mcp(
+    *,
+    ai_cli_command: str,
+    config: dict[str, Any] | None = None,
+    port: int = DEFAULT_BRIDGE_PORT,
+    timeout: float = 20.0,
+) -> None:
+    """Register W.A.L.T.E.R. and refresh duplicate user-level MCP entries."""
+    registrations = mcp_registration_commands(
+        ai_cli_command=ai_cli_command,
+        config=config,
+        port=port,
     )
-    if sys.platform == "win32":
-        setup_invocation = _powershell_invocation(setup)
-        verify_invocation = _powershell_invocation(verify)
-        restart_invocation = _powershell_invocation(ai_cli)
-        commands = (
-            "$ErrorActionPreference = 'Stop'",
-            setup_invocation,
-            (
-                f"try {{ {verify_invocation} }} catch {{ "
-                "Write-Host 'W.A.L.T.E.R. verification prompt failed; "
-                "starting a fresh session so you can inspect the connection.' "
-                "-ForegroundColor Yellow }"
-            ),
-            restart_invocation,
+    environment = sanitize_launch_environment(os.environ)
+    for server_name, command in registrations:
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            check=False,
+            env=environment,
+            text=True,
+            timeout=timeout,
         )
-        return "\n".join(commands)
-    commands = (
-        "set -e",
-        shlex.join(setup),
-        (
-            f"{shlex.join(verify)} || "
-            "printf '\\nW.A.L.T.E.R. verification prompt failed; "
-            "starting a fresh session so you can inspect the connection.\\n' >&2"
-        ),
-        f"exec {shlex.join(ai_cli)}",
-    )
-    return "\n".join(commands)
+        if completed.returncode == 0:
+            continue
+
+        details = "\n".join(
+            part.strip()
+            for part in (completed.stdout, completed.stderr)
+            if part.strip()
+        )
+        duplicate_markers = (
+            "already exists",
+            "already configured",
+            "already registered",
+        )
+        if not any(marker in details.casefold() for marker in duplicate_markers):
+            raise RuntimeError(
+                details
+                or f"MCP registration failed with exit code {completed.returncode}"
+            )
+
+        ai_cli = _split_command(ai_cli_command)
+        removed = subprocess.run(
+            [*ai_cli, "mcp", "remove", server_name],
+            capture_output=True,
+            check=False,
+            env=environment,
+            text=True,
+            timeout=timeout,
+        )
+        if removed.returncode != 0:
+            remove_details = "\n".join(
+                part.strip()
+                for part in (removed.stdout, removed.stderr)
+                if part.strip()
+            )
+            raise RuntimeError(
+                f"The existing {server_name} MCP entry could not be refreshed: "
+                f"{remove_details or removed.returncode}"
+            )
+
+        refreshed = subprocess.run(
+            command,
+            capture_output=True,
+            check=False,
+            env=environment,
+            text=True,
+            timeout=timeout,
+        )
+        if refreshed.returncode != 0:
+            refresh_details = "\n".join(
+                part.strip()
+                for part in (refreshed.stdout, refreshed.stderr)
+                if part.strip()
+            )
+            raise RuntimeError(
+                refresh_details
+                or f"MCP registration failed with exit code {refreshed.returncode}"
+            )

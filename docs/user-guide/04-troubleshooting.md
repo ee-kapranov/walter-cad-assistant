@@ -10,7 +10,7 @@
 
 1. відкрийте **W.A.L.T.E.R. → AI Connection Settings...**;
 2. змініть Port і натисніть
-   **Set Up AI Connection**;
+   **Save and Connect AI**;
 3. використовуйте свіжий AI CLI terminal, який відкрила кнопка.
 
 ## `BUSY_IN_EDIT_MODE`
@@ -43,7 +43,7 @@ Use the new state_revision and confirm the target before retrying.
 2. Виберіть `copilot` або `agy`.
 3. Або введіть повну command name/custom path.
 4. Натисніть Enter.
-5. Повторіть **Set Up AI Connection**, а далі використовуйте **Launch AI CLI**.
+5. Натисніть **Save and Connect AI**.
 
 Якщо executable відсутній, W.A.L.T.E.R. показує explicit error і не відкриває
 порожній terminal.
@@ -60,12 +60,13 @@ agy --version
 ## MCP config не працює
 
 1. Закрийте стару AI CLI-сесію.
-2. Відкрийте **W.A.L.T.E.R. → AI Connection Settings...** і натисніть
-   **Set Up AI Connection**.
-3. Зачекайте перевірний prompt і запуск нового terminal.
+2. Натисніть **Connect AI** у док-панелі.
+3. Зачекайте запуск нового terminal.
 4. Продовжуйте роботу лише у свіжій AI CLI-сесії.
 5. Якщо панель показує unsupported command, виберіть `copilot`, `agy`,
    `claude`, `gemini` або `codex`.
+6. Якщо ви щойно підключили `oscar`, але tools не видно в старому чаті,
+   перезапустіть AI CLI-сесію: нові MCP tools зазвичай підхоплюються на старті.
 
 Не запускайте `walter-mcp` вручну під час звичайної роботи: AI client має
 запускати його як stdio process.

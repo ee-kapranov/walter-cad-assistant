@@ -182,6 +182,15 @@ class _ToolPolicyVisitor(ast.NodeVisitor):
             )
         self.generic_visit(node)
 
+    def visit_Name(self, node: ast.Name) -> None:
+        if node.id.startswith("__") and node.id != "__name__":
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Reusable tool name {node.id!r} is blocked by policy",
+                data={"policy": "forbidden_name", "name": node.id},
+            )
+        self.generic_visit(node)
+
     def visit_Attribute(self, node: ast.Attribute) -> None:
         if node.attr.startswith("_") or node.attr in _FORBIDDEN_ATTRIBUTES:
             raise WalterRpcError(

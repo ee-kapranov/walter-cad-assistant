@@ -8,19 +8,47 @@ from typing import Any
 
 import FreeCAD as App
 
+WORKFLOW_PROMPT_PRESETS: tuple[tuple[str, str], ...] = (
+    (
+        "Design Alignment (Grill -> Build)",
+        "Use walter-design-alignment: inspect the live DAG, grill me with "
+        "proposed defaults, then present a compact plan and wait for Go before mutation.",
+    ),
+    (
+        "Quick Edit (Selected Face/VarSet)",
+        "Inspect the active document and selection, identify the selected face or "
+        "VarSet parameter by internal Name, and plan the smallest native edit.",
+    ),
+    (
+        "Blind QA & DFM Audit (Fresh Agent)",
+        "Delegate a fresh-agent blind native geometry and process DFM audit; return "
+        "only evidence, affected sub-elements, limitations, and recommended next actions.",
+    ),
+    (
+        "FEM & Reinforcement",
+        "Check FEM capabilities, audit geometry, define explicit loads and "
+        "constraints, then plan a native parametric reinforcement before simulation.",
+    ),
+    (
+        "Production Export",
+        "Run process-appropriate DFM checks, then export the requested manufacturing "
+        "format only with round-trip verification and a complete report.",
+    ),
+)
+
+
 if getattr(App, "GuiUp", False):
     import FreeCADGui as Gui
     from PySide import QtCore, QtWidgets
 
     from walter_bridge.runtime import (
         available_ai_clis,
-        connection_setup_script,
         launch_spec,
         load_config,
         read_preferences,
         recent_ai_activity,
+        register_mcp,
         sanitize_launch_environment,
-        shell_command,
         workspace_path,
         write_preferences,
     )
@@ -62,14 +90,31 @@ if getattr(App, "GuiUp", False):
             layout.addWidget(activity_label)
             layout.addWidget(activity_help)
             layout.addWidget(self.transactions)
+
+            prompts_label = QtWidgets.QLabel("Workflow Prompts")
+            layout.addWidget(prompts_label)
+            prompt_controls = QtWidgets.QHBoxLayout()
+            self.workflow_prompt_selector = QtWidgets.QComboBox()
+            for label, prompt in WORKFLOW_PROMPT_PRESETS:
+                self.workflow_prompt_selector.addItem(label, prompt)
+            self.copy_prompt_button = QtWidgets.QPushButton("Copy")
+            prompt_controls.addWidget(self.workflow_prompt_selector, 1)
+            prompt_controls.addWidget(self.copy_prompt_button)
+            layout.addLayout(prompt_controls)
+
             layout.addStretch(1)
 
-            self.launch_button = QtWidgets.QPushButton("Launch AI CLI")
-            layout.addWidget(self.launch_button)
+            self.connect_button = QtWidgets.QPushButton("Connect AI")
+            self.launch_button = self.connect_button
+            layout.addWidget(self.connect_button)
 
             self.start_button.clicked.connect(self.start_clicked)
             self.stop_button.clicked.connect(self.stop_clicked)
-            self.launch_button.clicked.connect(self.launch_ai_cli)
+            self.connect_button.clicked.connect(self.connect_ai)
+            self.workflow_prompt_selector.activated.connect(
+                lambda _index: self.copy_workflow_prompt()
+            )
+            self.copy_prompt_button.clicked.connect(self.copy_workflow_prompt)
             self.setWidget(root)
 
             self._timer = QtCore.QTimer(self)
@@ -91,6 +136,14 @@ if getattr(App, "GuiUp", False):
         def stop_clicked(self) -> None:
             stop_bridge()
             self.refresh()
+
+        def copy_workflow_prompt(self) -> None:
+            prompt = self.workflow_prompt_selector.currentData()
+            if not isinstance(prompt, str) or not prompt:
+                self.status_label.setText("Workflow prompt unavailable")
+                return
+            QtWidgets.QApplication.clipboard().setText(prompt)
+            self.status_label.setText("Workflow prompt copied to clipboard")
 
         def refresh(self) -> None:
             bridge = active_bridge()
@@ -123,10 +176,22 @@ if getattr(App, "GuiUp", False):
                     item.setToolTip(tooltip)
                     self.transactions.addItem(item)
 
-        def launch_ai_cli(self) -> None:
+        def connect_ai(self) -> None:
             try:
                 config = load_config()
                 preferences = read_preferences(App)
+                port = int(preferences["port"])
+                bridge = active_bridge()
+                if bridge is not None and bridge.bound_port != port:
+                    stop_bridge()
+                    bridge = None
+                if bridge is None:
+                    start_bridge(App, Gui, port=port)
+                register_mcp(
+                    ai_cli_command=preferences["ai_cli_command"],
+                    config=config,
+                    port=port,
+                )
                 document = App.ActiveDocument
                 document_file = (
                     Path(document.FileName)
@@ -154,13 +219,15 @@ if getattr(App, "GuiUp", False):
                 started = process.startDetached()
                 if not started:
                     raise RuntimeError(f"QProcess could not start {program!r}")
-                self.status_label.setText("AI CLI launch requested")
+                self.status_label.setText("AI connected — fresh CLI session requested")
             except Exception as exc:
-                self.status_label.setText(f"AI CLI launch error — {exc}")
+                self.status_label.setText(f"AI connection error — {exc}")
                 App.Console.PrintError(
-                    f"W.A.L.T.E.R. AI CLI launch failed: {exc}\n"
+                    f"W.A.L.T.E.R. AI connection failed: {exc}\n"
                 )
-            self.refresh()
+
+        def launch_ai_cli(self) -> None:
+            self.connect_ai()
 
 
     class WalterConnectionSettingsDialog(QtWidgets.QDialog):
@@ -196,11 +263,11 @@ if getattr(App, "GuiUp", False):
             layout.addLayout(ai_cli_row)
 
             self.status_label = QtWidgets.QLabel(
-                "Register MCP, verify it, then open a fresh AI CLI session."
+                "Save advanced settings, register MCP, then open a fresh AI CLI session."
             )
             self.status_label.setWordWrap(True)
             layout.addWidget(self.status_label)
-            self.connect_button = QtWidgets.QPushButton("Set Up AI Connection")
+            self.connect_button = QtWidgets.QPushButton("Save and Connect AI")
             layout.addWidget(self.connect_button)
             self.connect_button.clicked.connect(self.setup_ai_connection)
 
@@ -233,14 +300,14 @@ if getattr(App, "GuiUp", False):
                     if document_file is not None
                     else workspace_path(config)
                 )
-                script = connection_setup_script(
+                register_mcp(
                     ai_cli_command=command,
                     config=config,
                     port=port,
                 )
                 program, arguments, working_dir = launch_spec(
                     terminal_command=preferences["terminal_command"],
-                    ai_cli_command=shell_command(script),
+                    ai_cli_command=command,
                     working_directory=working_directory,
                 )
                 environment = QtCore.QProcessEnvironment()
@@ -254,7 +321,7 @@ if getattr(App, "GuiUp", False):
                 if not process.startDetached():
                     raise RuntimeError(f"QProcess could not start {program!r}")
                 self.status_label.setText(
-                    "Setup started. Continue in the fresh AI CLI session."
+                    "AI connected. Continue in the fresh AI CLI session."
                 )
             except Exception as exc:
                 self.status_label.setText(f"Setup error — {exc}")

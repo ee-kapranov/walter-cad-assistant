@@ -17,6 +17,7 @@ from walter_bridge.protocol import (
     decode_message,
     request_message,
 )
+from walter_bridge.runtime import read_bridge_token
 from walter_mcp.audit import audit_log, result_summary
 
 _RETRY_SAFE_METHODS = {
@@ -87,6 +88,7 @@ class WalterClient:
         host: str = "127.0.0.1",
         port: int | None = None,
         timeout: float = 10.0,
+        auth_token: str | None = None,
     ) -> None:
         if host != "127.0.0.1":
             raise ValueError("WalterClient connects only to 127.0.0.1")
@@ -98,6 +100,7 @@ class WalterClient:
         self.host = host
         self.port = raw_port
         self.timeout = timeout
+        self.auth_token = auth_token
         self._socket: socket.socket | None = None
         self._ids = itertools.count(1)
         self._lock = threading.Lock()
@@ -118,6 +121,20 @@ class WalterClient:
                 self._buffer = b""
 
     def _connect_unlocked(self) -> None:
+        if self.auth_token is None:
+            try:
+                self.auth_token = read_bridge_token()
+            except ValueError as exc:
+                raise WalterClientError(
+                    str(exc),
+                    error_code="AUTHENTICATION_FAILED",
+                ) from exc
+        if self.auth_token is None:
+            raise WalterClientError(
+                "W.A.L.T.E.R. bridge token is unavailable. Restart the bridge "
+                "from FreeCAD and refresh the MCP registration.",
+                error_code="AUTHENTICATION_FAILED",
+            )
         sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
         sock.settimeout(self.timeout)
         self._socket = sock
@@ -222,7 +239,14 @@ class WalterClient:
         started = time.perf_counter()
         try:
             try:
-                self._socket.sendall(request_message(request_id, method, params))
+                self._socket.sendall(
+                    request_message(
+                        request_id,
+                        method,
+                        params,
+                        auth_token=self.auth_token,
+                    )
+                )
             except TimeoutError as exc:
                 raise TimeoutError("Walter bridge request timed out while sending") from exc
             response = self._read_unlocked()

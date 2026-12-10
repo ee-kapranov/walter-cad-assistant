@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from walter_bridge.protocol import request_message
 from walter_bridge.server import WalterBridgeServer
 from walter_mcp.audit import AuditMiddleware, McpAuditLog
 from walter_mcp.client import WalterClient, WalterClientError
@@ -31,6 +32,7 @@ from walter_mcp.server import server as mcp_server
 class EchoDispatcher:
     def __init__(self) -> None:
         self.started = False
+        self.submitted: list[tuple[str, dict[str, object]]] = []
 
     def start(self) -> None:
         self.started = True
@@ -39,12 +41,13 @@ class EchoDispatcher:
         self.started = False
 
     def submit(self, method: str, params: dict[str, object]) -> Future[dict[str, object]]:
+        self.submitted.append((method, params))
         future: Future[dict[str, object]] = Future()
         future.set_result(
             {
                 "method": method,
                 "params": params,
-                "protocol_version": "1",
+                "protocol_version": "2",
                 "bridge_version": "test",
             }
         )
@@ -60,7 +63,10 @@ def bridge_server():
 
 
 def test_client_handshake_and_persistent_connection(bridge_server: WalterBridgeServer) -> None:
-    client = WalterClient(port=bridge_server.bound_port)
+    client = WalterClient(
+        port=bridge_server.bound_port,
+        auth_token=bridge_server.auth_token,
+    )
     try:
         first = client.call("inspect_document", {"depth": 2})
         second = client.call("get_selection", {})
@@ -72,13 +78,49 @@ def test_client_handshake_and_persistent_connection(bridge_server: WalterBridgeS
     assert second["method"] == "get_selection"
 
 
+@pytest.mark.parametrize("auth_token", [None, "wrong-token"])
+def test_bridge_rejects_unauthenticated_requests_before_dispatch(
+    bridge_server: WalterBridgeServer,
+    auth_token: str | None,
+) -> None:
+    with socket.create_connection(("127.0.0.1", bridge_server.bound_port)) as sock:
+        sock.sendall(
+            request_message(
+                1,
+                "inspect_document",
+                {},
+                auth_token=auth_token,
+            )
+        )
+        response = json.loads(sock.makefile("rb").readline())
+
+    assert response["id"] == 1
+    assert response["error"]["data"]["error_code"] == "AUTHENTICATION_FAILED"
+    assert bridge_server.dispatcher.submitted == []  # type: ignore[attr-defined]
+
+
+def test_client_reports_authentication_failure(bridge_server: WalterBridgeServer) -> None:
+    client = WalterClient(
+        port=bridge_server.bound_port,
+        auth_token="w" * 32,
+    )
+    with pytest.raises(WalterClientError) as exc_info:
+        client.call("inspect_document")
+
+    assert exc_info.value.error_code == "AUTHENTICATION_FAILED"
+
+
 def test_client_reports_actionable_connection_failure(bridge_server: WalterBridgeServer) -> None:
     probe = socket.socket()
     probe.bind(("127.0.0.1", 0))
     unavailable_port = int(probe.getsockname()[1])
     probe.close()
 
-    client = WalterClient(port=unavailable_port, timeout=0.1)
+    client = WalterClient(
+        port=unavailable_port,
+        timeout=0.1,
+        auth_token="t" * 32,
+    )
     with pytest.raises(WalterClientError, match="Start WalterBridge") as exc_info:
         client.call("walter.hello")
 
@@ -103,7 +145,7 @@ def test_bridge_start_failure_stops_dispatcher() -> None:
 
 def _socket_response(response: dict[str, Any] | bytes) -> WalterClient:
     client_socket, server_socket = socket.socketpair()
-    client = WalterClient()
+    client = WalterClient(auth_token="t" * 32)
     client._socket = client_socket
 
     def respond() -> None:
@@ -317,7 +359,11 @@ def test_client_does_not_retry_uncertain_mutation(
 def test_client_marks_mutations_with_deadline_and_request_id(
     bridge_server: WalterBridgeServer,
 ) -> None:
-    client = WalterClient(port=bridge_server.bound_port, timeout=5.0)
+    client = WalterClient(
+        port=bridge_server.bound_port,
+        timeout=5.0,
+        auth_token=bridge_server.auth_token,
+    )
     try:
         result = client.call("create_box", {"expected_revision": 3})
     finally:
@@ -343,7 +389,11 @@ def test_document_lifecycle_calls_are_not_retried_as_safe_reads(
     method: str,
     params: dict[str, Any],
 ) -> None:
-    client = WalterClient(port=bridge_server.bound_port, timeout=5.0)
+    client = WalterClient(
+        port=bridge_server.bound_port,
+        timeout=5.0,
+        auth_token=bridge_server.auth_token,
+    )
     try:
         result = client.call(method, params)
     finally:
@@ -355,7 +405,7 @@ def test_document_lifecycle_calls_are_not_retried_as_safe_reads(
 
 
 def test_client_rejects_protocol_version_mismatch(monkeypatch: pytest.MonkeyPatch) -> None:
-    client = WalterClient()
+    client = WalterClient(auth_token="t" * 32)
     class FakeSocket:
         def settimeout(self, _timeout: float) -> None:
             return None

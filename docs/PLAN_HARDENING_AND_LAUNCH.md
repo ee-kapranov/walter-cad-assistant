@@ -42,7 +42,8 @@ request timeout reconciliation, and two native-modeling stability gaps.
    - Bridge Start/Stop;
    - recent user-meaningful AI changes with applied/not-applied status and
      one-step Undo guidance;
-   - one **Launch AI CLI** action for normal sessions.
+   - one **Connect AI** action that registers or refreshes MCP and launches the
+     fresh AI CLI session.
 6. Add **AI Connection Settings...** to the W.A.L.T.E.R. menu. Keep bridge port
    and AI CLI selection there, including the one-time action that registers
    MCP, verifies it, and restarts into a fresh CLI session.

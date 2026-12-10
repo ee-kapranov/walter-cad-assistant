@@ -30,8 +30,9 @@
 4. **Interactive Capability & Tool Explorer:**
    - Filterable catalog of all 35 real MCP tools (`Modeling`, `Inspection`, `Audit & DFM`, `FEM`, `Assembly & SheetMetal`, `Export`) + 6 `walter_tools/` utilities, generated from actual repo files.
 5. **Zero-Friction Quick Start Configurator:**
-   - Interactive toggles: AI Client (`Claude Code` / `Gemini CLI` / `Codex`) × FreeCAD install (`AppImage` / `Flatpak` / `System`).
-   - Outputs exact install command and copyable MCP JSON config snippet.
+   - Interactive toggle for the FreeCAD install (`AppImage` / `Flatpak` / `System`).
+   - Outputs the exact install command, then directs the user to one **Connect AI** button inside FreeCAD.
+   - MCP registration is automatic; no JSON or manual client configuration is shown.
 6. **Verification, Honest Scope & ADR Log:**
    - Real `verify_local.sh` status, transparent *"Current Scope & Limits"* section (linear static/modal FEM, geometric DFM heuristics, `127.0.0.1` loopback), and clickable ADR index (`ADR-0001`–`ADR-0006`).
 

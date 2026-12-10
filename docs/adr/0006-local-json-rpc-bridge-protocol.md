@@ -41,3 +41,7 @@ ADR-0002 establishes an in-process, main-thread bridge and a thin external MCP p
 - `pytest -q tests/unit/test_client.py` verifies handshake, timeout, reconnect, and structured disconnect errors without FreeCAD.
 - Headless `FreeCADCmd` tests verify native writes are serialized through the dispatcher and preserve transaction/revision semantics.
 - The live GUI smoke harness verifies 50 rapid mutations, one-step `Std_Undo`, `BUSY_IN_EDIT_MODE`, selection provenance, and exact camera restoration.
+
+## Append-Only Log
+
+- **2026-12-10 — Extended by ADR-0036:** Loopback TCP requests must carry a per-user authentication token in a top-level JSON-RPC field. Unauthenticated requests are rejected before dispatcher submission.

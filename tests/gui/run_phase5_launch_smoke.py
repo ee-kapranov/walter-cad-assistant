@@ -53,8 +53,8 @@ def main() -> None:
             raise AssertionError("Control panel did not start the bridge")
         if "stopped" in panel.status_label.text().lower():
             raise AssertionError("Panel status did not refresh")
-        if panel.launch_button.text() != "Launch AI CLI":
-            raise AssertionError("Control panel is missing the AI CLI launch button")
+        if panel.connect_button.text() != "Connect AI":
+            raise AssertionError("Control panel is missing the one-click AI connection")
         if any(
             hasattr(panel, attribute)
             for attribute in ("port_input", "ai_cli_selector", "address_label")
@@ -63,8 +63,8 @@ def main() -> None:
         if panel.transactions.maximumHeight() != 150:
             raise AssertionError("Recent AI activity should remain compact")
         settings = show_connection_settings()
-        if settings is None or settings.connect_button.text() != "Set Up AI Connection":
-            raise AssertionError("AI connection setup is missing from settings")
+        if settings is None or settings.connect_button.text() != "Save and Connect AI":
+            raise AssertionError("Advanced AI connection settings are missing")
         settings.ai_cli_selector.setEditText("/usr/bin/true --manual")
         settings.close()
         panel.stop_clicked()
