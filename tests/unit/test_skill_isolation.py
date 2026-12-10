@@ -127,6 +127,58 @@ def test_design_alignment_has_an_isolated_pre_mutation_boundary() -> None:
     assert "explicit `Go`" in alignment
 
 
+def test_hybrid_multi_file_architecture_is_complete_and_isolated() -> None:
+    alignment = (
+        SKILLS / "walter-design-alignment" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+    native = (
+        SKILLS / "walter-native-modeling" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+    live = (
+        SKILLS / "walter-live-workflow" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+    heading = "## Multi-File Parametric Project Architecture"
+
+    assert "5+ parts" in alignment
+    assert "single-file model or the hybrid" in alignment
+    assert heading in native
+    assert heading not in alignment
+    assert heading not in live
+    for required in (
+        "00_master/",
+        "01_parts/",
+        "02_subassemblies/",
+        "03_assemblies/",
+        "04_drawings/",
+        "05_fem/",
+        "90_library_cots/",
+        "99_exports/",
+        "00_params.FCStd",
+        "00_skeleton.FCStd",
+        "`App::VarSet`",
+        "`SubShapeBinder`",
+        "1 file = 1 `PartDesign::Body`",
+        "`Material`",
+        "`Process`",
+        "`PartNumber`",
+        "`Link Array`",
+        "`Element Count`",
+        "Local Coordinate System (`LCS`)",
+        "COTS STEP",
+        "`Link Copy On Change`",
+    ):
+        assert required in native
+
+    assert "Save every source FCStd before creating an external link" in live
+    assert "project-relative" in live
+    assert "Recompute and verify" in live
+    assert "One native" in live
+    assert "`Ctrl+Z` apply only to the active FCStd" in live
+    assert "`*.FCStd[0-9]*`" in live
+    assert "Git LFS" in live
+    assert "`.fcstd.snapshot.json`" in live
+
+
 def _headless_panel_module(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     freecad = ModuleType("FreeCAD")
     freecad.GuiUp = False  # type: ignore[attr-defined]

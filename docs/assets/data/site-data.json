@@ -8,16 +8,16 @@
     "freecad_version": "1.1.1"
   },
   "counts": {
-    "mcp_tools": 41,
+    "mcp_tools": 43,
     "reusable_tools": 6,
-    "adrs": 36,
-    "unit_tests": 248,
+    "adrs": 38,
+    "unit_tests": 257,
     "headless_tests": 45,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
   "mcp_categories": {
-    "Inspection & Lifecycle": 12,
+    "Inspection & Lifecycle": 14,
     "FEM": 1,
     "Audit & DFM": 2,
     "Export & Docs": 3,
@@ -86,6 +86,25 @@
       "optional_params": [
         "limit"
       ],
+      "mutates_state": false
+    },
+    {
+      "name": "get_project_memory",
+      "category": "Inspection & Lifecycle",
+      "description": "Read durable engineering memory from this project's .walter folder.",
+      "required_params": [],
+      "optional_params": [],
+      "mutates_state": false
+    },
+    {
+      "name": "append_project_memory",
+      "category": "Inspection & Lifecycle",
+      "description": "Append one durable, secret-free engineering fact to project memory.",
+      "required_params": [
+        "category",
+        "content"
+      ],
+      "optional_params": [],
       "mutates_state": false
     },
     {
@@ -1300,14 +1319,39 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0037",
+      "href": "adr/0037-project-local-transferable-memory.md",
+      "title": "Project-Local Transferable Engineering Memory",
+      "status": "Accepted",
+      "date": "2026-12-10",
+      "affected_modules": [
+        "walter_mcp",
+        "tests",
+        "skills",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0038",
+      "href": "adr/0038-hybrid-multi-file-parametric-projects.md",
+      "title": "Hybrid Multi-File Parametric Project Architecture",
+      "status": "Accepted",
+      "date": "2026-12-10",
+      "affected_modules": [
+        "skills",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 248,
-    "unit_test_functions": 161,
-    "unit_test_files": 15,
+    "unit_tests": 257,
+    "unit_test_functions": 166,
+    "unit_test_files": 16,
     "headless_tests": 45,
     "headless_test_files": 10,
     "gui_scripts": [
