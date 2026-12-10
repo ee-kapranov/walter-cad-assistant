@@ -53,6 +53,18 @@ def main() -> None:
             raise AssertionError("Control panel did not start the bridge")
         if "stopped" in panel.status_label.text().lower():
             raise AssertionError("Panel status did not refresh")
+        panel.refresh()
+        if panel.ai_status_label.text() != "AI agent: Ready":
+            raise AssertionError("Panel did not report the ready AI state")
+        pending = bridge.dispatcher.submit("walter.hello", {})
+        panel.refresh()
+        if not panel.ai_status_label.text().startswith("AI agent: Working —"):
+            raise AssertionError("Panel did not report an active AI request")
+        bridge.dispatcher.drain()
+        pending.result()
+        panel.refresh()
+        if panel.ai_status_label.text() != "AI agent: Ready":
+            raise AssertionError("Panel did not return to the ready AI state")
         if panel.connect_button.text() != "Connect AI":
             raise AssertionError("Control panel is missing the one-click AI connection")
         if any(

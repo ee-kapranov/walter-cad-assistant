@@ -41,6 +41,7 @@ AI_ACTIVITY_LABELS = {
     "create_body": "Create PartDesign body",
     "create_varset": "Create parameter set",
     "set_parameter": "Change parameter",
+    "set_object_property": "Change object property",
     "create_sketch": "Create sketch",
     "add_sketch_geometry_and_constraints": "Constrain sketch",
     "add_datum_plane": "Create datum plane",
@@ -324,6 +325,29 @@ def recent_ai_activity(
         )
     ]
     return [format_ai_activity(item) for item in reversed(visible[-limit:])]
+
+
+def format_active_ai_activity(requests: list[dict[str, Any]]) -> tuple[str, str]:
+    """Render the current queued or running AI request for the panel."""
+    if not requests:
+        return "AI agent: Ready", "Waiting for the next W.A.L.T.E.R. request."
+    running = next(
+        (item for item in requests if item.get("status") == "running"),
+        None,
+    )
+    current = running or requests[0]
+    method = str(current.get("method", "unknown"))
+    label = AI_ACTIVITY_LABELS.get(
+        method,
+        method.replace("_", " ").capitalize(),
+    )
+    state = "Working"
+    count = len(requests)
+    suffix = f" (+{count - 1} queued)" if count > 1 else ""
+    return (
+        f"AI agent: {state} — {label}{suffix}",
+        f"{current.get('status', 'unknown')}: {method}; active requests={count}",
+    )
 
 
 def read_preferences(app: Any) -> dict[str, Any]:
