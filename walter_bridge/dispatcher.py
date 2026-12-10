@@ -65,6 +65,7 @@ _MODELING_WRITE_METHODS = {
     "attach_reference_image",
     "create_varset",
     "set_parameter",
+    "set_object_property",
     "create_sketch",
     "add_sketch_geometry_and_constraints",
     "add_datum_plane",
@@ -147,6 +148,8 @@ class BridgeDispatcher:
         self._bridge_instance_id = str(uuid4())
         self._request_journal: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self._request_journal_lock = Lock()
+        self._active_request_lock = Lock()
+        self._active_requests: OrderedDict[int, dict[str, Any]] = OrderedDict()
 
     def start(self) -> None:
         self.revisions.attach(self.app)
@@ -194,9 +197,15 @@ class BridgeDispatcher:
                 method=method,
                 deadline_ms=deadline_ms,
             )
-        self._queue.put(
-            QueuedCall(method, params, future, request_id=request_id, deadline_ms=deadline_ms)
+        call = QueuedCall(
+            method,
+            params,
+            future,
+            request_id=request_id,
+            deadline_ms=deadline_ms,
         )
+        self._set_active_request(call, "queued")
+        self._queue.put(call)
         return future
 
     def drain(self, limit: int = 256) -> int:
@@ -219,6 +228,7 @@ class BridgeDispatcher:
                     status="expired",
                     error_code="EXPIRED_BEFORE_EXECUTION",
                 )
+                self._clear_active_request(call)
                 call.future.set_exception(
                     WalterRpcError(
                         "TIMEOUT_EXCEEDED",
@@ -235,6 +245,7 @@ class BridgeDispatcher:
                 continue
             if call.request_id is not None:
                 self._journal_update(call.request_id, status="running")
+            self._set_active_request(call, "running")
             try:
                 result = self.execute(call.method, call.params)
                 call.future.set_result(result)
@@ -253,6 +264,7 @@ class BridgeDispatcher:
                         error_code=getattr(exc, "error_code", "INTERNAL_ERROR"),
                     )
             finally:
+                self._clear_active_request(call)
                 self._queue.task_done()
                 processed += 1
         return processed
@@ -425,6 +437,26 @@ class BridgeDispatcher:
         return [dict(item) for item in self._recent_transactions]
 
     @property
+    def active_requests(self) -> list[dict[str, Any]]:
+        with self._active_request_lock:
+            return [dict(item) for item in self._active_requests.values()]
+
+    def _set_active_request(self, call: QueuedCall, status: str) -> None:
+        with self._active_request_lock:
+            self._active_requests[id(call)] = {
+                "method": call.method,
+                "status": status,
+                "queued_at": (
+                    self._active_requests.get(id(call), {}).get("queued_at")
+                    or time.monotonic()
+                ),
+            }
+
+    def _clear_active_request(self, call: QueuedCall) -> None:
+        with self._active_request_lock:
+            self._active_requests.pop(id(call), None)
+
+    @property
     def bridge_instance_id(self) -> str:
         return self._bridge_instance_id
 
@@ -476,6 +508,7 @@ class BridgeDispatcher:
             "create_body": "Create native body",
             "create_varset": "Create parameter set",
             "set_parameter": "Set parameter",
+            "set_object_property": "Set object property",
             "create_sketch": "Create native sketch",
             "add_sketch_geometry_and_constraints": "Constrain native sketch",
             "add_datum_plane": "Create native datum plane",
@@ -530,6 +563,30 @@ class BridgeDispatcher:
             if method == "cleanup_model_tree"
             else None
         )
+        property_expression_before: tuple[Any, str, str | None] | None = None
+        if (
+            method == "set_object_property"
+            and params.get("mode") in {"expression", "clear_expression"}
+            and isinstance(params.get("object_name"), str)
+            and isinstance(params.get("property_name"), str)
+        ):
+            property_object = document.getObject(params["object_name"])
+            if property_object is not None:
+                current_expression = next(
+                    (
+                        str(item[1])
+                        for item in getattr(property_object, "ExpressionEngine", [])
+                        if isinstance(item, (list, tuple))
+                        and len(item) >= 2
+                        and str(item[0]) == params["property_name"]
+                    ),
+                    None,
+                )
+                property_expression_before = (
+                    property_object,
+                    params["property_name"],
+                    current_expression,
+                )
         usage_token: UsageToken | None = None
         with self.revisions.managed_write(document), capture_console(self.app) as console:
             document.openTransaction(f"WALTER: {action}")
@@ -560,6 +617,12 @@ class BridgeDispatcher:
                 document.commitTransaction()
             except BaseException:
                 document.abortTransaction()
+                if property_expression_before is not None:
+                    expression_object, property_name, expression = property_expression_before
+                    live_expression_object = document.getObject(expression_object.Name)
+                    if live_expression_object is not None:
+                        expression_object = live_expression_object
+                        expression_object.setExpression(property_name, expression)
                 for obj_name in [
                     obj.Name
                     for obj in reversed(list(document.Objects))

@@ -33,6 +33,7 @@ MCP_CATEGORY_MAP: dict[str, str] = {
     "resize_box": "Modeling",
     "create_varset": "Modeling",
     "set_parameter": "Modeling",
+    "set_object_property": "Modeling",
     "create_sketch": "Modeling",
     "add_sketch_geometry_and_constraints": "Modeling",
     "add_datum_plane": "Modeling",
