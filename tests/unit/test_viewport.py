@@ -7,7 +7,12 @@ from typing import Any
 import pytest
 
 from walter_bridge.protocol import WalterRpcError
-from walter_bridge.viewport import _normalize_clip_plane, capture_viewport
+from walter_bridge.viewport import (
+    _frame_calibrated_plane,
+    _normalize_clip_plane,
+    _publish_viewport_batch,
+    capture_viewport,
+)
 
 
 class _View:
@@ -17,6 +22,21 @@ class _View:
         self.animation_enabled = True
         self.restored_redraws = 0
         self.save_error: BaseException | None = None
+        self.camera_type = "Perspective"
+        self.camera = SimpleNamespace(
+            position=SimpleNamespace(
+                getValue=lambda: (0.0, 0.0, 100.0),
+                setValue=lambda *_values: None,
+            ),
+            height=SimpleNamespace(setValue=lambda _value: None),
+            touch=lambda: None,
+        )
+
+    def setCameraType(self, value: str) -> None:
+        self.camera_type = value
+
+    def getCameraNode(self) -> Any:
+        return self.camera
 
     def hasClippingPlane(self) -> bool:
         return self.active_clip
@@ -206,6 +226,104 @@ def test_capture_viewport_refuses_to_replace_active_plane(
     assert exc_info.value.error_code == "INVALID_REQUEST"
     assert view.active_clip is True
     assert view.clip_calls == []
+
+
+def test_capture_viewport_publishes_readable_asset(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    _mock_camera(monkeypatch)
+    result = capture_viewport(
+        _Gui(_View()),
+        views=["top"],
+        display_mode="wireframe",
+        resolution=[2100, 2970],
+        output_dir=str(tmp_path),
+        overwrite=False,
+    )
+
+    output_path = tmp_path / "Document-wireframe-top.png"
+    assert result["images"][0]["output_path"] == str(output_path)
+    assert "data_base64" not in result["images"][0]
+    assert output_path.read_bytes() == b"png"
+
+    with pytest.raises(WalterRpcError, match="already exists"):
+        capture_viewport(
+            _Gui(_View()),
+            views=["top"],
+            display_mode="wireframe",
+            resolution=[2100, 2970],
+            output_dir=str(tmp_path),
+        )
+
+
+def test_calibrated_frame_uses_exact_object_scale(monkeypatch: pytest.MonkeyPatch) -> None:
+    height_values: list[float] = []
+    position_values: list[tuple[float, ...]] = []
+    view = _View()
+    view.camera.height.setValue = height_values.append
+    view.camera.position.setValue = lambda *values: position_values.append(values)
+    placement = SimpleNamespace(
+        multVec=lambda vector: SimpleNamespace(
+            x=vector.x + 105.0,
+            y=vector.y + 148.5,
+            z=vector.z,
+        )
+    )
+    frame = SimpleNamespace(
+        TypeId="Image::ImagePlane",
+        XSize=SimpleNamespace(Value=210.0),
+        YSize=SimpleNamespace(Value=297.0),
+        Placement=placement,
+    )
+    document = SimpleNamespace(getObject=lambda _name: frame)
+    monkeypatch.setitem(
+        sys.modules,
+        "FreeCAD",
+        SimpleNamespace(Vector=lambda x, y, z: SimpleNamespace(x=x, y=y, z=z)),
+    )
+
+    scale = _frame_calibrated_plane(
+        view,
+        document,
+        "OscarReferenceImage",
+        "top",
+        [2100, 2970],
+    )
+
+    assert view.camera_type == "Orthographic"
+    assert height_values == [297.0]
+    assert position_values == [(105.0, 148.5, 100.0)]
+    assert scale == pytest.approx(0.1)
+
+
+def test_viewport_batch_rolls_back_partial_publication(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    first = tmp_path / "first.png"
+    second = tmp_path / "second.png"
+    second.write_bytes(b"old-second")
+    calls = 0
+    original_replace = __import__("os").replace
+
+    def replace(source: Any, destination: Any) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("publish failed")
+        original_replace(source, destination)
+
+    monkeypatch.setattr("walter_bridge.viewport.os.replace", replace)
+
+    with pytest.raises(OSError, match="publish failed"):
+        _publish_viewport_batch(
+            [(first, b"new-first"), (second, b"new-second")],
+            overwrite=True,
+        )
+
+    assert not first.exists()
+    assert second.read_bytes() == b"old-second"
 
 
 def test_capture_viewport_restores_plane_after_image_failure(
