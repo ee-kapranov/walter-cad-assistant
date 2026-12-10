@@ -8,11 +8,11 @@
     "freecad_version": "1.1.1"
   },
   "counts": {
-    "mcp_tools": 49,
+    "mcp_tools": 50,
     "reusable_tools": 6,
-    "adrs": 41,
-    "unit_tests": 273,
-    "headless_tests": 46,
+    "adrs": 42,
+    "unit_tests": 276,
+    "headless_tests": 48,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
@@ -21,7 +21,7 @@
     "FEM": 1,
     "Audit & DFM": 2,
     "Export & Docs": 3,
-    "Modeling": 15,
+    "Modeling": 16,
     "Assembly & SheetMetal": 6,
     "Tools & Python": 3
   },
@@ -466,6 +466,24 @@
       "optional_params": [
         "value",
         "expression",
+        "doc_name"
+      ],
+      "mutates_state": true
+    },
+    {
+      "name": "set_object_property",
+      "category": "Modeling",
+      "description": "Set one existing FreeCAD property by value, expression, or object reference.",
+      "required_params": [
+        "object_name",
+        "property_name",
+        "mode",
+        "expected_revision"
+      ],
+      "optional_params": [
+        "value",
+        "expression",
+        "references",
         "doc_name"
       ],
       "mutates_state": true
@@ -1496,15 +1514,28 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0042",
+      "href": "adr/0042-universal-native-object-property-rpc.md",
+      "title": "Universal Native Object Property RPC",
+      "status": "Accepted",
+      "date": "2026-12-10",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 273,
-    "unit_test_functions": 179,
+    "unit_tests": 276,
+    "unit_test_functions": 182,
     "unit_test_files": 17,
-    "headless_tests": 46,
+    "headless_tests": 48,
     "headless_test_files": 10,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",

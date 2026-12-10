@@ -300,7 +300,7 @@
         }
       },
       "native_objects_created": [],
-      "usage_count": 2,
+      "usage_count": 3,
       "test_status": "passing",
       "source_sha256": "67d95a11b31dec3690f9dd0919fea846222683c38af9a702045e660d35748a82",
       "verified_at": "2026-12-05T13:00:00+00:00",

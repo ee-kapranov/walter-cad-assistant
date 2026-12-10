@@ -42,6 +42,7 @@ _MUTATING_METHODS = {
     "attach_reference_image",
     "create_varset",
     "set_parameter",
+    "set_object_property",
     "create_sketch",
     "add_sketch_geometry_and_constraints",
     "add_datum_plane",

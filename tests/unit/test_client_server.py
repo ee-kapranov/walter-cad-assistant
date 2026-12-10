@@ -29,6 +29,7 @@ from walter_mcp.server import query_document as query_document_tool
 from walter_mcp.server import run_fem_analysis as run_fem_analysis_tool
 from walter_mcp.server import save_document_as as save_document_as_tool
 from walter_mcp.server import server as mcp_server
+from walter_mcp.server import set_object_property as set_object_property_tool
 
 
 class EchoDispatcher:
@@ -41,6 +42,14 @@ class EchoDispatcher:
 
     def stop(self) -> None:
         self.started = False
+
+    @property
+    def active_requests(self) -> list[dict[str, object]]:
+        return []
+
+    @property
+    def recent_transactions(self) -> list[dict[str, object]]:
+        return []
 
     def submit(self, method: str, params: dict[str, object]) -> Future[dict[str, object]]:
         self.submitted.append((method, params))
@@ -78,6 +87,13 @@ def test_client_handshake_and_persistent_connection(bridge_server: WalterBridgeS
     assert first["method"] == "inspect_document"
     assert first["params"] == {"depth": 2}
     assert second["method"] == "get_selection"
+
+
+def test_bridge_status_exposes_live_ai_requests() -> None:
+    dispatcher = EchoDispatcher()
+    server = WalterBridgeServer(dispatcher)  # type: ignore[arg-type]
+
+    assert server.status()["active_ai_requests"] == []
 
 
 @pytest.mark.parametrize("auth_token", [None, "wrong-token"])
@@ -562,6 +578,7 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "attach_reference_image",
         "create_varset",
         "set_parameter",
+        "set_object_property",
         "create_sketch",
         "add_sketch_geometry_and_constraints",
         "add_datum_plane",
@@ -774,6 +791,107 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     tool_model = mcp_server._tool_manager._tools["create_box"].fn_metadata.arg_model
     with pytest.raises(ValueError):
         tool_model.model_validate({"expected_revision": 0, "unknown": True})
+    property_tool = tools["set_object_property"]
+    assert property_tool.input_schema["required"] == [
+        "object_name",
+        "property_name",
+        "mode",
+        "expected_revision",
+    ]
+    assert property_tool.input_schema["properties"]["mode"]["enum"] == [
+        "value",
+        "expression",
+        "clear_expression",
+        "reference",
+    ]
+
+
+def test_mcp_set_object_property_forwards_each_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda method, params: calls.append((method, params)) or {"ok": True},
+    )
+
+    assert set_object_property_tool(
+        "Pad",
+        "Length",
+        "expression",
+        4,
+        expression="Parameters.Depth",
+        doc_name="Model",
+    ) == {"ok": True}
+    assert set_object_property_tool(
+        "Pad",
+        "Length",
+        "clear_expression",
+        5,
+        doc_name="Model",
+    ) == {"ok": True}
+    assert set_object_property_tool(
+        "Pad",
+        "Profile",
+        "reference",
+        6,
+        references=[{"object_name": "ReplacementSketch"}],
+        doc_name="Model",
+    ) == {"ok": True}
+    assert set_object_property_tool(
+        "Pad",
+        "Reversed",
+        "value",
+        7,
+        value=False,
+        doc_name="Model",
+    ) == {"ok": True}
+
+    assert calls == [
+        (
+            "set_object_property",
+            {
+                "expected_revision": 4,
+                "object_name": "Pad",
+                "property_name": "Length",
+                "mode": "expression",
+                "expression": "Parameters.Depth",
+                "doc_name": "Model",
+            },
+        ),
+        (
+            "set_object_property",
+            {
+                "expected_revision": 5,
+                "object_name": "Pad",
+                "property_name": "Length",
+                "mode": "clear_expression",
+                "doc_name": "Model",
+            },
+        ),
+        (
+            "set_object_property",
+            {
+                "expected_revision": 6,
+                "object_name": "Pad",
+                "property_name": "Profile",
+                "mode": "reference",
+                "references": [{"object_name": "ReplacementSketch"}],
+                "doc_name": "Model",
+            },
+        ),
+        (
+            "set_object_property",
+            {
+                "expected_revision": 7,
+                "object_name": "Pad",
+                "property_name": "Reversed",
+                "mode": "value",
+                "value": False,
+                "doc_name": "Model",
+            },
+        ),
+    ]
 
 
 def test_mcp_document_tools_forward_controlled_paths(

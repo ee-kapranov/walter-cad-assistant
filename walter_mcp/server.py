@@ -117,6 +117,11 @@ class AssemblyReferenceInput(_StrictModel):
     vertex: str = ""
 
 
+class ObjectPropertyReference(_StrictModel):
+    object_name: str = Field(min_length=1)
+    sub_elements: list[str] = Field(default_factory=list)
+
+
 FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
 Vector3Input = tuple[FiniteFloat, FiniteFloat, FiniteFloat]
 Vector2Input = tuple[FiniteFloat, FiniteFloat]
@@ -1055,6 +1060,32 @@ def set_parameter(
 
 
 @server.tool()
+def set_object_property(
+    object_name: str,
+    property_name: str,
+    mode: Literal["value", "expression", "clear_expression", "reference"],
+    expected_revision: Annotated[int, Field(ge=0)],
+    value: Any = None,
+    expression: str | None = None,
+    references: list[ObjectPropertyReference] | None = None,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Set one existing FreeCAD property by value, expression, or object reference."""
+    params = _params(
+        expected_revision=expected_revision,
+        object_name=object_name,
+        property_name=property_name,
+        mode=mode,
+        expression=expression,
+        references=references,
+        doc_name=doc_name,
+    )
+    if mode == "value":
+        params["value"] = value
+    return client.call("set_object_property", params)
+
+
+@server.tool()
 def create_sketch(
     body_name: str,
     expected_revision: Annotated[int, Field(ge=0)],
@@ -1614,6 +1645,7 @@ _POTENTIALLY_DESTRUCTIVE_TOOL_NAMES = {
     "resize_box",
     "cleanup_model_tree",
     "set_parameter",
+    "set_object_property",
     "execute_freecad_python",
     "run_fem_analysis",
     "run_reusable_tool",

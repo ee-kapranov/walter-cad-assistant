@@ -607,6 +607,245 @@ def _resolve_support(
     return support, [support_sub_element], True
 
 
+def _property_expression(obj: Any, property_name: str) -> str | None:
+    try:
+        expression = obj.getExpression(property_name)
+    except (AttributeError, RuntimeError):
+        return None
+    return str(expression) if expression else None
+
+
+def _expression_recompute_diagnostics(obj: Any) -> list[str]:
+    obj.recompute()
+    status = obj.getStatusString() if hasattr(obj, "getStatusString") else []
+    if isinstance(status, str):
+        status = [status] if status else []
+    diagnostics = [str(item) for item in status]
+    error_markers = ("error", "not found", "invalid", "failed")
+    return [
+        item
+        for item in diagnostics
+        if any(marker in item.lower() for marker in error_markers)
+    ]
+
+
+def _property_value_for_assignment(
+    obj: Any,
+    property_name: str,
+    value: Any,
+) -> Any:
+    property_type = str(obj.getTypeIdOfProperty(property_name)).lower()
+    if "vector" in property_type:
+        if (
+            not isinstance(value, (list, tuple))
+            or len(value) != 3
+            or any(isinstance(item, bool) or not isinstance(item, (int, float)) for item in value)
+        ):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Property {property_name!r} requires a three-component numeric vector",
+            )
+        from FreeCAD import Vector
+
+        return Vector(*(float(item) for item in value))
+    if "placement" in property_type:
+        if not isinstance(value, dict):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Property {property_name!r} requires a placement object",
+            )
+        if set(value) != {"base", "axis", "angle_degrees"}:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "Placement value must contain exactly base, axis, and angle_degrees",
+            )
+        base = value["base"]
+        axis = value["axis"]
+        angle = value["angle_degrees"]
+        if (
+            not isinstance(base, (list, tuple))
+            or len(base) != 3
+            or not isinstance(axis, (list, tuple))
+            or len(axis) != 3
+            or any(
+                isinstance(item, bool) or not isinstance(item, (int, float))
+                for item in [*base, *axis]
+            )
+            or isinstance(angle, bool)
+            or not isinstance(angle, (int, float))
+        ):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "Placement coordinates, axis, and angle_degrees must be numeric",
+            )
+        from FreeCAD import Placement, Rotation, Vector
+
+        return Placement(
+            Vector(*(float(item) for item in base)),
+            Rotation(Vector(*(float(item) for item in axis)), float(angle)),
+        )
+    return value
+
+
+def _property_reference_value(
+    document: Any,
+    property_name: str,
+    references: Any,
+    *,
+    property_type: str,
+) -> Any:
+    if not isinstance(references, list) or not references:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "references must be a non-empty list in reference mode",
+        )
+    is_list = "list" in property_type
+    if not is_list and len(references) != 1:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Property {property_name!r} accepts exactly one reference",
+        )
+    converted = []
+    for index, reference in enumerate(references):
+        if not isinstance(reference, dict):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"references[{index}] must be an object",
+            )
+        reference_name = _name(reference, "object_name")
+        target = _object(document, reference_name)
+        sub_elements = reference.get("sub_elements", [])
+        if (
+            not isinstance(sub_elements, list)
+            or any(
+                not isinstance(item, str) or not item.strip()
+                for item in sub_elements
+            )
+        ):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"references[{index}].sub_elements must be a list of names",
+            )
+        sub_elements = [item.strip() for item in sub_elements]
+        if sub_elements:
+            if "linksub" not in property_type:
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    f"Property {property_name!r} does not accept sub-elements",
+                )
+            converted.append((target, sub_elements))
+        else:
+            converted.append(target)
+    return converted if is_list else converted[0]
+
+
+def set_object_property(document: Any, params: dict[str, Any]) -> dict[str, Any]:
+    obj = _object(document, _name(params, "object_name"))
+    property_name = _name(params, "property_name")
+    mode = params.get("mode")
+    if mode not in {"value", "expression", "clear_expression", "reference"}:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "mode must be value, expression, clear_expression, or reference",
+        )
+    mode_fields = {
+        "value": {"value"},
+        "expression": {"expression"},
+        "clear_expression": set(),
+        "reference": {"references"},
+    }[mode]
+    supplied_fields = {
+        field for field in ("value", "expression", "references") if field in params
+    }
+    if supplied_fields != mode_fields:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"{mode} mode requires exactly {sorted(mode_fields)}",
+            data={"supplied_fields": sorted(supplied_fields)},
+        )
+    if mode in {"value", "reference"} and property_name not in obj.PropertiesList:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Property {property_name!r} does not exist on {obj.Name!r}",
+        )
+    if property_name in obj.PropertiesList:
+        statuses = [str(item) for item in obj.getPropertyStatus(property_name)]
+        if "ReadOnly" in statuses:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Property {property_name!r} is read-only",
+                data={"object_name": obj.Name, "property": property_name},
+            )
+    before = (
+        compact_value(getattr(obj, property_name))
+        if property_name in obj.PropertiesList
+        else None
+    )
+    before_expression = _property_expression(obj, property_name)
+    try:
+        if mode == "value":
+            value = _property_value_for_assignment(
+                obj,
+                property_name,
+                params["value"],
+            )
+            setattr(obj, property_name, value)
+        elif mode == "expression":
+            _set_expression(obj, property_name, params["expression"])
+            expression_errors = _expression_recompute_diagnostics(obj)
+            if expression_errors:
+                raise WalterRpcError(
+                    "RECOMPUTE_FAILED",
+                    f"Expression for {property_name!r} could not be evaluated",
+                    data={
+                        "object_name": obj.Name,
+                        "property": property_name,
+                        "status": expression_errors,
+                    },
+                )
+        elif mode == "clear_expression":
+            obj.setExpression(property_name, None)
+        else:
+            property_type = str(obj.getTypeIdOfProperty(property_name)).lower()
+            if "link" not in property_type:
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    f"Property {property_name!r} is not a link property",
+                )
+            value = _property_reference_value(
+                document,
+                property_name,
+                params["references"],
+                property_type=property_type,
+            )
+            setattr(obj, property_name, value)
+    except WalterRpcError:
+        raise
+    except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Property {property_name!r} rejected the requested update",
+            data={
+                "object_name": obj.Name,
+                "property": property_name,
+                "mode": mode,
+            },
+        ) from exc
+    return _result(
+        obj,
+        property=property_name,
+        mode=mode,
+        before=before,
+        after=(
+            compact_value(getattr(obj, property_name))
+            if property_name in obj.PropertiesList
+            else None
+        ),
+        expression_before=before_expression,
+        expression_after=_property_expression(obj, property_name),
+    )
+
+
 def create_sketch(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     body = _body(document, params)
     sketch_name = _name(params, "object_name", "Sketch")
@@ -1303,6 +1542,7 @@ _METHODS = {
     "create_body": create_body,
     "create_varset": create_varset,
     "set_parameter": set_parameter,
+    "set_object_property": set_object_property,
     "create_sketch": create_sketch,
     "add_sketch_geometry_and_constraints": add_sketch_geometry_and_constraints,
     "add_datum_plane": add_datum_plane,

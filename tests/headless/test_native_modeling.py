@@ -231,6 +231,115 @@ def test_varset_driven_native_bracket_and_stress_sweep(
         assert document.Body.Shape.BoundBox.ZLength == pytest.approx(depth)
 
 
+def test_set_object_property_updates_expressions_values_and_profile_links(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    model = Model(bridge)
+    build_bracket(model)
+    pad = document.BasePad
+    body = document.Body
+    original_children = list(document.BasePad.OutList)
+
+    model.call(
+        "set_object_property",
+        {
+            "object_name": "BasePad",
+            "property_name": "Length",
+            "mode": "expression",
+            "expression": "Parameters.Height",
+        },
+    )
+    assert ("Length", "Parameters.Height") in pad.ExpressionEngine
+    assert body.Shape.BoundBox.ZLength == pytest.approx(10.0)
+
+    model.call(
+        "set_object_property",
+        {
+            "object_name": "BasePad",
+            "property_name": "Length",
+            "mode": "clear_expression",
+        },
+    )
+    assert not any(item[0] == "Length" for item in pad.ExpressionEngine)
+
+    model.call(
+        "set_object_property",
+        {
+            "object_name": "BasePad",
+            "property_name": "Length",
+            "mode": "value",
+            "value": 7,
+        },
+    )
+    assert pad.Length.Value == pytest.approx(7.0)
+    assert body.Shape.BoundBox.ZLength == pytest.approx(7.0)
+
+    model.call(
+        "create_sketch",
+        {
+            "body_name": "Body",
+            "object_name": "ReplacementSketch",
+            "support_name": "XY_Plane",
+        },
+    )
+    model.call(
+        "add_sketch_geometry_and_constraints",
+        {
+            "object_name": "ReplacementSketch",
+            "geometry": rectangle_geometry(10, 5),
+            "constraints": rectangle_constraints(10, 5),
+        },
+    )
+    revision = model.revision
+    model.call(
+        "set_object_property",
+        {
+            "object_name": "BasePad",
+            "property_name": "Profile",
+            "mode": "reference",
+            "references": [{"object_name": "ReplacementSketch"}],
+        },
+    )
+
+    assert document.BasePad is pad
+    assert document.Body is body
+    profile = pad.Profile
+    assert (profile[0] if isinstance(profile, tuple) else profile) is document.ReplacementSketch
+    assert document.BaseSketch in original_children
+    assert model.revision > revision
+    assert body.Tip is pad
+    assert len(body.Shape.Solids) == 1
+    assert body.Shape.isValid()
+
+
+def test_set_object_property_invalid_update_rolls_back_atomically(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    model = Model(bridge)
+    build_bracket(model)
+    original_length = document.BasePad.Length.Value
+    revision = model.revision
+
+    with pytest.raises(WalterRpcError) as exc_info:
+        model.call(
+            "set_object_property",
+            {
+                "object_name": "BasePad",
+                "property_name": "Length",
+                "mode": "expression",
+                "expression": "MissingParameters.Depth",
+            },
+        )
+
+    assert exc_info.value.error_code in {"INVALID_REQUEST", "RECOMPUTE_FAILED"}
+    assert document.BasePad.Length.Value == pytest.approx(original_length)
+    assert document.BasePad.ExpressionEngine == [("Length", "Parameters.Depth")]
+    assert model.revision == revision
+    assert bridge.revisions.revision(document) == revision
+
+
 def test_datum_plane_sketch_and_native_pocket(
     modeling_session: tuple[BridgeDispatcher, Any],
 ) -> None:
