@@ -47,6 +47,8 @@ MCP_CATEGORY_MAP: dict[str, str] = {
     "get_fem_capabilities": "Inspection & Lifecycle",
     "get_request_status": "Inspection & Lifecycle",
     "get_mcp_audit_summary": "Inspection & Lifecycle",
+    "get_project_memory": "Inspection & Lifecycle",
+    "append_project_memory": "Inspection & Lifecycle",
     "save_document_as": "Inspection & Lifecycle",
     "open_document": "Inspection & Lifecycle",
     "activate_document": "Inspection & Lifecycle",

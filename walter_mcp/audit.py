@@ -67,6 +67,12 @@ def _safe_value(value: Any, *, key: str | None = None, depth: int = 0) -> Any:
             "characters": len(value),
             "sha256": hashlib.sha256(value.encode("utf-8")).hexdigest(),
         }
+    if key == "content" and isinstance(value, str):
+        return {
+            "redacted": True,
+            "characters": len(value),
+            "sha256": hashlib.sha256(value.encode("utf-8")).hexdigest(),
+        }
     if depth >= 4:
         return f"<{type(value).__name__}>"
     if isinstance(value, Mapping):

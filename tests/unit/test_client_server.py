@@ -217,6 +217,7 @@ def test_audit_log_records_bridge_call_without_exposing_python_code(
             {
                 "expected_revision": 3,
                 "code": "App.ActiveDocument.addObject('PartDesign::Body', 'Body')",
+                "content": "A durable project decision",
                 "password": "not-for-the-log",
             },
         )
@@ -230,6 +231,8 @@ def test_audit_log_records_bridge_call_without_exposing_python_code(
     assert event["event_type"] == "bridge_call"
     assert event["mutates_live_document"] is True
     assert event["params"]["code"]["redacted"] is True
+    assert event["params"]["content"]["redacted"] is True
+    assert "A durable project decision" not in json.dumps(event)
     assert event["params"]["password"] == "<redacted>"
     assert event["result"]["state_revision"] == 4
     assert audit.path.stat().st_mode & 0o777 == 0o600
@@ -435,6 +438,8 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert "Never read, unzip, parse, edit, save" in mcp_server.instructions
     assert "never run shell, Python" in mcp_server.instructions
     assert "not observable in the MCP audit log" in mcp_server.instructions
+    assert "get_project_memory" in mcp_server.instructions
+    assert "append_project_memory" in mcp_server.instructions
     assert "start the W.A.L.T.E.R. bridge" in mcp_server.instructions
 
     tools = {tool.name: tool for tool in asyncio.run(mcp_server.list_tools())}
@@ -446,6 +451,8 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "save_document_as",
         "get_request_status",
         "get_mcp_audit_summary",
+        "get_project_memory",
+        "append_project_memory",
         "get_workbench_capabilities",
         "get_fem_capabilities",
         "inspect_document",

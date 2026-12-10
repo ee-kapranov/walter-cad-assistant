@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from walter_mcp.audit import AuditMiddleware, audit_log
 from walter_mcp.client import WalterClient
+from walter_mcp.project_memory import ProjectMemoryStore
 
 server = MCPServer(
     "W.A.L.T.E.R.",
@@ -28,6 +29,11 @@ server = MCPServer(
         "activate_document. open_document both opens and activates the requested "
         "FCStd. When the bridge is healthy, never instruct the engineer to open "
         "or switch FCStd files manually; report a precise error only if the tool fails. "
+        "Before multi-step or resumed project work, call get_project_memory and use "
+        "durable entries as project-specific constraints, decisions, and preferences. "
+        "After an engineer confirms a durable project decision, call "
+        "append_project_memory; never store secrets, credentials, transient chat, "
+        "or geometry that belongs in the live FreeCAD document. "
         "Never bypass W.A.L.T.E.R. with client-side file, shell, Python, or FreeCAD "
         "reads: those external actions are not observable in the MCP audit log. "
         "If the bridge is unavailable or the document is in edit mode, stop and tell "
@@ -35,6 +41,7 @@ server = MCPServer(
     ),
 )
 client = WalterClient()
+project_memory = ProjectMemoryStore.from_environment()
 
 
 class _StrictModel(BaseModel):
@@ -292,6 +299,21 @@ def get_mcp_audit_summary(
 ) -> dict[str, Any]:
     """Summarize the local MCP/bridge audit trail without exposing payload contents."""
     return audit_log.summary(limit=limit)
+
+
+@server.tool()
+def get_project_memory() -> dict[str, Any]:
+    """Read durable engineering memory from this project's .walter folder."""
+    return project_memory.read()
+
+
+@server.tool()
+def append_project_memory(
+    category: Literal["constraint", "decision", "note", "preference", "workflow"],
+    content: Annotated[str, Field(min_length=1, max_length=8_000)],
+) -> dict[str, Any]:
+    """Append one durable, secret-free engineering fact to project memory."""
+    return project_memory.append(category, content)
 
 
 @server.tool()
