@@ -2,26 +2,26 @@
   "project": {
     "name": "W.A.L.T.E.R.",
     "full_name": "Workbench Assistant for Live Topology, Engineering & Review",
-    "protocol_version": "0.1.0",
+    "protocol_version": "0.2.0",
     "bridge_host": "127.0.0.1",
     "bridge_port": 43871,
     "freecad_version": "1.1.1"
   },
   "counts": {
-    "mcp_tools": 43,
+    "mcp_tools": 49,
     "reusable_tools": 6,
-    "adrs": 38,
-    "unit_tests": 257,
-    "headless_tests": 45,
+    "adrs": 41,
+    "unit_tests": 273,
+    "headless_tests": 46,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
   "mcp_categories": {
-    "Inspection & Lifecycle": 14,
+    "Inspection & Lifecycle": 19,
     "FEM": 1,
     "Audit & DFM": 2,
     "Export & Docs": 3,
-    "Modeling": 14,
+    "Modeling": 15,
     "Assembly & SheetMetal": 6,
     "Tools & Python": 3
   },
@@ -89,11 +89,57 @@
       "mutates_state": false
     },
     {
+      "name": "query_mcp_audit",
+      "category": "Inspection & Lifecycle",
+      "description": "Query sanitized local MCP/bridge audit events without running parsers.",
+      "required_params": [],
+      "optional_params": [
+        "event_types",
+        "tool_names",
+        "methods",
+        "statuses",
+        "trace_id",
+        "contains",
+        "since",
+        "until",
+        "offset",
+        "limit"
+      ],
+      "mutates_state": false
+    },
+    {
+      "name": "get_mcp_result",
+      "category": "Inspection & Lifecycle",
+      "description": "Retrieve one bounded sanitized structured MCP bridge result.",
+      "required_params": [],
+      "optional_params": [
+        "result_id",
+        "trace_id",
+        "bridge_request_id"
+      ],
+      "mutates_state": false
+    },
+    {
       "name": "get_project_memory",
       "category": "Inspection & Lifecycle",
       "description": "Read durable engineering memory from this project's .walter folder.",
       "required_params": [],
       "optional_params": [],
+      "mutates_state": false
+    },
+    {
+      "name": "query_project_memory",
+      "category": "Inspection & Lifecycle",
+      "description": "Query bounded durable project-memory entries by category and text.",
+      "required_params": [],
+      "optional_params": [
+        "categories",
+        "contains",
+        "since",
+        "until",
+        "offset",
+        "limit"
+      ],
       "mutates_state": false
     },
     {
@@ -131,7 +177,48 @@
       "optional_params": [
         "doc_name",
         "depth",
-        "filter"
+        "filter",
+        "offset",
+        "limit"
+      ],
+      "mutates_state": false
+    },
+    {
+      "name": "query_document",
+      "category": "Inspection & Lifecycle",
+      "description": "Query bounded live DAG data and semantic engineering fields read-only.",
+      "required_params": [],
+      "optional_params": [
+        "object_names",
+        "type_ids",
+        "name_contains",
+        "fields",
+        "property_names",
+        "offset",
+        "limit",
+        "doc_name"
+      ],
+      "mutates_state": false
+    },
+    {
+      "name": "query_sub_elements",
+      "category": "Inspection & Lifecycle",
+      "description": "Query bounded Face, Edge, and Vertex topology for native model references.",
+      "required_params": [
+        "object_name"
+      ],
+      "optional_params": [
+        "sub_element_types",
+        "geometry_types",
+        "min_area",
+        "max_area",
+        "min_length",
+        "max_length",
+        "normal_direction",
+        "min_normal_alignment",
+        "offset",
+        "limit",
+        "doc_name"
       ],
       "mutates_state": false
     },
@@ -277,7 +364,10 @@
         "views",
         "display_mode",
         "clip_plane",
-        "resolution"
+        "resolution",
+        "output_dir",
+        "overwrite",
+        "frame_object_name"
       ],
       "mutates_state": false
     },
@@ -324,6 +414,26 @@
       ],
       "optional_params": [
         "body_name",
+        "label",
+        "doc_name"
+      ],
+      "mutates_state": true
+    },
+    {
+      "name": "attach_reference_image",
+      "category": "Modeling",
+      "description": "Attach a calibrated OSCAR raster as a native reference ImagePlane.",
+      "required_params": [
+        "image_path",
+        "plane",
+        "width_mm",
+        "height_mm",
+        "origin_offset_mm",
+        "expected_revision"
+      ],
+      "optional_params": [
+        "transparency",
+        "object_name",
         "label",
         "doc_name"
       ],
@@ -649,7 +759,7 @@
     {
       "name": "execute_freecad_python",
       "category": "Tools & Python",
-      "description": "Run restricted Python for a missing native primitive inside one atomic transaction.",
+      "description": "Run engineer-supplied restricted Python; AI agents must not generate it.",
       "required_params": [
         "code",
         "reason",
@@ -1344,15 +1454,57 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0039",
+      "href": "adr/0039-typed-read-only-project-queries.md",
+      "title": "Typed Read-Only MCP Project Queries",
+      "status": "Accepted",
+      "date": "2026-12-10",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0040",
+      "href": "adr/0040-bounded-topology-results-and-approval-metadata.md",
+      "title": "Bounded Topology, Result Retrieval, and MCP Approval Metadata",
+      "status": "Accepted",
+      "date": "2026-12-10",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0041",
+      "href": "adr/0041-oscar-mcp-photo-to-part-handoff.md",
+      "title": "OSCAR and W.A.L.T.E.R. Photo-to-Part MCP Handoff",
+      "status": "Accepted",
+      "date": "2026-12-10",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 257,
-    "unit_test_functions": 166,
-    "unit_test_files": 16,
-    "headless_tests": 45,
+    "unit_tests": 273,
+    "unit_test_functions": 179,
+    "unit_test_files": 17,
+    "headless_tests": 46,
     "headless_test_files": 10,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",

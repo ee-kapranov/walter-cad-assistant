@@ -150,6 +150,14 @@ Python is a force multiplier, not a replacement for native FreeCAD features.
 - **Search-First Policy**: Before writing ad-hoc code via `execute_freecad_python`, query `walter_tools/registry.json` via `search_reusable_tools`.
 
 - **Escape Hatch Telemetry**: `execute_freecad_python(code, reason, expected_revision)` requires a non-empty `reason` string and still runs inside an atomic `WALTER:` transaction.
+- **No AI-Generated Read Code**: AI agents MUST use `query_document` and
+  `query_sub_elements` for live model data, `query_mcp_audit` plus
+  `get_mcp_result` for execution history, and `query_project_memory` for
+  durable project context. They MUST
+  NOT generate or run client-side Python, shell parsers, or scripts to read,
+  filter, or summarize project data. `execute_freecad_python` is never a
+  read-only inspection tool and is reserved for explicitly requested,
+  engineer-supplied code.
 
 - **Hot-Reloading**: `loader.py` must reload tool modules (`importlib.reload`) on invocation so newly created or edited tools take effect without restarting FreeCAD.
 

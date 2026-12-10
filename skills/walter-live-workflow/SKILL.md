@@ -11,6 +11,13 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
    with `get_selection`; never rely on cached geometry or labels.
    For ambiguous or multi-step CAD work, use `walter-design-alignment` as the
    mandatory pre-mutation gate before any write.
+   Read project model facts through `query_document`, topology through
+   `query_sub_elements`, durable decisions through `query_project_memory`, and
+   historical W.A.L.T.E.R. activity through `query_mcp_audit` plus
+   `get_mcp_result`. Never generate or run client-side Python,
+   shell parsers, JSON scripts, or FreeCAD CLI commands to inspect, filter, or
+   summarize either source. If a query cannot be represented by the typed MCP
+   schema, stop and report the missing capability rather than bypassing MCP.
 2. When the requested `.FCStd` is not active, call `open_document`. A relative
    filename is resolved next to the active document; `open_document` also
    activates the opened file. Never ask the engineer to use File → Open merely
@@ -21,6 +28,9 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
 4. Use `Name` for every mutation and preserve the latest `state_revision` as `expected_revision`.
 5. Treat `BUSY_IN_EDIT_MODE` as a stop condition. Ask the engineer to finish or close the task panel; never force-close it.
 6. Treat `REVISION_MISMATCH` as a required re-inspection, not permission to retry the stale operation.
+   Treat a timed-out mutation or external side effect as outcome-unknown: retrieve
+   the request journal with `get_request_status` or recover the structured result
+   with `get_mcp_result`; never blindly repeat it.
 7. Prefer one atomic MCP operation for one engineering intent. Report the transaction and revision so one native Undo can revert the operation.
 8. After structural work, inspect the recomputed live DAG and use native viewport
    capture for visual verification. Append only engineer-confirmed durable facts
@@ -29,6 +39,9 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
 10. Use `cleanup_model_tree` with explicit internal object names to hide reference
    geometry and delete confirmed temporary objects. Do not attempt direct
    `removeObject` or `ViewObject` access through `execute_freecad_python`.
+   Do not use `execute_freecad_python` for read-only inspection, analysis of tool
+   output, historical audit lookup, or any purpose expressible by
+   `query_document`, `query_mcp_audit`, `audit_geometry`, or `audit_dfm`.
 11. When the request calls out OSCAR (`OSCAR`, `O.S.C.A.R.`, `oscar-mcp`, `photo-to-part`,
     `каліброване фото`, `реверс-інжиніринг з фото`), first verify that `oscar` MCP
     tools are present in the current session.
@@ -44,6 +57,24 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
     the configured OSCAR workspace's `skills/oscar-photo-to-part/SKILL.md` (commonly
     the sibling directory `../oscar-cad-vision`)
     before continuing the photo-to-part flow.
+15. Route photo-derived work through O.S.C.A.R.; never approximate this pipeline
+    in W.A.L.T.E.R. Use `generate_calibration_mat` only when a mat is needed,
+    then `ingest_photo_set` → `calibrate_plane` → `extract_part_features` →
+    `inspect_feature_crop` for uncertain features → `update_part_context` for
+    engineer-confirmed overrides. Stop on any `ErrorPayload`.
+16. The authoritative dimensions come from the returned OSCAR `spec`; preserve
+    `raw_mm` and use confirmed `snapped_mm`. After a fresh `bridge_hello`,
+    attach the calibrated asset with W.A.L.T.E.R. `attach_reference_image` using
+    OSCAR `calibrated_image_path`, `plane_size_mm`, and the latest
+    `expected_revision`. Build only native parametric sketches/features from
+    that spec.
+17. Finish every OSCAR photo-to-part task with `capture_viewport` in `wireframe`
+    mode, orthographic calibrated view, matching aspect ratio, and a persistent
+    `output_dir`; set `frame_object_name` to the returned OSCAR reference
+    `Image::ImagePlane` object name so camera center and pixel scale use its
+    physical bounds. Pass that returned `output_path` to OSCAR
+    `compare_cad_to_photo`; repeat native corrections until `passed = true`.
+    Never raise the threshold or hide mismatched geometry to force a pass.
 
 ## Multi-File Link Lifecycle
 

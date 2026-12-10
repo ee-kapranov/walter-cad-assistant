@@ -118,7 +118,7 @@
       ]
     },
     "walter-tool-evolution": {
-      "description": "Search, reuse, execute, or safely promote reusable FreeCAD tools through the validated registry and AST-gated promotion workflow.",
+      "description": "Search, reuse, and safely promote typed FreeCAD tools through the validated registry without ad-hoc AI-generated Python.",
       "triggers": [
         "search reusable tools",
         "reuse the existing tool",
