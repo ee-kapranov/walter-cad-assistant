@@ -7,6 +7,7 @@ import re
 import stat
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -31,6 +32,12 @@ _SECRET_PATTERN = re.compile(
     r"|(?:api[_ -]?key|authorization|credential|password|passwd|secret|token)"
     r"[ \t]*[:=][ \t]*\S+"
     r"|(?:AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})"
+)
+_ENTRY_PATTERN = re.compile(
+    r"<!-- walter-memory-entry: (?P<entry_id>[0-9a-f-]+) -->\n"
+    r"## (?P<timestamp>[^|]+?) \| (?P<category>[a-z_]+)\n\n"
+    r"(?P<content>.*?)(?=\n<!-- walter-memory-entry:|\Z)",
+    re.DOTALL,
 )
 
 
@@ -82,10 +89,15 @@ class ProjectMemoryStore:
 
     def read(self) -> dict[str, Any]:
         with self._lock:
-            self._ensure_directory()
             self._validate_existing_paths()
             if not self.path.exists():
-                self._initialize_file()
+                return {
+                    "exists": False,
+                    "path": str(self.path),
+                    "entry_count": 0,
+                    "bytes": 0,
+                    "content": "",
+                }
             try:
                 data = self.path.read_bytes()
             except OSError as exc:
@@ -106,30 +118,97 @@ class ProjectMemoryStore:
                 "content": content,
             }
 
-    def _initialize_file(self) -> None:
-            payload = _HEADER.encode()
-            if len(payload) > self.max_bytes:
-                raise ProjectMemoryError(
-                    f"Project memory header exceeds the {self.max_bytes}-byte safety limit"
-                )
-            try:
-                descriptor = os.open(
-                    self.path,
-                    os.O_CREAT | os.O_EXCL | os.O_WRONLY,
-                    0o644,
-                )
-                try:
-                    os.write(descriptor, payload)
-                    if os.name != "nt":
-                        os.fchmod(descriptor, 0o644)
-                finally:
-                    os.close(descriptor)
-            except FileExistsError:
-                self._validate_existing_paths()
-            except OSError as exc:
-                raise ProjectMemoryError(
-                    f"Cannot initialize project memory {self.path}: {exc}"
-                ) from exc
+    def query(
+        self,
+        *,
+        categories: list[str] | None = None,
+        contains: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        """Return bounded parsed memory entries without exposing the whole file."""
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise ProjectMemoryError("offset must be a non-negative integer")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
+            raise ProjectMemoryError("limit must be an integer from 1 to 200")
+        if categories is not None and (
+            not isinstance(categories, list)
+            or not categories
+            or len(categories) > len(PROJECT_MEMORY_CATEGORIES)
+            or len(set(categories)) != len(categories)
+            or any(
+                not isinstance(category, str)
+                or category not in PROJECT_MEMORY_CATEGORIES
+                for category in categories
+            )
+        ):
+            raise ProjectMemoryError(
+                "categories must be a unique list of supported categories"
+            )
+        if contains is not None and (not isinstance(contains, str) or not contains):
+            raise ProjectMemoryError("contains must be a non-empty string")
+        since_time = self._parse_timestamp(since, "since")
+        until_time = self._parse_timestamp(until, "until")
+        if since_time is not None and until_time is not None and since_time > until_time:
+            raise ProjectMemoryError("since must not be later than until")
+        memory = self.read()
+        entries = []
+        for match in _ENTRY_PATTERN.finditer(memory["content"]):
+            timestamp = match.group("timestamp").strip()
+            timestamp_value = self._parse_timestamp(timestamp, "timestamp")
+            category = match.group("category")
+            content = match.group("content").strip()
+            if categories is not None and category not in categories:
+                continue
+            if contains is not None and contains.casefold() not in content.casefold():
+                continue
+            if since_time is not None and timestamp_value < since_time:
+                continue
+            if until_time is not None and timestamp_value > until_time:
+                continue
+            entries.append(
+                {
+                    "entry_id": match.group("entry_id"),
+                    "timestamp": timestamp,
+                    "category": category,
+                    "content": content,
+                }
+            )
+        entries.reverse()
+        page = entries[offset : offset + limit]
+        return {
+            "exists": bool(memory["exists"]),
+            "path": memory["path"],
+            "filters": {
+                "categories": categories,
+                "contains": contains,
+                "since": since,
+                "until": until,
+            },
+            "total_count": len(entries),
+            "returned_count": len(page),
+            "offset": offset,
+            "limit": limit,
+            "entries": page,
+        }
+
+    @staticmethod
+    def _parse_timestamp(value: str | None, name: str) -> datetime | None:
+        if value is None:
+            return None
+        if not isinstance(value, str) or not value:
+            raise ProjectMemoryError(f"{name} must be an ISO-8601 timestamp")
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ProjectMemoryError(
+                f"{name} must be a valid ISO-8601 timestamp"
+            ) from exc
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
 
     def append(self, category: str, content: str) -> dict[str, Any]:
         normalized_category = category.strip().casefold()

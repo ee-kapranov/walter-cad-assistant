@@ -41,6 +41,17 @@ def _compact_value(value: Any) -> Any:
     if isinstance(value, float):
         return _json_number(value)
     if hasattr(value, "Value") and hasattr(value, "Unit"):
+        preferred = (
+            value.getUserPreferred()
+            if hasattr(value, "getUserPreferred")
+            else None
+        )
+        if isinstance(preferred, tuple) and len(preferred) >= 3:
+            factor = float(preferred[1])
+            return {
+                "value": _json_number(float(value.Value) * factor),
+                "unit": str(preferred[2]),
+            }
         return {"value": _json_number(value.Value), "unit": str(value.Unit)}
     if (
         hasattr(value, "x")
@@ -111,10 +122,15 @@ def _property_value(obj: Any, property_name: str) -> Any:
     return None
 
 
-def _expressions(obj: Any) -> list[dict[str, str]]:
+def _expressions(
+    obj: Any,
+    property_names: set[str] | None = None,
+) -> list[dict[str, str]]:
     expressions = []
     for item in getattr(obj, "ExpressionEngine", []):
         if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        if property_names is not None and str(item[0]) not in property_names:
             continue
         expressions.append(
             {"property": str(item[0]), "expression": str(item[1])}
@@ -195,10 +211,15 @@ def _sketch_metrics(sketch: Any) -> dict[str, Any] | None:
     }
 
 
-def _property_map(obj: Any) -> dict[str, Any]:
+def _property_map(
+    obj: Any,
+    property_names: set[str] | None = None,
+) -> dict[str, Any]:
     properties: dict[str, Any] = {}
     for name in sorted(obj.PropertiesList):
         if name in _IGNORED_PROPERTIES:
+            continue
+        if property_names is not None and name not in property_names:
             continue
         value = _property_value(obj, name)
         if value is not None:
@@ -206,22 +227,44 @@ def _property_map(obj: Any) -> dict[str, Any]:
     return properties
 
 
-def _object_payload(obj: Any) -> dict[str, Any]:
+def semantic_object(
+    obj: Any,
+    *,
+    fields: set[str] | None = None,
+    property_names: set[str] | None = None,
+) -> dict[str, Any]:
+    """Return one object's deterministic semantic payload."""
+    selected_fields = fields if fields is not None else {
+        "identity",
+        "properties",
+        "expressions",
+        "shape",
+        "sketch",
+    }
     payload: dict[str, Any] = {
         "Name": obj.Name,
         "Label": obj.Label,
         "TypeId": obj.TypeId,
-        "Parents": sorted(parent.Name for parent in obj.InList),
-        "Children": sorted(child.Name for child in obj.OutList),
-        "expressions": _expressions(obj),
-        "properties": _property_map(obj),
     }
-    shape = _shape_metrics(obj)
-    if shape is not None:
-        payload["shape"] = shape
-    sketch = _sketch_metrics(obj)
-    if sketch is not None:
-        payload["sketch"] = sketch
+    if "identity" in selected_fields:
+        payload.update(
+            {
+                "Parents": sorted(parent.Name for parent in obj.InList),
+                "Children": sorted(child.Name for child in obj.OutList),
+            }
+        )
+    if "expressions" in selected_fields:
+        payload["expressions"] = _expressions(obj, property_names)
+    if "properties" in selected_fields:
+        payload["properties"] = _property_map(obj, property_names)
+    if "shape" in selected_fields:
+        shape = _shape_metrics(obj)
+        if shape is not None:
+            payload["shape"] = shape
+    if "sketch" in selected_fields:
+        sketch = _sketch_metrics(obj)
+        if sketch is not None:
+            payload["sketch"] = sketch
     return payload
 
 
@@ -236,7 +279,7 @@ def semantic_snapshot(document: Any, state_revision: int) -> dict[str, Any]:
             "saved": bool(document.isSaved()),
             "state_revision": int(state_revision),
         },
-        "objects": [_object_payload(obj) for obj in document.Objects],
+        "objects": [semantic_object(obj) for obj in document.Objects],
     }
 
 

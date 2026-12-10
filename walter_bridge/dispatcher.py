@@ -25,10 +25,17 @@ from walter_bridge.fem import (
     get_fem_capabilities,
     run_fem_analysis,
 )
-from walter_bridge.inspector import get_selection, inspect_document, resolve_document
+from walter_bridge.inspector import (
+    get_selection,
+    inspect_document,
+    query_document,
+    query_sub_elements,
+    resolve_document,
+)
 from walter_bridge.modeling import execute_modeling
 from walter_bridge.observer import RevisionObserver, capture_console
 from walter_bridge.protocol import PROTOCOL_VERSION, WalterRpcError
+from walter_bridge.reference import attach_reference_image
 from walter_bridge.snapshot import export_semantic_snapshot
 from walter_bridge.viewport import capture_viewport
 from walter_bridge.workbenches import (
@@ -43,18 +50,19 @@ _READ_METHODS = {
     "walter.hello",
     "walter.get_request_status",
     "inspect_document",
+    "query_document",
+    "query_sub_elements",
     "get_selection",
     "capture_viewport",
     "audit_geometry",
     "audit_dfm",
-    "export_manufacturing",
-    "export_semantic_snapshot",
     "get_workbench_capabilities",
     "get_fem_capabilities",
     "search_reusable_tools",
 }
 _MODELING_WRITE_METHODS = {
     "create_body",
+    "attach_reference_image",
     "create_varset",
     "set_parameter",
     "create_sketch",
@@ -78,7 +86,14 @@ _WRITE_METHODS = {
     "save_document_as",
 } | _MODELING_WRITE_METHODS | set(WORKBENCH_WRITE_METHODS)
 _LIFECYCLE_METHODS = {"open_document", "activate_document"}
-_JOURNALED_METHODS = _WRITE_METHODS | _LIFECYCLE_METHODS
+_EXTERNAL_SIDE_EFFECT_METHODS = {
+    "export_manufacturing",
+    "export_semantic_snapshot",
+    "capture_viewport_asset",
+}
+_JOURNALED_METHODS = (
+    _WRITE_METHODS | _LIFECYCLE_METHODS | _EXTERNAL_SIDE_EFFECT_METHODS
+)
 
 
 @dataclass(slots=True)
@@ -162,7 +177,7 @@ class BridgeDispatcher:
             if not isinstance(request_id, str) or not request_id.strip():
                 raise WalterRpcError(
                     "INVALID_REQUEST",
-                    "Write calls require a non-empty request_id",
+                    "Journaled calls require a non-empty request_id",
                 )
             if (
                 isinstance(deadline_ms, bool)
@@ -171,7 +186,7 @@ class BridgeDispatcher:
             ):
                 raise WalterRpcError(
                     "INVALID_REQUEST",
-                    "Write calls require a positive integer deadline_ms",
+                    "Journaled calls require a positive integer deadline_ms",
                 )
             self._journal_update(
                 request_id,
@@ -254,7 +269,11 @@ class BridgeDispatcher:
                 result = (
                     self._execute_lifecycle(method, params)
                     if method in _LIFECYCLE_METHODS
-                    else self._execute_write(method, params)
+                    else (
+                        self._execute_external(method, params)
+                        if method in _EXTERNAL_SIDE_EFFECT_METHODS
+                        else self._execute_write(method, params)
+                    )
                 )
             except BaseException as exc:
                 self._recent_transactions.append(
@@ -286,7 +305,10 @@ class BridgeDispatcher:
                 "freecad_version": list(self.app.Version()),
                 "process_id": __import__("os").getpid(),
                 "supported_methods": sorted(
-                    _READ_METHODS | _WRITE_METHODS | _LIFECYCLE_METHODS
+                    _READ_METHODS
+                    | _WRITE_METHODS
+                    | _LIFECYCLE_METHODS
+                    | _EXTERNAL_SIDE_EFFECT_METHODS
                 ),
                 "active_documents": sorted(self.app.listDocuments()),
                 "active_document": document.Name if document is not None else None,
@@ -317,19 +339,6 @@ class BridgeDispatcher:
                 self.revisions.revision(document),
                 params,
             )
-        if method == "export_manufacturing":
-            return export_manufacturing(
-                self.app,
-                document,
-                self.revisions.revision(document),
-                params,
-            )
-        if method == "export_semantic_snapshot":
-            return export_semantic_snapshot(
-                document,
-                self.revisions.revision(document),
-                params,
-            )
         if method == "inspect_document":
             return inspect_document(
                 self.app,
@@ -337,6 +346,38 @@ class BridgeDispatcher:
                 doc_name=params.get("doc_name"),
                 depth=params.get("depth", 2),
                 object_filter=params.get("filter"),
+                offset=params.get("offset", 0),
+                limit=params.get("limit", 200),
+            )
+        if method == "query_document":
+            return query_document(
+                self.app,
+                self.revisions.revision(document),
+                doc_name=params.get("doc_name"),
+                object_names=params.get("object_names"),
+                type_ids=params.get("type_ids"),
+                name_contains=params.get("name_contains"),
+                fields=params.get("fields"),
+                property_names=params.get("property_names"),
+                offset=params.get("offset", 0),
+                limit=params.get("limit", 50),
+            )
+        if method == "query_sub_elements":
+            return query_sub_elements(
+                self.app,
+                self.revisions.revision(document),
+                doc_name=params.get("doc_name"),
+                object_name=params.get("object_name"),
+                sub_element_types=params.get("sub_element_types"),
+                geometry_types=params.get("geometry_types"),
+                min_area=params.get("min_area"),
+                max_area=params.get("max_area"),
+                min_length=params.get("min_length"),
+                max_length=params.get("max_length"),
+                normal_direction=params.get("normal_direction"),
+                min_normal_alignment=params.get("min_normal_alignment"),
+                offset=params.get("offset", 0),
+                limit=params.get("limit", 100),
             )
         if method == "get_selection":
             self._require_gui()
@@ -350,6 +391,20 @@ class BridgeDispatcher:
                 display_mode=params.get("display_mode", "rendered"),
                 clip_plane=params.get("clip_plane"),
                 resolution=params.get("resolution"),
+                frame_object_name=params.get("frame_object_name"),
+            )
+        if method == "capture_viewport_asset":
+            self._require_gui()
+            return capture_viewport(
+                self.gui,
+                doc_name=params.get("doc_name"),
+                views=params.get("views"),
+                display_mode=params.get("display_mode", "rendered"),
+                clip_plane=params.get("clip_plane"),
+                resolution=params.get("resolution"),
+                output_dir=params.get("output_dir"),
+                overwrite=params.get("overwrite", False),
+                frame_object_name=params.get("frame_object_name"),
             )
         raise WalterRpcError(
             "INVALID_REQUEST",
@@ -414,6 +469,7 @@ class BridgeDispatcher:
                     )
         self.revisions.check(document, params.get("expected_revision"))
         action = {
+            "attach_reference_image": "Attach calibrated reference image",
             "create_box": "Create native box",
             "resize_box": "Resize native box",
             "cleanup_model_tree": "Clean up model tree",
@@ -576,8 +632,44 @@ class BridgeDispatcher:
             self.gui.updateGui()
         return result
 
+    def _execute_external(
+        self,
+        method: str,
+        params: dict[str, Any],
+    ) -> dict[str, Any]:
+        document = resolve_document(self.app, params.get("doc_name"))
+        if method == "export_manufacturing":
+            return export_manufacturing(
+                self.app,
+                document,
+                self.revisions.revision(document),
+                params,
+            )
+        if method == "export_semantic_snapshot":
+            return export_semantic_snapshot(
+                document,
+                self.revisions.revision(document),
+                params,
+            )
+        if method == "capture_viewport_asset":
+            self._require_gui()
+            return capture_viewport(
+                self.gui,
+                doc_name=params.get("doc_name"),
+                views=params.get("views"),
+                display_mode=params.get("display_mode", "rendered"),
+                clip_plane=params.get("clip_plane"),
+                resolution=params.get("resolution"),
+                output_dir=params.get("output_dir"),
+                overwrite=params.get("overwrite", False),
+                frame_object_name=params.get("frame_object_name"),
+            )
+        raise AssertionError(f"Unhandled external side-effect method {method}")
+
     def _mutate(self, method: str, params: dict[str, Any], document: Any) -> dict[str, Any]:
         if method in _MODELING_WRITE_METHODS:
+            if method == "attach_reference_image":
+                return attach_reference_image(document, self.app, params)
             return execute_modeling(method, params, document)
         if method in WORKBENCH_WRITE_METHODS:
             return execute_workbench(method, params, document)
