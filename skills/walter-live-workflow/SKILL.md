@@ -5,7 +5,10 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
 
 # Live FreeCAD workflow
 
-1. Call `bridge_hello` and `inspect_document` before every write. Resolve the engineer's references with `get_selection`; never rely on cached geometry or labels.
+1. Call `get_project_memory`, `bridge_hello`, and `inspect_document` before every
+   resumed or multi-step engineering task, and call `bridge_hello` and
+   `inspect_document` again before every write. Resolve the engineer's references
+   with `get_selection`; never rely on cached geometry or labels.
    For ambiguous or multi-step CAD work, use `walter-design-alignment` as the
    mandatory pre-mutation gate before any write.
 2. When the requested `.FCStd` is not active, call `open_document`. A relative
@@ -19,7 +22,9 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
 5. Treat `BUSY_IN_EDIT_MODE` as a stop condition. Ask the engineer to finish or close the task panel; never force-close it.
 6. Treat `REVISION_MISMATCH` as a required re-inspection, not permission to retry the stale operation.
 7. Prefer one atomic MCP operation for one engineering intent. Report the transaction and revision so one native Undo can revert the operation.
-8. After structural work, inspect the recomputed live DAG and use native viewport capture for visual verification.
+8. After structural work, inspect the recomputed live DAG and use native viewport
+   capture for visual verification. Append only engineer-confirmed durable facts
+   with `append_project_memory`; project memory never replaces the live DAG.
 9. Never reload a saved file, restart FreeCAD, or use a headless replacement document to apply an accepted live edit.
 10. Use `cleanup_model_tree` with explicit internal object names to hide reference
    geometry and delete confirmed temporary objects. Do not attempt direct
@@ -39,6 +44,31 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
     the configured OSCAR workspace's `skills/oscar-photo-to-part/SKILL.md` (commonly
     the sibling directory `../oscar-cad-vision`)
     before continuing the photo-to-part flow.
+
+## Multi-File Link Lifecycle
+
+When the hybrid project standard is selected:
+
+1. Save every source FCStd before creating an external link. Use project-relative
+   paths and create links only while all referenced files occupy their final
+   project locations.
+2. Activate and inspect each source in dependency order before mutating it:
+   `00_master` first, then `01_parts`, `02_subassemblies`, and
+   `03_assemblies`, followed by `04_drawings` or `05_fem`. Recompute and verify
+   each upstream document before opening downstream consumers; stop on missing,
+   unresolved, or cyclic external references.
+3. Preserve the active document's `state_revision` for every write. One native
+   transaction and one `Ctrl+Z` apply only to the active FCStd; never describe a
+   multi-file operation as one undoable transaction unless the engineer has
+   explicitly performed and verified a repository-level handoff.
+4. Before closing a session, inspect upstream-to-downstream validity, confirm no
+   consumer points backward into a modeling source, and report which FCStd files
+   remain dirty or require an explicit save.
+5. Use Git hygiene for portable projects: ignore generated backups matching
+   `*.FCStd[0-9]*`, track source `.FCStd` files and their deterministic
+   `.fcstd.snapshot.json` companions, and store binary CAD assets with Git LFS.
+   Generated manufacturing files remain in `99_exports/` and follow the
+   repository's export policy.
 
 This skill does not define pre-mutation engineering alignment,
 geometry-construction strategy, sketch constraint policy, analysis, exports,

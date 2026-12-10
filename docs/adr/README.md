@@ -40,6 +40,8 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0034](0034-controlled-document-lifecycle-rpc.md)         | Controlled Document Lifecycle RPC                                  | Accepted | 2026-12-05 | `walter_bridge`, `walter_mcp`, `tests`, `docs`             |
 | [ADR-0035](0035-design-alignment-gate-and-token-handoff.md)    | Design Alignment Gate and Token-Efficient Handoff                   | Accepted | 2026-12-09 | `skills`, `walter_bridge`, `tests`, `docs`                  |
 | [ADR-0036](0036-release-security-hardening.md)                 | Authenticated RPC and Release Security Hardening                    | Accepted | 2026-12-10 | `walter_bridge`, `walter_mcp`, `walter_tools`, `scripts`, `tests`, `docs` |
+| [ADR-0037](0037-project-local-transferable-memory.md)          | Project-Local Transferable Engineering Memory                       | Accepted | 2026-12-10 | `walter_mcp`, `tests`, `skills`, `docs`                                  |
+| [ADR-0038](0038-hybrid-multi-file-parametric-projects.md)      | Hybrid Multi-File Parametric Project Architecture                   | Accepted | 2026-12-10 | `skills`, `tests`, `docs`                                                |
 
 ## Quick Rules
 

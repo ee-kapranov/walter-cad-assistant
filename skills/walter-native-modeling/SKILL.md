@@ -14,4 +14,55 @@ description: Create or change parametric FreeCAD bodies, VarSets, fully constrai
 7. Keep dress-up features after structural features. Reject unsupported or ambiguous operations explicitly; do not replace native features with B-Rep dumps.
 8. After a structural edit, inspect and recompute the live model, verify body validity, and rely on the live-workflow skill for transaction and visual checks.
 
+## Multi-File Parametric Project Architecture
+
+Use this standard when design alignment selects the hybrid multi-file
+structure. Keep the dependency graph acyclic and unidirectional; a downstream
+document may link to an upstream source, but an upstream source must never link
+back into its consumer.
+
+1. **Project layers.** Organize the project as
+   `00_master/ -> 01_parts/ -> 02_subassemblies/ -> 03_assemblies/ ->
+   04_drawings/` and `05_fem/`. Put reusable purchased components in
+   `90_library_cots/` and generated deliverables in `99_exports/`.
+   Modeling flows from master parameters to parts, then subassemblies and
+   assemblies; drawings and FEM consume released geometry but do not become
+   modeling dependencies.
+2. **Global interface.** Keep shared product interfaces, clearances, envelopes,
+   and configuration controls in one global `App::VarSet` in
+   `00_master/00_params.FCStd`. Consumers link to this interface; do not
+   duplicate a global value in a local VarSet.
+3. **Local parameters and BOM.** Give each part a local `App::VarSet` for
+   internal dimensions and behavior. Add stable BOM fields named `Material`,
+   `Process`, and `PartNumber`; store only local ownership data here, not
+   master-interface geometry.
+4. **Shared skeleton.** Keep `00_master/00_skeleton.FCStd` lightweight and
+   limited to stable interface geometry, planes, axes, points, and reference
+   datums. Attach consumers with native `SubShapeBinder` links to that stable
+   geometry instead of copying construction sketches or linking generated
+   `FaceN` references.
+5. **Part isolation.** Use 1 file = 1 `PartDesign::Body`. Split only for a
+   documented split-shell exception where physically separate shells or
+   manufacturing artifacts cannot remain in one body; preserve independent
+   names, parameters, and revision evidence for every resulting file.
+6. **Derived documents.** Keep `TechDraw` and `FEM` work in their isolated
+   `04_drawings/` and `05_fem/` files. They may consume native geometry and
+   parameters, but neither may become an input dependency of a master, part,
+   or assembly.
+7. **Arrays and assemblies.** Parameterize a `Link Array` from the global or
+   local VarSet; its `Element Count` must be expression-driven when configuration
+   changes the instance count. In native Assembly, constrain linked parts with
+   stable Local Coordinate System (`LCS`) references rather than generated
+   faces or topology-dependent vertices.
+8. **Purchased components.** Keep cleaned, unit-correct COTS STEP geometry in
+   `90_library_cots/`, wrapped by a small native link/container when project
+   metadata is required. Remove supplier reference geometry, display-only
+   artifacts, and unstable duplicates without making the COTS shape a primary
+   parametric feature.
+9. **Link variants.** Define and record each external `Link Copy On Change`
+   configuration explicitly: use a live link where consumers must follow the
+   source, and an isolated copy-on-change variant where a configuration must
+   preserve independent geometry. Never mix the two policies silently inside
+   one document.
+
 This skill does not define revision handling, transport behavior, analysis, DFM, exports, or tool-registry promotion.
