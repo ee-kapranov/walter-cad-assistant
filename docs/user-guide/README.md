@@ -42,7 +42,9 @@ Project memory не є копією моделі та не замінює live F
 туди secrets, credentials, transient chat history або geometry. За явної
 потреби шлях до проєкту можна задати змінною середовища
 `WALTER_PROJECT_ROOT`. Якщо файл ще не існує в існуючому проєкті, перший
-виклик `get_project_memory` автоматично створить його зі стандартним шаблоном.
+виклик `get_project_memory` не створює файл: він повертає `exists=false`.
+Файл створюється лише після `append_project_memory` з підтвердженим durable
+рішенням.
 
 ## Хороший шаблон промпту
 

@@ -110,6 +110,20 @@ W.A.L.T.E.R. у FreeCAD, а не обходити bridge.
 - `activate_document` перемикається на вже відкритий документ за internal
   `Name` без reload/close.
 
+Для photo-to-part workflow доступний повний handoff з `oscar` MCP:
+
+1. OSCAR виконує `ingest_photo_set`, `calibrate_plane`,
+   `extract_part_features`, за потреби `inspect_feature_crop`, та
+   `update_part_context`;
+2. W.A.L.T.E.R. створює calibrated reference через `attach_reference_image`;
+3. модель будується тільки native parametric tools;
+4. `capture_viewport` викликається з `output_dir`, `views=["top"]`,
+   `display_mode="wireframe"`, `frame_object_name` повернутого reference object
+   та відповідною resolution;
+5. повернутий `output_path` передається OSCAR у `compare_cad_to_photo`.
+
+Workflow завершений лише коли OSCAR повертає `passed=true`.
+
 Обидві дії проходять Qt main-thread queue, request journal та MCP audit log.
 Пряме копіювання або відкриття `.FCStd` через shell/Python залишається
 забороненим. Якщо bridge healthy, AI має викликати ці tools, а не просити
@@ -158,6 +172,22 @@ tool call мають однаковий `trace_id`, включно з handshake/
 Call get_mcp_audit_summary with limit 50. Report which MCP tools and Bridge
 methods were used, their status, duration, and any direct file-read limitation.
 ```
+
+Для точних read-only запитів використовуйте MCP tools замість локальних
+Python/shell парсерів:
+
+- `query_document` — object/property/expression/shape query з pagination;
+- `query_sub_elements` — `FaceN`/`EdgeN`/`VertexN`, geometry, normals, area,
+  length та bounds для FEM/DFM/modeling references;
+- `query_mcp_audit` — відфільтровані MCP/Bridge events;
+- `get_mcp_result` — bounded structured result попереднього Bridge call за
+  `result_id`, `trace_id` або `bridge_request_id`;
+- `query_project_memory` — підтверджені durable project decisions за category,
+  timestamp і текстом.
+
+Export, save, project-memory append та mutating CAD tools мають MCP approval
+metadata. Агент не повинен генерувати Python для обходу відсутнього typed query:
+він має повідомити про відсутню capability.
 
 Інші корисні змінні середовища:
 

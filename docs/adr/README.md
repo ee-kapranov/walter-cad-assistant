@@ -42,6 +42,9 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0036](0036-release-security-hardening.md)                 | Authenticated RPC and Release Security Hardening                    | Accepted | 2026-12-10 | `walter_bridge`, `walter_mcp`, `walter_tools`, `scripts`, `tests`, `docs` |
 | [ADR-0037](0037-project-local-transferable-memory.md)          | Project-Local Transferable Engineering Memory                       | Accepted | 2026-12-10 | `walter_mcp`, `tests`, `skills`, `docs`                                  |
 | [ADR-0038](0038-hybrid-multi-file-parametric-projects.md)      | Hybrid Multi-File Parametric Project Architecture                   | Accepted | 2026-12-10 | `skills`, `tests`, `docs`                                                |
+| [ADR-0039](0039-typed-read-only-project-queries.md)            | Typed Read-Only MCP Project Queries                                | Accepted | 2026-12-10 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs`                  |
+| [ADR-0040](0040-bounded-topology-results-and-approval-metadata.md) | Bounded Topology, Result Retrieval, and MCP Approval Metadata     | Accepted | 2026-12-10 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs`                  |
+| [ADR-0041](0041-oscar-mcp-photo-to-part-handoff.md)            | OSCAR and W.A.L.T.E.R. Photo-to-Part MCP Handoff                   | Accepted | 2026-12-10 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs`                  |
 
 ## Quick Rules
 
