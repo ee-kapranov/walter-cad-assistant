@@ -11,6 +11,7 @@ from walter_bridge.runtime import (
     bridge_token_path,
     detect_terminal,
     ensure_bridge_token,
+    format_active_ai_activity,
     format_ai_activity,
     launch_spec,
     load_config,
@@ -489,6 +490,22 @@ def test_format_ai_activity_explains_committed_undo() -> None:
         }
     )
     assert "1m 23s" in long_text
+
+
+def test_format_active_ai_activity_reports_running_and_ready_states() -> None:
+    text, tooltip = format_active_ai_activity(
+        [
+            {"method": "inspect_document", "status": "queued"},
+            {"method": "set_object_property", "status": "running"},
+        ]
+    )
+
+    assert text == "AI agent: Working — Change object property (+1 queued)"
+    assert "active requests=2" in tooltip
+    assert format_active_ai_activity([]) == (
+        "AI agent: Ready",
+        "Waiting for the next W.A.L.T.E.R. request.",
+    )
 
 
 @pytest.mark.parametrize(

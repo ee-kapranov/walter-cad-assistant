@@ -69,6 +69,8 @@ python3 scripts/install_addon.py --uninstall
 Панель показує:
 
 - стан Bridge;
+- окремий live-статус агента: `AI agent: Working — ...`, поки W.A.L.T.E.R.
+  виконує queued/running MCP-запит, або `AI agent: Ready` після завершення;
 - останні AI-зміни та те, чи можна повернути кожну одним `Ctrl+Z`;
 - кнопку **Connect AI**.
 

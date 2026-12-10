@@ -196,6 +196,7 @@ class WalterBridgeServer:
             "host": self.host,
             "port": self.bound_port,
             "recent_transactions": self.dispatcher.recent_transactions,
+            "active_ai_requests": self.dispatcher.active_requests,
         }
 
 

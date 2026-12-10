@@ -206,8 +206,12 @@ def test_queued_calls_wait_for_main_thread_drain() -> None:
     future = bridge.submit("walter.hello", {})
 
     assert not future.done()
+    assert bridge.active_requests[0]["method"] == "walter.hello"
+    assert bridge.active_requests[0]["status"] == "queued"
+    assert bridge.active_requests[0]["queued_at"] > 0
     assert bridge.drain() == 1
     assert future.result()["bridge_version"] == bridge_version
+    assert bridge.active_requests == []
 
 
 def test_expired_write_is_dropped_before_transaction() -> None:
@@ -258,6 +262,8 @@ def test_request_journal_tracks_running_and_committed(
     worker = Thread(target=bridge.drain)
     worker.start()
     assert entered.wait(2)
+    assert bridge.active_requests[0]["method"] == "create_box"
+    assert bridge.active_requests[0]["status"] == "running"
     running = bridge.get_request_status("tracked-request")
     assert running["status"] == "running"
     assert running["bridge_instance_id"] == bridge.bridge_instance_id
@@ -267,6 +273,7 @@ def test_request_journal_tracks_running_and_committed(
     committed = bridge.get_request_status("tracked-request")
     assert committed["status"] == "committed"
     assert committed["state_revision"] == 1
+    assert bridge.active_requests == []
 
 
 def test_drain_rejects_execution_from_non_main_thread() -> None:

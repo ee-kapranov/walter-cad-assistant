@@ -43,6 +43,7 @@ if getattr(App, "GuiUp", False):
 
     from walter_bridge.runtime import (
         available_ai_clis,
+        format_active_ai_activity,
         launch_spec,
         load_config,
         read_preferences,
@@ -70,6 +71,8 @@ if getattr(App, "GuiUp", False):
 
             self.status_label = QtWidgets.QLabel("Bridge: Stopped")
             layout.addWidget(self.status_label)
+            self.ai_status_label = QtWidgets.QLabel("AI agent: Disconnected")
+            layout.addWidget(self.ai_status_label)
 
             controls = QtWidgets.QHBoxLayout()
             self.start_button = QtWidgets.QPushButton("Start")
@@ -149,12 +152,18 @@ if getattr(App, "GuiUp", False):
             bridge = active_bridge()
             if bridge is None:
                 self.status_label.setText("Bridge: Stopped")
+                self.ai_status_label.setText("AI agent: Disconnected")
+                self.ai_status_label.setToolTip("Start the W.A.L.T.E.R. bridge.")
                 self._refresh_transactions([])
             else:
+                status = bridge.status()
                 self.status_label.setText("Bridge: Running")
-                self._refresh_transactions(
-                    bridge.status()["recent_transactions"]
+                ai_text, ai_tooltip = format_active_ai_activity(
+                    status["active_ai_requests"]
                 )
+                self.ai_status_label.setText(ai_text)
+                self.ai_status_label.setToolTip(ai_tooltip)
+                self._refresh_transactions(status["recent_transactions"])
 
         def _refresh_transactions(self, transactions: list[dict[str, Any]]) -> None:
             entries = recent_ai_activity(transactions)
