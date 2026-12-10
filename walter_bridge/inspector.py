@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from walter_bridge.protocol import WalterRpcError
@@ -91,10 +92,15 @@ def relationship_names(obj: Any, attribute: str, depth: int) -> list[str]:
     return names
 
 
-def parameter_sets(document: Any) -> list[dict[str, Any]]:
+def parameter_sets(
+    document: Any,
+    object_names: set[str] | None = None,
+) -> list[dict[str, Any]]:
     """Serialize VarSet values and legacy Spreadsheet metadata."""
     result: list[dict[str, Any]] = []
     for obj in document.Objects:
+        if object_names is not None and obj.Name not in object_names:
+            continue
         if obj.TypeId == "App::VarSet":
             properties = {}
             for name in obj.PropertiesList:
@@ -135,6 +141,8 @@ def inspect_document(
     doc_name: Any = None,
     depth: Any = 2,
     object_filter: Any = None,
+    offset: Any = 0,
+    limit: Any = 200,
 ) -> dict[str, Any]:
     """Return a bounded compact DAG snapshot."""
     if isinstance(depth, bool) or not isinstance(depth, int) or not 0 <= depth <= 20:
@@ -146,12 +154,20 @@ def inspect_document(
             "INVALID_REQUEST",
             "filter must be a non-empty string when provided",
         )
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise WalterRpcError("INVALID_REQUEST", "offset must be a non-negative integer")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+        raise WalterRpcError("INVALID_REQUEST", "limit must be an integer from 1 to 500")
     document = resolve_document(app, doc_name)
-    objects = []
+    matched = []
     for obj in document.Objects:
         text = f"{obj.Name}\n{obj.Label}\n{obj.TypeId}".lower()
         if object_filter is not None and object_filter.lower() not in text:
             continue
+        matched.append(obj)
+    page = matched[offset : offset + limit]
+    objects = []
+    for obj in page:
         summary = object_summary(obj)
         if depth == 0:
             summary.pop("Parents")
@@ -168,8 +184,400 @@ def inspect_document(
         "DocumentModified": bool(document.isSaved() is False),
         "state_revision": state_revision,
         "active_body": bodies[-1].Name if bodies else None,
+        "total_count": len(matched),
+        "returned_count": len(objects),
+        "offset": offset,
+        "limit": limit,
         "objects": objects,
-        "parameter_sets": parameter_sets(document),
+        "parameter_sets": parameter_sets(document, {obj.Name for obj in page}),
+    }
+
+
+def query_document(
+    app: Any,
+    state_revision: int,
+    *,
+    doc_name: Any = None,
+    object_names: Any = None,
+    type_ids: Any = None,
+    name_contains: Any = None,
+    fields: Any = None,
+    property_names: Any = None,
+    offset: Any = 0,
+    limit: Any = 50,
+) -> dict[str, Any]:
+    """Query selected semantic DAG data without returning the entire document."""
+    from walter_bridge.snapshot import semantic_object
+
+    def string_list(value: Any, name: str, *, maximum: int) -> list[str] | None:
+        if value is None:
+            return None
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, list)
+            or not value
+            or len(value) > maximum
+            or any(not isinstance(item, str) or not item for item in value)
+        ):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"{name} must be a non-empty list of at most {maximum} strings",
+            )
+        if len(set(value)) != len(value):
+            raise WalterRpcError("INVALID_REQUEST", f"{name} must not contain duplicates")
+        return value
+
+    exact_names = string_list(object_names, "object_names", maximum=200)
+    selected_type_ids = string_list(type_ids, "type_ids", maximum=50)
+    selected_properties = string_list(property_names, "property_names", maximum=100)
+    selected_fields = string_list(fields, "fields", maximum=5)
+    allowed_fields = {"identity", "properties", "expressions", "shape", "sketch"}
+    if selected_fields is not None:
+        unsupported_fields = sorted(set(selected_fields) - allowed_fields)
+        if unsupported_fields:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"fields contains unsupported values: {unsupported_fields}",
+            )
+    else:
+        selected_fields = ["identity"]
+    if name_contains is not None and (
+        not isinstance(name_contains, str) or not name_contains
+    ):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "name_contains must be a non-empty string when provided",
+        )
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise WalterRpcError("INVALID_REQUEST", "offset must be a non-negative integer")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
+        raise WalterRpcError("INVALID_REQUEST", "limit must be an integer from 1 to 200")
+
+    document = resolve_document(app, doc_name)
+    exact_name_set = set(exact_names or [])
+    type_id_set = set(selected_type_ids or [])
+    contains = name_contains.casefold() if name_contains is not None else None
+    matched: list[Any] = []
+    for obj in document.Objects:
+        if exact_name_set and obj.Name not in exact_name_set:
+            continue
+        if type_id_set and obj.TypeId not in type_id_set:
+            continue
+        identity_text = f"{obj.Name}\n{obj.Label}\n{obj.TypeId}".casefold()
+        if contains is not None and contains not in identity_text:
+            continue
+        matched.append(obj)
+
+    page_objects = matched[offset : offset + limit]
+    page: list[dict[str, Any]] = []
+    for obj in page_objects:
+        item = semantic_object(
+            obj,
+            fields=set(selected_fields),
+            property_names=(
+                set(selected_properties) if selected_properties is not None else None
+            ),
+        )
+        result = {
+            "Name": item["Name"],
+            "Label": item["Label"],
+            "TypeId": item["TypeId"],
+        }
+        if "identity" in selected_fields:
+            result.update(
+                {
+                    "Parents": item["Parents"],
+                    "Children": item["Children"],
+                }
+            )
+        if "properties" in selected_fields:
+            properties = item.get("properties", {})
+            result["properties"] = (
+                {
+                    name: properties[name]
+                    for name in selected_properties
+                    if name in properties
+                }
+                if selected_properties is not None
+                else properties
+            )
+        if "expressions" in selected_fields:
+            expressions = item.get("expressions", [])
+            result["expressions"] = (
+                [
+                    expression
+                    for expression in expressions
+                    if expression.get("property") in selected_properties
+                ]
+                if selected_properties is not None
+                else expressions
+            )
+        if "shape" in selected_fields and "shape" in item:
+            result["shape"] = item["shape"]
+        if "sketch" in selected_fields and "sketch" in item:
+            result["sketch"] = item["sketch"]
+        page.append(result)
+    return {
+        "schema_version": 1,
+        "document": {
+            "Name": document.Name,
+            "Label": document.Label,
+            "FileName": str(document.FileName or ""),
+            "saved": bool(document.isSaved()),
+            "state_revision": int(state_revision),
+        },
+        "filters": {
+            "object_names": exact_names,
+            "type_ids": selected_type_ids,
+            "name_contains": name_contains,
+            "fields": selected_fields,
+            "property_names": selected_properties,
+        },
+        "total_count": len(matched),
+        "returned_count": len(page),
+        "offset": offset,
+        "limit": limit,
+        "objects": page,
+    }
+
+
+def query_sub_elements(
+    app: Any,
+    state_revision: int,
+    *,
+    object_name: Any,
+    sub_element_types: Any = None,
+    geometry_types: Any = None,
+    min_area: Any = None,
+    max_area: Any = None,
+    min_length: Any = None,
+    max_length: Any = None,
+    normal_direction: Any = None,
+    min_normal_alignment: Any = None,
+    offset: Any = 0,
+    limit: Any = 100,
+    doc_name: Any = None,
+) -> dict[str, Any]:
+    """Query stable Face, Edge, and Vertex topology metadata for one object."""
+    if not isinstance(object_name, str) or not object_name:
+        raise WalterRpcError("INVALID_REQUEST", "object_name must be a non-empty string")
+
+    def optional_number(value: Any, name: str, *, minimum: float = 0.0) -> float | None:
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise WalterRpcError("INVALID_REQUEST", f"{name} must be a finite number")
+        result = float(value)
+        if not math.isfinite(result) or result < minimum:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"{name} must be finite and at least {minimum:g}",
+            )
+        return result
+
+    def optional_names(
+        value: Any,
+        name: str,
+        *,
+        allowed: set[str],
+        maximum: int,
+    ) -> list[str] | None:
+        if value is None:
+            return None
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, list)
+            or not value
+            or len(value) > maximum
+            or any(not isinstance(item, str) or not item for item in value)
+            or len(set(value)) != len(value)
+        ):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"{name} must be a unique non-empty string list",
+            )
+        unsupported = sorted(set(value) - allowed)
+        if unsupported:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"{name} contains unsupported values: {unsupported}",
+            )
+        return value
+
+    kinds = optional_names(
+        sub_element_types,
+        "sub_element_types",
+        allowed={"face", "edge", "vertex"},
+        maximum=3,
+    ) or ["face", "edge"]
+    selected_geometry_types = optional_names(
+        geometry_types,
+        "geometry_types",
+        allowed={"plane", "cylinder", "line", "circle", "other"},
+        maximum=5,
+    )
+    minimum_area = optional_number(min_area, "min_area")
+    maximum_area = optional_number(max_area, "max_area")
+    minimum_length = optional_number(min_length, "min_length")
+    maximum_length = optional_number(max_length, "max_length")
+    if minimum_area is not None and maximum_area is not None and minimum_area > maximum_area:
+        raise WalterRpcError("INVALID_REQUEST", "min_area must not exceed max_area")
+    if (
+        minimum_length is not None
+        and maximum_length is not None
+        and minimum_length > maximum_length
+    ):
+        raise WalterRpcError("INVALID_REQUEST", "min_length must not exceed max_length")
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise WalterRpcError("INVALID_REQUEST", "offset must be a non-negative integer")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+        raise WalterRpcError("INVALID_REQUEST", "limit must be an integer from 1 to 500")
+    direction: list[float] | None = None
+    if normal_direction is not None:
+        if (
+            isinstance(normal_direction, bool)
+            or not isinstance(normal_direction, (list, tuple))
+            or len(normal_direction) != 3
+            or any(
+                isinstance(component, bool) or not isinstance(component, (int, float))
+                for component in normal_direction
+            )
+        ):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "normal_direction must contain three finite numbers",
+            )
+        direction = [float(component) for component in normal_direction]
+        magnitude = math.sqrt(sum(component * component for component in direction))
+        if not math.isfinite(magnitude) or magnitude == 0:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "normal_direction must be finite and non-zero",
+            )
+        direction = [component / magnitude for component in direction]
+    alignment = optional_number(
+        min_normal_alignment,
+        "min_normal_alignment",
+        minimum=-1.0,
+    )
+    if alignment is not None and alignment > 1.0:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "min_normal_alignment must be at most 1",
+        )
+    if direction is None and alignment is not None:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "min_normal_alignment requires normal_direction",
+        )
+
+    document = resolve_document(app, doc_name)
+    obj = document.getObject(object_name)
+    if obj is None:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Object {object_name!r} was not found",
+            data={"object_name": object_name},
+        )
+    shape = getattr(obj, "Shape", None)
+    if shape is None or getattr(shape, "isNull", lambda: True)():
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Object {object_name!r} has no topology to query",
+            data={"object_name": object_name, "object_type": obj.TypeId},
+        )
+
+    def geometry_kind(item: dict[str, Any]) -> str:
+        geometry = item.get("geometry", {})
+        geometry_type = str(geometry.get("type", "")).lower()
+        if "plane" in geometry_type:
+            return "plane"
+        if "cylinder" in geometry_type:
+            return "cylinder"
+        if "circle" in geometry_type:
+            return "circle"
+        if "line" in geometry_type:
+            return "line"
+        return "other"
+
+    matches: list[dict[str, Any]] = []
+    groups = (
+        ("face", "Face", list(getattr(shape, "Faces", []))),
+        ("edge", "Edge", list(getattr(shape, "Edges", []))),
+        ("vertex", "Vertex", list(getattr(shape, "Vertexes", []))),
+    )
+    for kind, prefix, elements in groups:
+        if kind not in kinds:
+            continue
+        for index, element in enumerate(elements, start=1):
+            item: dict[str, Any] = {
+                "sub_element": f"{prefix}{index}",
+                "kind": kind,
+                "shape_type": str(getattr(element, "ShapeType", "")),
+                "bounding_box": _bounding_box(element),
+                "center_of_mass": compact_value(
+                    getattr(element, "CenterOfMass", None)
+                ),
+                "geometry": _geometry(element),
+            }
+            area = float(getattr(element, "Area", 0.0)) if kind == "face" else None
+            length = (
+                float(getattr(element, "Length", 0.0))
+                if kind == "edge"
+                else None
+            )
+            if area is not None:
+                item["area"] = area
+            if length is not None:
+                item["length"] = length
+            if minimum_area is not None and (area is None or area < minimum_area):
+                continue
+            if maximum_area is not None and (area is None or area > maximum_area):
+                continue
+            if minimum_length is not None and (length is None or length < minimum_length):
+                continue
+            if maximum_length is not None and (length is None or length > maximum_length):
+                continue
+            item["geometry_type"] = geometry_kind(item)
+            if (
+                selected_geometry_types is not None
+                and item["geometry_type"] not in selected_geometry_types
+            ):
+                continue
+            normal = item["geometry"].get("normal")
+            if direction is not None and normal is not None:
+                normal_alignment = sum(
+                    float(component) * expected
+                    for component, expected in zip(normal, direction, strict=True)
+                )
+                item["normal_alignment"] = normal_alignment
+                if alignment is not None and normal_alignment < alignment:
+                    continue
+            elif direction is not None:
+                continue
+            matches.append(item)
+    page = matches[offset : offset + limit]
+    return {
+        "schema_version": 1,
+        "doc_name": document.Name,
+        "state_revision": int(state_revision),
+        "object": object_summary(obj, include_visibility=False),
+        "coordinate_space": "object_shape",
+        "filters": {
+            "sub_element_types": kinds,
+            "geometry_types": selected_geometry_types,
+            "min_area": minimum_area,
+            "max_area": maximum_area,
+            "min_length": minimum_length,
+            "max_length": maximum_length,
+            "normal_direction": direction,
+            "min_normal_alignment": alignment,
+        },
+        "total_count": len(matches),
+        "returned_count": len(page),
+        "offset": offset,
+        "limit": limit,
+        "sub_elements": page,
     }
 
 

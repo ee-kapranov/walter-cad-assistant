@@ -25,10 +25,12 @@ _RETRY_SAFE_METHODS = {
     "walter.get_request_status",
     "get_workbench_capabilities",
     "inspect_document",
+    "query_document",
+    "query_sub_elements",
     "get_selection",
     "capture_viewport",
     "audit_geometry",
-    "export_semantic_snapshot",
+    "audit_dfm",
     "get_fem_capabilities",
     "search_reusable_tools",
 }
@@ -37,6 +39,7 @@ _MUTATING_METHODS = {
     "resize_box",
     "cleanup_model_tree",
     "create_body",
+    "attach_reference_image",
     "create_varset",
     "set_parameter",
     "create_sketch",
@@ -59,8 +62,16 @@ _MUTATING_METHODS = {
     "create_techdraw_page",
     "run_reusable_tool",
     "save_document_as",
+    "export_manufacturing",
+    "export_semantic_snapshot",
     "open_document",
     "activate_document",
+    "capture_viewport_asset",
+}
+_EXTERNAL_SIDE_EFFECT_METHODS = {
+    "export_manufacturing",
+    "export_semantic_snapshot",
+    "capture_viewport_asset",
 }
 
 
@@ -277,7 +288,13 @@ class WalterClient:
                 duration_ms=(time.perf_counter() - started) * 1000,
                 bridge_request_id=request_id,
                 method=method,
-                mutates_live_document=method in _MUTATING_METHODS,
+                mutates_live_document=(
+                    method in _MUTATING_METHODS
+                    and method not in _EXTERNAL_SIDE_EFFECT_METHODS
+                ),
+                has_external_side_effect=(
+                    method in _EXTERNAL_SIDE_EFFECT_METHODS
+                ),
                 params=params,
                 error_type=type(exc).__name__,
                 error_code=getattr(exc, "error_code", None),
@@ -290,8 +307,17 @@ class WalterClient:
             duration_ms=(time.perf_counter() - started) * 1000,
             bridge_request_id=request_id,
             method=method,
-            mutates_live_document=method in _MUTATING_METHODS,
+            mutates_live_document=(
+                method in _MUTATING_METHODS
+                and method not in _EXTERNAL_SIDE_EFFECT_METHODS
+            ),
+            has_external_side_effect=method in _EXTERNAL_SIDE_EFFECT_METHODS,
             params=params,
+            result_id=audit_log.store_result(
+                method=method,
+                bridge_request_id=request_id,
+                result=result,
+            ),
             result=result_summary(result),
         )
         return result
