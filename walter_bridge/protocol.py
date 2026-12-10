@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 MAX_FRAME_BYTES = 16 * 1024 * 1024
-PROTOCOL_VERSION = "1"
+PROTOCOL_VERSION = "2"
 
 PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
@@ -38,6 +38,7 @@ ErrorCode = Literal[
     "TOOL_SOURCE_MISMATCH",
     "PROTOCOL_VERSION_MISMATCH",
     "DOCUMENT_IO_FAILED",
+    "AUTHENTICATION_FAILED",
 ]
 
 
@@ -90,6 +91,7 @@ class JsonRpcRequest:
     request_id: str | int
     method: str
     params: dict[str, Any]
+    auth_token: str | None
 
 
 def encode_message(message: Mapping[str, Any]) -> bytes:
@@ -157,19 +159,38 @@ def decode_request(frame: bytes) -> JsonRpcRequest:
             jsonrpc_code=INVALID_PARAMS,
             request_id=request_id,
         )
-    return JsonRpcRequest(request_id=request_id, method=value["method"], params=params)
-
-
-def request_message(request_id: str | int, method: str, params: Mapping[str, Any]) -> bytes:
-    """Build a JSON-RPC request frame."""
-    return encode_message(
-        {
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "method": method,
-            "params": dict(params),
-        }
+    auth_token = value.get("auth")
+    if auth_token is not None and not isinstance(auth_token, str):
+        raise ProtocolViolation(
+            "Request auth field must be a string",
+            jsonrpc_code=INVALID_PARAMS,
+            request_id=request_id,
+        )
+    return JsonRpcRequest(
+        request_id=request_id,
+        method=value["method"],
+        params=params,
+        auth_token=auth_token,
     )
+
+
+def request_message(
+    request_id: str | int,
+    method: str,
+    params: Mapping[str, Any],
+    *,
+    auth_token: str | None = None,
+) -> bytes:
+    """Build a JSON-RPC request frame."""
+    message: dict[str, Any] = {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": method,
+        "params": dict(params),
+    }
+    if auth_token is not None:
+        message["auth"] = auth_token
+    return encode_message(message)
 
 
 def result_message(request_id: str | int, result: Any) -> bytes:

@@ -137,7 +137,10 @@ def run_benchmark() -> None:
         create_native_fixture(document)
         Gui.updateGui()
         bridge.start()
-        client = WalterClient(port=bridge.bound_port)
+        client = WalterClient(
+            port=bridge.bound_port,
+            auth_token=bridge.auth_token,
+        )
         revision = 0
 
         capabilities = rpc(client, "get_workbench_capabilities", {})

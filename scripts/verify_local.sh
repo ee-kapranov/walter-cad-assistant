@@ -6,7 +6,10 @@ cd "$repo_root"
 
 pytest_bin=${PYTEST_BIN:-"$repo_root/.venv/bin/pytest"}
 ruff_bin=${RUFF_BIN:-"$repo_root/.venv/bin/ruff"}
-freecad_appimage=${FREECAD_APPIMAGE:-/home/al4evec/Apps/FreeCAD_1.1.1-Linux-x86_64-py311.AppImage}
+freecad_appimage=${FREECAD_APPIMAGE:-${APPIMAGE:-}}
+if [ -z "$freecad_appimage" ]; then
+    freecad_appimage=$(command -v FreeCAD 2>/dev/null || command -v freecad 2>/dev/null || true)
+fi
 freecad_flatpak_id=${FREECAD_FLATPAK_ID:-org.freecad.FreeCAD}
 freecad_test_deps=${FREECAD_TEST_DEPS:-"$repo_root/.freecad-test-deps"}
 

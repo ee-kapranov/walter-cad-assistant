@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hmac
 import logging
+import secrets
 import socketserver
 import threading
 from concurrent.futures import TimeoutError
@@ -51,6 +53,14 @@ class WalterRequestHandler(socketserver.StreamRequestHandler):
             try:
                 request = decode_request(frame)
                 request_id = request.request_id
+                if not request.auth_token or not hmac.compare_digest(
+                    request.auth_token,
+                    self.server.auth_token,
+                ):
+                    raise WalterRpcError(
+                        "AUTHENTICATION_FAILED",
+                        "W.A.L.T.E.R. bridge authentication failed",
+                    )
                 if request.method == "walter.get_request_status":
                     result = self.server.dispatcher.get_request_status(
                         request.params.get("request_id")
@@ -109,8 +119,10 @@ class WalterTCPServer(socketserver.ThreadingTCPServer):
         self,
         address: tuple[str, int],
         dispatcher: BridgeDispatcher,
+        auth_token: str,
     ) -> None:
         self.dispatcher = dispatcher
+        self.auth_token = auth_token
         super().__init__(address, WalterRequestHandler)
 
 
@@ -123,12 +135,16 @@ class WalterBridgeServer:
         *,
         host: str = DEFAULT_HOST,
         port: int = DEFAULT_PORT,
+        auth_token: str | None = None,
     ) -> None:
         if host != DEFAULT_HOST:
             raise ValueError("WalterBridge may bind only to 127.0.0.1")
         self.dispatcher = dispatcher
         self.host = host
         self.port = port
+        self.auth_token = auth_token or secrets.token_urlsafe(32)
+        if len(self.auth_token) < 32:
+            raise ValueError("W.A.L.T.E.R. bridge auth token must be at least 32 characters")
         self._tcp_server: WalterTCPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -147,7 +163,11 @@ class WalterBridgeServer:
             return
         self.dispatcher.start()
         try:
-            self._tcp_server = WalterTCPServer((self.host, self.port), self.dispatcher)
+            self._tcp_server = WalterTCPServer(
+                (self.host, self.port),
+                self.dispatcher,
+                self.auth_token,
+            )
             self._thread = threading.Thread(
                 target=self._tcp_server.serve_forever,
                 name="walter-rpc-server",
@@ -200,14 +220,20 @@ def start_bridge(
     gui: Any | None = None,
     *,
     port: int | None = None,
+    auth_token: str | None = None,
 ) -> WalterBridgeServer:
     """Start the process singleton from FreeCAD's Qt main thread."""
     global _active_server
     if _active_server is not None and _active_server.running:
         return _active_server
+    if auth_token is None:
+        from walter_bridge.runtime import ensure_bridge_token
+
+        auth_token = ensure_bridge_token()
     _active_server = WalterBridgeServer(
         BridgeDispatcher(app, gui),
         port=environment_port() if port is None else port,
+        auth_token=auth_token,
     )
     _active_server.start()
     return _active_server

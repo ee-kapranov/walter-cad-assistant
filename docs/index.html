@@ -459,21 +459,12 @@
           <p class="eyebrow mono">Local Setup</p>
           <h2>Zero-friction quick start configurator</h2>
           <p class="section-sub">
-            Select your AI client and FreeCAD installation to generate the exact addon install command, MCP registration snippet, and live handshake prompt.
+            Install W.A.L.T.E.R., open FreeCAD, and connect AI in one click. The FreeCAD panel registers the MCP server automatically.
           </p>
         </div>
 
         <div class="configurator">
           <div class="config-controls">
-            <div class="control-group">
-              <span class="control-label mono">AI Client</span>
-              <div class="segmented" role="group" aria-label="Select AI client" id="qs-client-group">
-                <button type="button" class="seg-btn active mono" data-client="claude">Claude Code</button>
-                <button type="button" class="seg-btn mono" data-client="gemini">Gemini CLI</button>
-                <button type="button" class="seg-btn mono" data-client="codex">Codex</button>
-              </div>
-            </div>
-
             <div class="control-group">
               <span class="control-label mono">FreeCAD Install</span>
               <div class="segmented" role="group" aria-label="Select FreeCAD installation" id="qs-install-group">
@@ -495,18 +486,19 @@
 
             <div class="code-card">
               <div class="code-head">
-                <span class="mono" id="qs-mcp-title">2. Register W.A.L.T.E.R. MCP server</span>
-                <button type="button" class="btn btn-sm mono copy-btn" data-copy-target="qs-mcp-cmd">Copy</button>
+                <span class="mono">2. Connect AI automatically</span>
               </div>
-              <pre class="code-block mono" id="qs-mcp-cmd"></pre>
-            </div>
-
-            <div class="code-card">
-              <div class="code-head">
-                <span class="mono">3. Portable MCP JSON snippet (alternative manual config)</span>
-                <button type="button" class="btn btn-sm mono copy-btn" data-copy-target="qs-json-snippet">Copy</button>
+              <div class="panel-card">
+                <p class="panel-lead">
+                  In FreeCAD, select the W.A.L.T.E.R. workbench and press
+                  <strong>Connect AI</strong>.
+                </p>
+                <p>
+                  That single button starts the bridge, detects the installed AI
+                  CLI, adds or refreshes the <code>walter</code> MCP server, and
+                  opens a fresh AI session. No JSON editing or terminal commands.
+                </p>
               </div>
-              <pre class="code-block mono" id="qs-json-snippet"></pre>
             </div>
           </div>
         </div>

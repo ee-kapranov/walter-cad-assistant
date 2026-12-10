@@ -69,7 +69,10 @@ def run_smoke() -> None:
         document = App.newDocument(DOCUMENT_NAME)
         Gui.updateGui()
         bridge.start()
-        client = WalterClient(port=bridge.bound_port)
+        client = WalterClient(
+            port=bridge.bound_port,
+            auth_token=bridge.auth_token,
+        )
         created = rpc(
             client,
             "create_box",

@@ -14,11 +14,19 @@ from walter_bridge.protocol import (
 
 
 def test_ndjson_request_round_trip() -> None:
-    request = decode_request(request_message(7, "inspect_document", {"depth": 1}))
+    request = decode_request(
+        request_message(
+            7,
+            "inspect_document",
+            {"depth": 1},
+            auth_token="test-token",
+        )
+    )
 
     assert request.request_id == 7
     assert request.method == "inspect_document"
     assert request.params == {"depth": 1}
+    assert request.auth_token == "test-token"
 
 
 @pytest.mark.parametrize(

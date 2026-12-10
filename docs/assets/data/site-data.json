@@ -10,8 +10,8 @@
   "counts": {
     "mcp_tools": 41,
     "reusable_tools": 6,
-    "adrs": 34,
-    "unit_tests": 218,
+    "adrs": 36,
+    "unit_tests": 248,
     "headless_tests": 45,
     "gui_scripts": 13,
     "e2e_scripts": 4
@@ -1272,14 +1272,42 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0035",
+      "href": "adr/0035-design-alignment-gate-and-token-handoff.md",
+      "title": "Design Alignment Gate and Token-Efficient Handoff",
+      "status": "Accepted",
+      "date": "2026-12-09",
+      "affected_modules": [
+        "skills",
+        "walter_bridge",
+        "tests",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0036",
+      "href": "adr/0036-release-security-hardening.md",
+      "title": "Authenticated RPC and Release Security Hardening",
+      "status": "Accepted",
+      "date": "2026-12-10",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "walter_tools",
+        "scripts",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 218,
-    "unit_test_functions": 143,
-    "unit_test_files": 14,
+    "unit_tests": 248,
+    "unit_test_functions": 161,
+    "unit_test_files": 15,
     "headless_tests": 45,
     "headless_test_files": 10,
     "gui_scripts": [

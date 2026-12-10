@@ -606,19 +606,13 @@ function initToolExplorer() {
 }
 
 function initQuickStart() {
-  const clientGroup = document.getElementById("qs-client-group");
   const installGroup = document.getElementById("qs-install-group");
   const installCmdEl = document.getElementById("qs-install-cmd");
-  const mcpTitleEl = document.getElementById("qs-mcp-title");
-  const mcpCmdEl = document.getElementById("qs-mcp-cmd");
-  const jsonSnippetEl = document.getElementById("qs-json-snippet");
 
   const state = {
-    client: "claude",
     install: "appimage",
   };
 
-  const port = SITE_DATA.project.bridge_port;
   const installMap = {
     appimage: [
       "git clone https://github.com/ee-kapranov/walter-cad-assistant.git",
@@ -645,54 +639,7 @@ function initQuickStart() {
 
   function renderQuickStart() {
     installCmdEl.textContent = installMap[state.install];
-
-    const mcpBin = "/path/to/walter-cad-assistant/.venv/bin/walter-mcp";
-    const envArg = `WALTER_BRIDGE_PORT=${port}`;
-
-    if (state.client === "codex") {
-      mcpTitleEl.textContent = "2. Register W.A.L.T.E.R. MCP server (Codex)";
-      mcpCmdEl.textContent = [
-        `codex mcp add --env ${envArg} walter -- ${mcpBin}`,
-        "",
-        "# Or click 'Set Up AI Connection' inside FreeCAD -> W.A.L.T.E.R. -> AI Connection Settings...",
-      ].join("\n");
-    } else if (state.client === "gemini") {
-      mcpTitleEl.textContent = "2. Register W.A.L.T.E.R. MCP server (Gemini CLI)";
-      mcpCmdEl.textContent = [
-        `gemini mcp add --env ${envArg} walter ${mcpBin}`,
-        "",
-        "# Or click 'Set Up AI Connection' inside FreeCAD -> W.A.L.T.E.R. -> AI Connection Settings...",
-      ].join("\n");
-    } else {
-      mcpTitleEl.textContent = "2. Register W.A.L.T.E.R. MCP server (Claude Code)";
-      mcpCmdEl.textContent = [
-        `claude mcp add --env ${envArg} walter ${mcpBin}`,
-        "",
-        "# Or click 'Set Up AI Connection' inside FreeCAD -> W.A.L.T.E.R. -> AI Connection Settings...",
-      ].join("\n");
-    }
-
-    const snippet = {
-      mcpServers: {
-        walter: {
-          command: mcpBin,
-          env: {
-            WALTER_BRIDGE_PORT: String(port),
-          },
-        },
-      },
-    };
-    jsonSnippetEl.textContent = JSON.stringify(snippet, null, 2);
   }
-
-  clientGroup.querySelectorAll("[data-client]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.client = btn.dataset.client;
-      clientGroup.querySelectorAll("[data-client]").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      renderQuickStart();
-    });
-  });
 
   installGroup.querySelectorAll("[data-install]").forEach((btn) => {
     btn.addEventListener("click", () => {

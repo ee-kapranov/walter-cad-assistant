@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import importlib.util
 import json
+import sys
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -39,18 +42,18 @@ def _route(prompt: str) -> set[str]:
 @pytest.mark.parametrize(
     "case",
     CONTRACT["cases"],
-    ids=[f"prompt-{index:02d}" for index in range(1, 17)],
+    ids=[f"prompt-{index:02d}" for index in range(1, len(CONTRACT["cases"]) + 1)],
 )
 def test_skill_prompt_routing(case: dict[str, Any]) -> None:
     assert _route(case["prompt"]) == set(case["expected"])
 
 
-def test_routing_contract_matches_the_five_skill_files() -> None:
+def test_routing_contract_matches_the_six_skill_files() -> None:
     skill_files = sorted(SKILLS.glob("*/SKILL.md"))
     expected_names = set(CONTRACT["skills"])
     actual_names = {path.parent.name for path in skill_files}
 
-    assert len(skill_files) == 5
+    assert len(skill_files) == 6
     assert actual_names == expected_names
     for path in skill_files:
         definition = CONTRACT["skills"][path.parent.name]
@@ -60,7 +63,7 @@ def test_routing_contract_matches_the_five_skill_files() -> None:
 
 
 def test_skill_trigger_phrases_are_unambiguous_and_complete() -> None:
-    assert len(CONTRACT["cases"]) == 16
+    assert len(CONTRACT["cases"]) == 22
     prompts = [case["prompt"] for case in CONTRACT["cases"]]
     assert len(prompts) == len(set(prompts))
     owners: dict[str, str] = {}
@@ -102,6 +105,75 @@ def test_skill_ownership_has_no_contradictory_export_boundary() -> None:
     assert "analysis/DFM workflow" in qa
     assert "`export_manufacturing`" in analysis
     assert "round-trip verification" in analysis
+
+
+def test_design_alignment_has_an_isolated_pre_mutation_boundary() -> None:
+    owners: dict[str, str] = {}
+    for name, definition in CONTRACT["skills"].items():
+        for domain in definition["owns"]:
+            owners[domain] = name
+
+    assert owners["pre-mutation design alignment"] == "walter-design-alignment"
+    live_workflow = (
+        SKILLS / "walter-live-workflow" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+    alignment = (
+        SKILLS / "walter-design-alignment" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+    assert "walter-design-alignment" in live_workflow
+    assert "inspect_document" in alignment
+    assert "get_selection" in alignment
+    assert "search_reusable_tools" in alignment
+    assert "explicit `Go`" in alignment
+
+
+def _headless_panel_module(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    freecad = ModuleType("FreeCAD")
+    freecad.GuiUp = False  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "FreeCAD", freecad)
+    module_name = "_walter_panel_headless_test"
+    spec = importlib.util.spec_from_file_location(
+        module_name,
+        ROOT / "walter_bridge" / "panel.py",
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_workflow_prompt_presets_are_five_non_empty_unique_prompts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    panel = _headless_panel_module(monkeypatch)
+    presets = panel.WORKFLOW_PROMPT_PRESETS
+
+    assert len(presets) == 5
+    assert [label for label, _prompt in presets] == [
+        "Design Alignment (Grill -> Build)",
+        "Quick Edit (Selected Face/VarSet)",
+        "Blind QA & DFM Audit (Fresh Agent)",
+        "FEM & Reinforcement",
+        "Production Export",
+    ]
+    assert all(label.strip() and prompt.strip() for label, prompt in presets)
+
+
+def test_workflow_prompt_presets_are_headless_safe_and_legacy_free(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    panel = _headless_panel_module(monkeypatch)
+    content = "\n".join(
+        text.casefold()
+        for _label, text in panel.WORKFLOW_PROMPT_PRESETS
+    )
+
+    assert panel.WalterDockPanel.__name__ == "WalterDockPanel"
+    assert all(
+        legacy.casefold() not in content
+        for legacy in CONTRACT["forbidden_legacy"]
+    )
 
 
 def test_skill_files_have_no_forbidden_legacy_references() -> None:

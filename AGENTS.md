@@ -6,6 +6,31 @@ Unlike script-first `text-to-CAD` pipelines that regenerate geometry from extern
 
 ---
 
+## 0. Execution Gate & Token-Efficiency Protocol (Mandatory)
+
+### 0.1 Plan -> Confirm -> Execute (No Blind Mutations)
+
+Before modifying ANY repository file or mutating the live FreeCAD document:
+
+1. **Read minimally:** Inspect ONLY the files, `git diff`, or FreeCAD DAG nodes strictly required for the current goal. Never dump entire directories or unrelated ADRs into context.
+2. **Output a concise Change Plan:**
+   - **Goal:** 1 sentence.
+   - **Exact Scope:** Files to edit/create (or FreeCAD objects/VarSet parameters to mutate) + whether a new append-only ADR is needed.
+   - **Checks:** Exact verification command (`pytest`, `freecadcmd`, `./scripts/verify_local.sh`, or `audit_geometry`/`audit_dfm`).
+   - **Risks / Invariants:** Confirm zero violations (Qt main-thread, atomic `WALTER:` undo, `BUSY_IN_EDIT_MODE`, no GitHub Actions, append-only ADRs).
+3. **STOP and wait for explicit approval** ("Go" / "Ок") before running write tools.
+   _(Exception: tiny 1–3 line read-only queries or single-line typo fixes explicitly approved upfront.)_
+
+### 0.2 Context Hygiene & Agent Handoff (Token Efficiency)
+
+Actively protect the context window. You MUST proactively suggest one of the following whenever it saves tokens or prevents context rot:
+
+- **Reset Context (`/clear` or new session):** Immediately after a Plan is approved (save the plan to a short handoff file like `.walter_handoff.md` and start a fresh Executor session) OR after completing a milestone/sprint, OR when conversation history exceeds ~10–15 turns / large logs accumulate.
+- **Spawn / Switch to a Subagent or Lighter Model:**
+  - _Read-only search, log parsing, test-output triage, grep audits_ -> delegate to a fast/cheap subagent and return only a 5–10 line summary.
+  - _Independent QA / Diff review / DFM audit_ -> run in a fresh agent with zero prior debugging history so it reviews objectively on minimal tokens.
+  - _Heavy architecture, TNP/FEM debugging, multi-module planning_ -> use the primary reasoning model.
+
 ## 1. Repository Map
 
 Keep strict separation of responsibilities across modules:
@@ -40,6 +65,7 @@ walter-cad-assistant/
 │   └── tests/                  # Headless freecadcmd smoke tests per tool
 ├── skills/                     # Modular agent skills (Markdown)
 │   ├── walter-live-workflow/   # Live DAG co-editing, revision checks, selection provenance
+│   ├── walter-design-alignment/ # Pre-mutation engineering alignment and handoffs
 │   ├── walter-native-modeling/ # Native PartDesign, DoF=0 sketches, VarSet, TNP rules
 │   ├── walter-qa-review/       # Multi-view snapshots, BOPCheck, dimensional cross-checks
 │   ├── walter-analysis-dfm/    # Native FEM (Gmsh/CalculiX), DFM rules, verified exports
@@ -137,7 +163,7 @@ Python is a force multiplier, not a replacement for native FreeCAD features.
 
 ### 3.5 skills/ (Agent Skill Suite)
 
-Maintain strict boundaries between the 5 skills (`walter-live-workflow`, `walter-native-modeling`, `walter-qa-review`, `walter-analysis-dfm`, `walter-tool-evolution`)—zero overlapping or contradictory rules.
+Maintain strict boundaries between the 6 skills (`walter-design-alignment`, `walter-live-workflow`, `walter-native-modeling`, `walter-qa-review`, `walter-analysis-dfm`, `walter-tool-evolution`)—zero overlapping or contradictory rules.
 
 Skills must instruct the runtime AI to inspect before editing, verify visually and geometrically (BOPCheck) after structural changes, and search `walter_tools/` before writing raw Python.
 

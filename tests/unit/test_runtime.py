@@ -6,16 +6,21 @@ from pathlib import Path
 import pytest
 
 from walter_bridge.runtime import (
-    AI_CONNECTION_PROMPT,
+    BRIDGE_TOKEN_PATH,
     available_ai_clis,
-    connection_setup_script,
+    bridge_token_path,
     detect_terminal,
+    ensure_bridge_token,
     format_ai_activity,
     launch_spec,
     load_config,
-    mcp_config,
+    mcp_command,
+    mcp_registration_commands,
+    oscar_mcp_command,
+    read_bridge_token,
     read_preferences,
     recent_ai_activity,
+    register_mcp,
     sanitize_launch_environment,
     shell_command,
     tools_root,
@@ -29,7 +34,46 @@ def test_runtime_paths_are_cwd_independent(tmp_path: Path, monkeypatch: pytest.M
     assert tools_root({}) == workspace_path({}) / "walter_tools"
 
 
-def test_user_config_overrides_workspace_and_paths(tmp_path: Path) -> None:
+def test_bridge_token_is_created_privately_and_reused(tmp_path: Path) -> None:
+    config = {"bridge_token_path": str(tmp_path / "secrets" / "bridge-token")}
+
+    first = ensure_bridge_token(config)
+    second = ensure_bridge_token(config)
+
+    path = bridge_token_path(config)
+    assert first == second
+    assert len(first) >= 32
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_bridge_token_rejects_symlink(tmp_path: Path) -> None:
+    target = tmp_path / "target"
+    target.write_text("t" * 32, encoding="utf-8")
+    link = tmp_path / "bridge-token"
+    link.symlink_to(target)
+
+    with pytest.raises(ValueError, match="must not be a symlink"):
+        ensure_bridge_token({"bridge_token_path": str(link)})
+
+
+def test_bridge_token_reader_rejects_insecure_permissions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "bridge-token"
+    path.write_text("t" * 32, encoding="utf-8")
+    path.chmod(0o644)
+    monkeypatch.setenv("WALTER_BRIDGE_TOKEN_FILE", str(path))
+
+    with pytest.raises(ValueError, match="mode 0600"):
+        read_bridge_token()
+
+
+def test_user_config_overrides_workspace_and_paths(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("walter_bridge.runtime.shutil.which", lambda _name: None)
     config_path = tmp_path / "config.json"
     config_path.write_text(
         json.dumps(
@@ -44,11 +88,51 @@ def test_user_config_overrides_workspace_and_paths(tmp_path: Path) -> None:
     config = load_config(config_path)
     assert workspace_path(config) == (tmp_path / "workspace").resolve()
     assert tools_root(config) == (tmp_path / "workspace" / "shared-tools").resolve()
-    rendered = json.loads(mcp_config(config, port=49123))
-    assert rendered["mcpServers"]["walter"] == {
-        "command": str((tmp_path / "workspace/.venv/bin/custom-walter").resolve()),
-        "env": {"WALTER_BRIDGE_PORT": "49123"},
-    }
+    assert mcp_command(config) == (
+        tmp_path / "workspace/.venv/bin/custom-walter"
+    )
+
+
+def test_mcp_registration_includes_oscar_when_configured(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    oscar_bin = tmp_path / "oscar-cad-vision" / ".venv" / "bin" / "oscar-mcp"
+    oscar_bin.parent.mkdir(parents=True)
+    oscar_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    walter_bin = tmp_path / "workspace" / ".venv" / "bin" / "walter-mcp"
+    walter_bin.parent.mkdir(parents=True)
+    walter_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "walter_bridge.runtime.shutil.which",
+        lambda name: f"/usr/bin/{name}" if name == "copilot" else None,
+    )
+    commands = mcp_registration_commands(
+        ai_cli_command="copilot",
+        config={
+            "workspace_path": str(tmp_path / "workspace"),
+            "oscar_workspace_path": str(tmp_path / "oscar-cad-vision"),
+        },
+        port=49123,
+    )
+    assert commands[1] == (
+        "oscar",
+        ["copilot", "mcp", "add", "oscar", "--", str(oscar_bin.resolve())],
+    )
+
+
+def test_oscar_mcp_command_returns_none_when_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr("walter_bridge.runtime.shutil.which", lambda _name: None)
+    command = oscar_mcp_command(
+        {
+            "workspace_path": str(tmp_path / "workspace"),
+            "oscar_workspace_path": str(tmp_path / "missing-oscar"),
+        }
+    )
+    assert command is None
 
 
 def test_launch_environment_drops_appimage_pollution() -> None:
@@ -152,8 +236,9 @@ def test_windows_terminal_falls_back_to_powershell(
     ]
 
 
-def test_windows_connection_setup_uses_powershell(
+def test_windows_connection_setup_builds_native_command(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     monkeypatch.setattr("walter_bridge.runtime.sys.platform", "win32")
     monkeypatch.setattr(
@@ -161,16 +246,34 @@ def test_windows_connection_setup_uses_powershell(
         lambda name: rf"C:\Tools\{name}" if name == "copilot.exe" else None,
     )
 
-    script = connection_setup_script(
+    walter_bin = tmp_path / "walter.exe"
+    walter_bin.write_text("", encoding="utf-8")
+    commands = mcp_registration_commands(
         ai_cli_command="copilot.exe",
-        config={"workspace_path": r"C:\Walter", "mcp_command": r"C:\Walter\walter.exe"},
+        config={
+            "workspace_path": str(tmp_path),
+            "mcp_command": str(walter_bin),
+        },
         port=43991,
     )
 
-    assert script.startswith("$ErrorActionPreference = 'Stop'")
-    assert "'copilot.exe' 'mcp' 'add'" in script
-    assert r"C:\Walter\walter.exe" in script
-    assert "/bin/sh" not in script
+    assert commands == [
+        (
+            "walter",
+            [
+                "copilot.exe",
+                "mcp",
+                "add",
+                "--env",
+                "WALTER_BRIDGE_PORT=43991",
+                "--env",
+                f"WALTER_BRIDGE_TOKEN_FILE={BRIDGE_TOKEN_PATH}",
+                "walter",
+                "--",
+                str(walter_bin),
+            ],
+        )
+    ]
 
 
 def test_invalid_config_surfaces_error(tmp_path: Path) -> None:
@@ -205,7 +308,7 @@ def test_stale_codex_preference_migrates_to_installed_copilot(
     group = PreferenceGroup()
     monkeypatch.setattr(
         "walter_bridge.runtime.shutil.which",
-        lambda name: f"/home/al4evec/.local/bin/{name}"
+        lambda name: f"/opt/walter/bin/{name}"
         if name in {"copilot", "gnome-terminal"}
         else None,
     )
@@ -222,7 +325,7 @@ def test_available_ai_clis_lists_installed_supported_commands(
 ) -> None:
     monkeypatch.setattr(
         "walter_bridge.runtime.shutil.which",
-        lambda name: f"/home/al4evec/.local/bin/{name}"
+        lambda name: f"/opt/walter/bin/{name}"
         if name in {"copilot", "agy"}
         else None,
     )
@@ -230,44 +333,140 @@ def test_available_ai_clis_lists_installed_supported_commands(
 
 
 @pytest.mark.parametrize("cli", ["copilot", "agy"])
-def test_connection_setup_script_registers_verifies_and_restarts(
+def test_mcp_registration_command_is_non_interactive(
     cli: str,
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     monkeypatch.setattr(
         "walter_bridge.runtime.shutil.which",
         lambda name: f"/usr/bin/{name}" if name == cli else None,
     )
 
-    script = connection_setup_script(
+    walter_bin = tmp_path / "walter-mcp"
+    walter_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    commands = mcp_registration_commands(
         ai_cli_command=cli,
-        config={"workspace_path": "/workspace"},
+        config={
+            "mcp_command": str(walter_bin),
+            "oscar_mcp_command": "missing-oscar-mcp",
+        },
         port=43991,
     )
 
-    lines = script.splitlines()
-    assert lines[0] == "set -e"
-    assert lines[1].startswith(
-        f"{cli} mcp add --env WALTER_BRIDGE_PORT=43991 walter "
-    )
+    assert len(commands) == 1
+    assert commands[0][0] == "walter"
+    command = commands[0][1]
+    assert command[:7] == [
+        cli,
+        "mcp",
+        "add",
+        "--env",
+        "WALTER_BRIDGE_PORT=43991",
+        "--env",
+        f"WALTER_BRIDGE_TOKEN_FILE={BRIDGE_TOKEN_PATH}",
+    ]
     if cli == "copilot":
-        assert " walter -- " in lines[1]
-    assert "/workspace/.venv/bin/walter-mcp" in lines[1]
-    assert lines[2].startswith(f"{cli} --prompt ")
-    assert AI_CONNECTION_PROMPT in lines[2]
-    assert lines[3] == f"exec {cli}"
+        assert command[7:9] == ["walter", "--"]
+    assert command[-1] == str(walter_bin)
 
 
-def test_connection_setup_script_rejects_unknown_cli(
+@pytest.mark.parametrize("cli", ["copilot", "agy"])
+def test_mcp_registration_commands_include_oscar_when_available(
+    cli: str,
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(
+        "walter_bridge.runtime.shutil.which",
+        lambda name: f"/usr/bin/{name}" if name in {cli, "oscar-mcp"} else None,
+    )
+    oscar_bin = tmp_path / "oscar-cad-vision" / ".venv" / "bin" / "oscar-mcp"
+    oscar_bin.parent.mkdir(parents=True)
+    oscar_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    walter_bin = tmp_path / "workspace" / ".venv" / "bin" / "walter-mcp"
+    walter_bin.parent.mkdir(parents=True)
+    walter_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    commands = mcp_registration_commands(
+        ai_cli_command=cli,
+        config={
+            "workspace_path": str(tmp_path / "workspace"),
+            "oscar_workspace_path": str(tmp_path / "oscar-cad-vision"),
+        },
+        port=43991,
+    )
+
+    expected_oscar = (
+        [cli, "mcp", "add", "oscar", "--", str(oscar_bin.resolve())]
+        if cli == "copilot"
+        else [cli, "mcp", "add", "oscar", str(oscar_bin.resolve())]
+    )
+    assert commands[1] == ("oscar", expected_oscar)
+
+
+def test_mcp_registration_rejects_unknown_cli(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     monkeypatch.setattr(
         "walter_bridge.runtime.shutil.which",
         lambda name: f"/usr/bin/{name}" if name == "custom-agent" else None,
     )
+    walter_bin = tmp_path / "walter-mcp"
+    walter_bin.write_text("#!/bin/sh\n", encoding="utf-8")
 
     with pytest.raises(ValueError, match="Automatic MCP setup is not supported"):
-        connection_setup_script(ai_cli_command="custom-agent")
+        mcp_registration_commands(
+            ai_cli_command="custom-agent",
+            config={"mcp_command": str(walter_bin)},
+        )
+
+
+def test_register_mcp_refreshes_duplicate_entry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    walter_bin = tmp_path / "walter-mcp"
+    walter_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    calls: list[list[str]] = []
+    results = iter(
+        [
+            (1, "", 'Server "walter" already exists.'),
+            (0, "removed", ""),
+            (0, "added", ""),
+        ]
+    )
+
+    def run(command: list[str], **_kwargs: object) -> object:
+        calls.append(command)
+        returncode, stdout, stderr = next(results)
+        return type(
+            "Completed",
+            (),
+            {
+                "returncode": returncode,
+                "stdout": stdout,
+                "stderr": stderr,
+            },
+        )()
+
+    monkeypatch.setattr(
+        "walter_bridge.runtime.shutil.which",
+        lambda name: f"/usr/bin/{name}" if name == "copilot" else None,
+    )
+    monkeypatch.setattr("walter_bridge.runtime.subprocess.run", run)
+
+    register_mcp(
+        ai_cli_command="copilot",
+        config={
+            "mcp_command": str(walter_bin),
+            "oscar_mcp_command": "missing-oscar-mcp",
+        },
+        port=43991,
+    )
+
+    assert calls[1] == ["copilot", "mcp", "remove", "walter"]
+    assert calls[0] == calls[2]
 
 
 def test_format_ai_activity_explains_committed_undo() -> None:

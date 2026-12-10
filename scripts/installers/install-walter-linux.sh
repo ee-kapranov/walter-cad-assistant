@@ -1,7 +1,9 @@
 #!/usr/bin/env sh
 set -eu
 
-bundle_url=${WALTER_BUNDLE_URL:-"https://github.com/ee-kapranov/walter-cad-assistant/releases/latest/download/walter-cad-assistant-bundle.zip"}
+release_tag=${WALTER_RELEASE_TAG:-"v0.1.0"}
+bundle_url=${WALTER_BUNDLE_URL:-"https://github.com/ee-kapranov/walter-cad-assistant/releases/download/$release_tag/walter-cad-assistant-bundle.zip"}
+bundle_sha256=${WALTER_BUNDLE_SHA256:-}
 bundle_source=${1:-}
 temp_dir=
 
@@ -44,12 +46,48 @@ if [ -n "$bundle_source" ]; then
         exit 1
     }
 else
+    case "$release_tag/$bundle_url" in
+        *"/releases/latest/"*)
+            printf 'ERROR: Mutable /releases/latest/ bundle URLs are not allowed.\n' >&2
+            exit 1
+            ;;
+    esac
+    case "$bundle_sha256" in
+        *[!0-9A-Fa-f]*|'')
+            printf 'ERROR: WALTER_BUNDLE_SHA256 must be the expected 64-hex SHA-256.\n' >&2
+            exit 1
+            ;;
+    esac
+    if [ "${#bundle_sha256}" -ne 64 ]; then
+        printf 'ERROR: WALTER_BUNDLE_SHA256 must contain exactly 64 hex characters.\n' >&2
+        exit 1
+    fi
     require_command curl
     require_command unzip
+    if command -v sha256sum >/dev/null 2>&1; then
+        checksum_command=sha256sum
+    elif command -v shasum >/dev/null 2>&1; then
+        checksum_command=shasum
+    else
+        printf 'ERROR: sha256sum or shasum is required to verify the bundle.\n' >&2
+        exit 1
+    fi
     temp_dir=$(mktemp -d)
     archive="$temp_dir/walter-cad-assistant-bundle.zip"
     printf '==> Downloading W.A.L.T.E.R. bundle\n'
-    curl --fail --location --silent --show-error "$bundle_url" --output "$archive"
+    curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error \
+        "$bundle_url" --output "$archive"
+    if [ "$checksum_command" = sha256sum ]; then
+        actual_sha256=$(sha256sum "$archive" | cut -d ' ' -f 1)
+    else
+        actual_sha256=$(shasum -a 256 "$archive" | cut -d ' ' -f 1)
+    fi
+    normalized_sha256=$(printf '%s' "$bundle_sha256" | tr 'A-F' 'a-f')
+    if [ "$actual_sha256" != "$normalized_sha256" ]; then
+        printf 'ERROR: Bundle SHA-256 mismatch.\nExpected: %s\nActual:   %s\n' \
+            "$bundle_sha256" "$actual_sha256" >&2
+        exit 1
+    fi
     unzip -q "$archive" -d "$temp_dir/unpacked"
     bundle_root=$(find_bundle_root "$temp_dir/unpacked") || {
         printf 'ERROR: The downloaded archive is not a W.A.L.T.E.R. bundle.\n' >&2
@@ -85,13 +123,10 @@ rm -rf "$install_root/.git" "$install_root/.venv" \
 
 if command -v uv >/dev/null 2>&1; then
     printf '==> Creating walter-mcp environment with uv\n'
-    uv sync --project "$install_root"
+    uv sync --frozen --project "$install_root"
 else
-    require_command python3
-    printf '==> Creating walter-mcp environment with Python venv\n'
-    python3 -m venv "$install_root/.venv"
-    "$install_root/.venv/bin/python" -m pip install --upgrade pip
-    "$install_root/.venv/bin/python" -m pip install "$install_root"
+    printf 'ERROR: uv is required for frozen, lock-verified dependency installation.\n' >&2
+    exit 1
 fi
 
 rm -rf "$addon_target"

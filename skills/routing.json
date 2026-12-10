@@ -1,8 +1,26 @@
 {
   "version": 1,
   "skills": {
+    "walter-design-alignment": {
+      "description": "Align ambiguous or multi-step FreeCAD work before mutation by grounding in the live DAG, asking targeted engineering questions, requiring a compact change-plan sign-off, and maintaining token-efficient handoffs.",
+      "triggers": [
+        "design alignment",
+        "grill me",
+        "shared understanding",
+        "engineering alignment",
+        "clarify manufacturing process",
+        "clarify parametric intent",
+        "context handoff"
+      ],
+      "owns": [
+        "pre-mutation design alignment",
+        "engineering question gate",
+        "CAD change-plan sign-off",
+        "token-efficient handoffs"
+      ]
+    },
     "walter-live-workflow": {
-      "description": "Inspect, open, activate, or safely edit the live FreeCAD document, resolve selected-face references, preserve revisions, handle modal edit state, and keep native writes atomic and undoable.",
+      "description": "Inspect, open, activate, or safely edit the live FreeCAD document, resolve selected-face references, preserve revisions, handle modal edit state, keep native writes atomic and undoable, and bootstrap OSCAR MCP availability when requested.",
       "triggers": [
         "live document",
         "selected face",
@@ -14,7 +32,13 @@
         ".FCStd",
         "activate document",
         "switch document",
-        "save as FCStd"
+        "save as FCStd",
+        "oscar",
+        "o.s.c.a.r.",
+        "oscar-mcp",
+        "photo-to-part",
+        "каліброване фото",
+        "реверс-інжиніринг з фото"
       ],
       "owns": [
         "live document coordination",
@@ -22,7 +46,8 @@
         "revision locking",
         "modal edit protection",
         "atomic Undo",
-        "document lifecycle"
+        "document lifecycle",
+        "OSCAR MCP bootstrap"
       ]
     },
     "walter-native-modeling": {
@@ -207,6 +232,42 @@
         "walter-live-workflow",
         "walter-native-modeling",
         "walter-tool-evolution"
+      ]
+    },
+    {
+      "prompt": "Потрібен OSCAR для photo-to-part з каліброване фото в цій сесії.",
+      "expected": [
+        "walter-live-workflow"
+      ]
+    },
+    {
+      "prompt": "Згадав O.S.C.A.R. та oscar-mcp: перевір підключення MCP перед моделюванням.",
+      "expected": [
+        "walter-live-workflow"
+      ]
+    },
+    {
+      "prompt": "Запусти реверс-інжиніринг з фото і перевір, що oscar інструменти доступні.",
+      "expected": [
+        "walter-live-workflow"
+      ]
+    },
+    {
+      "prompt": "Start design alignment and grill me before the build.",
+      "expected": [
+        "walter-design-alignment"
+      ]
+    },
+    {
+      "prompt": "Establish shared understanding and clarify the manufacturing process before editing.",
+      "expected": [
+        "walter-design-alignment"
+      ]
+    },
+    {
+      "prompt": "Create a context handoff with the document revision, milestone, and next goal.",
+      "expected": [
+        "walter-design-alignment"
       ]
     }
   ],

@@ -152,7 +152,10 @@ def run_smoke() -> None:
         )
         bridge = WalterBridgeServer(session_two, port=0)
         bridge.start()
-        client = WalterClient(port=bridge.bound_port)
+        client = WalterClient(
+            port=bridge.bound_port,
+            auth_token=bridge.auth_token,
+        )
         discovered = rpc(client, "search_reusable_tools", {"query": "native_test_boss"})
         if discovered["count"] != 1:
             raise AssertionError("Fresh session did not discover the promoted tool")

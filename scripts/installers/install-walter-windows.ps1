@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$BundlePath = "",
-    [string]$BundleUrl = "https://github.com/ee-kapranov/walter-cad-assistant/releases/latest/download/walter-cad-assistant-bundle.zip"
+    [string]$BundleUrl = "https://github.com/ee-kapranov/walter-cad-assistant/releases/download/v0.1.0/walter-cad-assistant-bundle.zip",
+    [string]$BundleSha256 = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -39,12 +40,25 @@ $createdTemporaryRoot = $false
 
 try {
     if ([string]::IsNullOrWhiteSpace($BundlePath)) {
+        if (-not $BundleUrl.StartsWith("https://", [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Remote bundle downloads require an HTTPS URL."
+        }
+        if ($BundleUrl -match "/releases/latest/") {
+            throw "Mutable /releases/latest/ bundle URLs are not allowed."
+        }
+        if ($BundleSha256 -notmatch "^[0-9A-Fa-f]{64}$") {
+            throw "BundleSha256 must contain the expected 64-hex SHA-256."
+        }
         Write-Status "Downloading W.A.L.T.E.R. bundle"
         New-Item -ItemType Directory -Path $temporaryRoot | Out-Null
         $createdTemporaryRoot = $true
         $archive = Join-Path $temporaryRoot "walter-cad-assistant-bundle.zip"
         $unpacked = Join-Path $temporaryRoot "unpacked"
         Invoke-WebRequest -Uri $BundleUrl -OutFile $archive
+        $actualSha256 = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+        if ($actualSha256 -ne $BundleSha256) {
+            throw "Bundle SHA-256 mismatch. Expected: $BundleSha256; Actual: $actualSha256"
+        }
         Expand-Archive -Path $archive -DestinationPath $unpacked
         $bundleRoot = Find-BundleRoot $unpacked
     }
@@ -91,20 +105,10 @@ try {
     $uv = Get-Command "uv.exe" -ErrorAction SilentlyContinue
     if ($null -ne $uv) {
         Write-Status "Creating walter-mcp environment with uv"
-        & $uv.Source "sync" "--project" $installRoot
+        & $uv.Source "sync" "--frozen" "--project" $installRoot
     }
     else {
-        $python = Get-Command "python.exe" -ErrorAction SilentlyContinue
-        if ($null -eq $python) {
-            $python = Get-Command "py.exe" -ErrorAction SilentlyContinue
-        }
-        if ($null -eq $python) {
-            throw "Neither uv, python.exe, nor py.exe is available."
-        }
-        Write-Status "Creating walter-mcp environment with Python venv"
-        & $python.Source "-m" "venv" $venvRoot
-        & $mcpPython "-m" "pip" "install" "--upgrade" "pip"
-        & $mcpPython "-m" "pip" "install" $installRoot
+        throw "uv is required for frozen, lock-verified dependency installation."
     }
 
     if (Test-Path $addonTarget) {

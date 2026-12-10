@@ -38,6 +38,22 @@ else:
 _DEFAULT_ROOT = Path(__file__).resolve().parent
 _REGISTRY_SCHEMA_VERSION = 1
 _REGISTRY_LOCK_TIMEOUT_SECONDS = 5.0
+_PROMOTION_BLOCKED_AUDIT_EVENTS = {
+    "ctypes.dlopen",
+    "ctypes.dlsym",
+    "os.exec",
+    "os.fork",
+    "os.forkpty",
+    "os.posix_spawn",
+    "os.remove",
+    "os.rename",
+    "os.system",
+    "shutil.rmtree",
+    "socket.bind",
+    "socket.connect",
+    "socket.getaddrinfo",
+    "subprocess.Popen",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +61,38 @@ class UsageToken:
     tool_id: str
     previous_count: int
     current_count: int
+
+
+def _promotion_audit_event(event: str, args: tuple[Any, ...]) -> None:
+    """Reject host process and network escapes during candidate verification."""
+    if event in _PROMOTION_BLOCKED_AUDIT_EVENTS or event.startswith(
+        ("socket.connect", "socket.bind", "os.kill", "os.system")
+    ):
+        raise PermissionError(f"Promotion verifier blocked audit event {event!r}")
+    if event == "open" and args:
+        mode = args[1] if len(args) > 1 else None
+        flags = args[2] if len(args) > 2 else 0
+        write_mode = isinstance(mode, str) and any(char in mode for char in "wax+")
+        write_flags = isinstance(flags, int) and bool(
+            flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND)
+        )
+        path = os.fspath(args[0]) if isinstance(args[0], (str, os.PathLike)) else ""
+        sandbox_root = os.environ.get("WALTER_PROMOTION_SANDBOX_DIR")
+        allowed_write_roots = (sandbox_root,) if sandbox_root else ()
+        if (write_mode or write_flags) and not any(
+            os.path.abspath(path).startswith(os.path.abspath(root) + os.sep)
+            for root in allowed_write_roots
+            if root
+        ):
+            raise PermissionError(
+                f"Promotion verifier blocked write outside user/temp roots: {path}"
+            )
+
+
+def install_promotion_audit_hook() -> None:
+    """Install the process-level guard before importing a candidate test."""
+    sys.addaudithook(_promotion_audit_event)
+    sys.dont_write_bytecode = True
 
 
 class ToolLoader:
@@ -563,15 +611,19 @@ class ToolLoader:
         from walter_bridge.runtime import sanitize_launch_environment
 
         try:
-            completed = subprocess.run(
-                command,
-                cwd=self.root.parent,
-                env=sanitize_launch_environment(os.environ),
-                capture_output=True,
-                text=True,
-                timeout=300,
-                check=False,
-            )
+            with tempfile.TemporaryDirectory(prefix="walter-promotion-") as sandbox_dir:
+                environment = sanitize_launch_environment(os.environ)
+                environment["WALTER_PROMOTION_SANDBOX_DIR"] = sandbox_dir
+                environment["TMPDIR"] = sandbox_dir
+                completed = subprocess.run(
+                    command,
+                    cwd=self.root.parent,
+                    env=environment,
+                    capture_output=True,
+                    text=True,
+                    timeout=300,
+                    check=False,
+                )
         except subprocess.TimeoutExpired as exc:
             raise WalterRpcError(
                 "VERIFIER_UNAVAILABLE",
@@ -633,11 +685,13 @@ class ToolLoader:
             "import json,os,sys; "
             f"sys.path[:0]={dependency_paths!r}; "
             f"os.environ['WALTER_PROMOTION_TEST_TOOL_ID']={tool_id!r}; "
+            "from walter_tools.loader import install_promotion_audit_hook; "
+            "install_promotion_audit_hook(); "
             "import pytest,FreeCAD; "
             "print('WALTER_PROMOTION_VERIFIED='+json.dumps("
             "{'freecad_version': '.'.join(str(v) for v in FreeCAD.Version())}),"
             "flush=True); "
-            f"result=pytest.main(['-q','-s',{str(test_path)!r}]); "
+            f"result=pytest.main(['-q','-s','-p','no:cacheprovider',{str(test_path)!r}]); "
             "raise SystemExit(result)"
         )
         configured = os.environ.get("WALTER_FREECAD_VERIFIER")

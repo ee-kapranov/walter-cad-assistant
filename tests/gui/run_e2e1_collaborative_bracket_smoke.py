@@ -216,7 +216,10 @@ def run_benchmark() -> None:
         document = App.newDocument(DOCUMENT_NAME)
         Gui.updateGui()
         bridge.start()
-        client = WalterClient(port=bridge.bound_port)
+        client = WalterClient(
+            port=bridge.bound_port,
+            auth_token=bridge.auth_token,
+        )
         revision = 0
 
         _body, revision = write(

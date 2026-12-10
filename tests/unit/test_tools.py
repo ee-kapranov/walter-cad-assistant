@@ -75,6 +75,17 @@ def _write_fixture(root: Path, source: str, *, test_status: str = "passing") -> 
         ("import subprocess\n", "forbidden_import"),
         ("import walter_tools.loader\n", "forbidden_import"),
         ("eval('1 + 1')\n", "forbidden_call"),
+        (
+            "def run(document, params):\n"
+            "    importer = __builtins__['__import__']\n"
+            "    return importer('subprocess')\n",
+            "forbidden_name",
+        ),
+        (
+            "def run(document, params):\n"
+            "    return ().__class__.__bases__[0].__subclasses__()\n",
+            "forbidden_attribute",
+        ),
         ("while True:\n    pass\n", "blocking_loop"),
     ],
 )
@@ -83,6 +94,22 @@ def test_ast_policy_rejects_unsafe_tool_source(source: str, message: str) -> Non
         validate_tool_source(source)
 
     assert exc_info.value.data["policy"] == message
+
+
+@pytest.mark.parametrize(
+    ("event", "args"),
+    [
+        ("subprocess.Popen", (["id"],)),
+        ("socket.connect", (object(), ("127.0.0.1", 43871))),
+        ("open", ("/etc/walter-security-test", "w", 577)),
+    ],
+)
+def test_promotion_audit_policy_rejects_escape_events(
+    event: str,
+    args: tuple[object, ...],
+) -> None:
+    with pytest.raises(PermissionError, match="Promotion verifier blocked"):
+        loader_module._promotion_audit_event(event, args)
 
 
 def test_registry_search_exposes_only_stable_matching_tools(tmp_path: Path) -> None:

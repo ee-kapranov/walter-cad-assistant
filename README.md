@@ -123,12 +123,17 @@ Restart FreeCAD after installing the workbench.
 
 The standalone installers can use an unpacked bundle passed as their first
 argument, or download `walter-cad-assistant-bundle.zip` when no argument is
-provided.
+provided. Remote downloads are version-pinned, require the published SHA-256,
+and are rejected before extraction when verification fails. `uv` is required
+for the frozen dependency install.
 
 Linux AppImage/System and Flatpak:
 
 ```bash
 ./scripts/installers/install-walter-linux.sh /path/to/unpacked/bundle
+
+WALTER_BUNDLE_SHA256="<published-sha256>" \
+  ./scripts/installers/install-walter-linux.sh
 ```
 
 Windows 10/11 (currently experimental until verified on native Windows):
@@ -137,6 +142,17 @@ Windows 10/11 (currently experimental until verified on native Windows):
 powershell.exe -NoProfile -ExecutionPolicy Bypass `
   -File .\scripts\installers\install-walter-windows.ps1 `
   -BundlePath C:\path\to\unpacked\bundle
+
+powershell.exe -NoProfile -ExecutionPolicy Bypass `
+  -File .\scripts\installers\install-walter-windows.ps1 `
+  -BundleSha256 "<published-sha256>"
+```
+
+Release maintainers build the ZIP and checksum only from a clean commit tagged
+with the exact `pyproject.toml` version:
+
+```bash
+python3 scripts/build_release_bundle.py
 ```
 
 ### 4. Start the bridge in FreeCAD
@@ -163,15 +179,18 @@ can be changed for both sides with `WALTER_BRIDGE_PORT`.
 
 In the W.A.L.T.E.R. dock panel:
 
-1. Open **W.A.L.T.E.R. → AI Connection Settings...**.
-2. Select an installed AI CLI and the bridge port.
-3. Click **Set Up AI Connection** once.
+1. Click **Connect AI** once.
 
-The settings action starts the bridge if needed, registers the `walter` stdio
-MCP server with the selected CLI, runs a short live-connection prompt, and then
-starts a fresh interactive CLI session. After setup, the dock panel keeps only
-the normal **Launch AI CLI** action and user-meaningful AI changes; connection
-details remain in the settings dialog.
+The button starts the bridge if needed, detects the installed AI CLI, registers
+or refreshes the `walter` stdio MCP server without prompting for JSON, and
+opens a fresh interactive CLI session. Repeating the button is safe. Advanced
+port and command overrides remain in **W.A.L.T.E.R. → AI Connection
+Settings...**.
+
+If `oscar-mcp` is discovered (via `oscar_mcp_command`, `oscar_workspace_path`,
+`../oscar-cad-vision/.venv/bin/oscar-mcp`, or `oscar-mcp` in `PATH`), the same
+button also registers or refreshes MCP server `oscar` next to `walter`
+automatically.
 
 Do not invoke `walter-mcp` separately in a terminal during normal use; the MCP
 client launches it over stdio.
