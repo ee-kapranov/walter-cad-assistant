@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-release_tag=${WALTER_RELEASE_TAG:-"v0.1.0"}
+release_tag=${WALTER_RELEASE_TAG:-"v0.2.0"}
 bundle_url=${WALTER_BUNDLE_URL:-"https://github.com/ee-kapranov/walter-cad-assistant/releases/download/$release_tag/walter-cad-assistant-bundle.zip"}
 bundle_sha256=${WALTER_BUNDLE_SHA256:-}
 bundle_source=${1:-}

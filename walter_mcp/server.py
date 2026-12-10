@@ -15,7 +15,7 @@ from walter_mcp.project_memory import ProjectMemoryStore
 
 server = MCPServer(
     "W.A.L.T.E.R.",
-    version="0.1.0",
+    version="0.2.0",
     middleware=[AuditMiddleware(audit_log)],
     instructions=(
         "W.A.L.T.E.R. is the only interface for work on the active FreeCAD model. "
@@ -23,8 +23,15 @@ server = MCPServer(
         "state_revision as expected_revision. Never read, unzip, parse, edit, save, "
         "reload, restart, or replace a .FCStd file directly, and never run shell, Python, "
         "FreeCAD CLI, or other external programs to inspect or mutate the active model. "
-        "Use the live MCP tools instead; if a typed tool is missing, use "
-        "search_reusable_tools and execute_freecad_python through W.A.L.T.E.R. "
+        "Use the live MCP tools instead; if a typed operation is missing, use "
+        "search_reusable_tools and run a stable registered tool when one exists. "
+        "Do not generate an execute_freecad_python payload. "
+        "For read-only model or audit data, use query_document and query_mcp_audit; "
+        "use query_sub_elements for FaceN/EdgeN/VertexN and get_mcp_result for a "
+        "bounded prior structured result; use query_project_memory for prior "
+        "durable project decisions. "
+        "never generate client-side Python, shell parsers, or scripts to read, filter, "
+        "summarize, or inspect project data. "
         "For document lifecycle work, use save_document_as, open_document, or "
         "activate_document. open_document both opens and activates the requested "
         "FCStd. When the bridge is healthy, never instruct the engineer to open "
@@ -36,6 +43,13 @@ server = MCPServer(
         "or geometry that belongs in the live FreeCAD document. "
         "Never bypass W.A.L.T.E.R. with client-side file, shell, Python, or FreeCAD "
         "reads: those external actions are not observable in the MCP audit log. "
+        "The AI must not generate code for data inspection; if no read-only MCP tool "
+        "can express a required query, stop and report the missing W.A.L.T.E.R. "
+        "capability instead of executing generated code. "
+        "For photo-to-part work, use oscar-mcp for image ingest, calibration, "
+        "feature extraction, engineer-confirmed context, and CAD-photo comparison; "
+        "use W.A.L.T.E.R. attach_reference_image and persistent capture_viewport "
+        "only for the native FreeCAD handoff. "
         "If the bridge is unavailable or the document is in edit mode, stop and tell "
         "the engineer to start the W.A.L.T.E.R. bridge or finish the FreeCAD task panel."
     ),
@@ -301,10 +315,115 @@ def get_mcp_audit_summary(
     return audit_log.summary(limit=limit)
 
 
+@server.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    )
+)
+def query_mcp_audit(
+    event_types: Annotated[
+        list[
+            Literal[
+                "mcp_request",
+                "mcp_tool_call",
+                "mcp_resource_read",
+                "bridge_call",
+            ]
+        ],
+        Field(min_length=1, max_length=4),
+    ] | None = None,
+    tool_names: Annotated[
+        list[Annotated[str, Field(min_length=1)]],
+        Field(min_length=1, max_length=100),
+    ] | None = None,
+    methods: Annotated[
+        list[Annotated[str, Field(min_length=1)]],
+        Field(min_length=1, max_length=100),
+    ] | None = None,
+    statuses: Annotated[
+        list[Literal["ok", "error"]],
+        Field(min_length=1, max_length=2),
+    ] | None = None,
+    trace_id: Annotated[str | None, Field(min_length=1)] = None,
+    contains: Annotated[str | None, Field(min_length=1)] = None,
+    since: Annotated[str | None, Field(min_length=1)] = None,
+    until: Annotated[str | None, Field(min_length=1)] = None,
+    offset: Annotated[int, Field(ge=0)] = 0,
+    limit: Annotated[int, Field(ge=1, le=200)] = 50,
+) -> dict[str, Any]:
+    """Query sanitized local MCP/bridge audit events without running parsers."""
+    return audit_log.query(
+        event_types=event_types,
+        tool_names=tool_names,
+        methods=methods,
+        statuses=statuses,
+        trace_id=trace_id,
+        contains=contains,
+        since=since,
+        until=until,
+        offset=offset,
+        limit=limit,
+    )
+
+
+@server.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    )
+)
+def get_mcp_result(
+    result_id: Annotated[str | None, Field(min_length=1)] = None,
+    trace_id: Annotated[str | None, Field(min_length=1)] = None,
+    bridge_request_id: Annotated[int | None, Field(ge=1)] = None,
+) -> dict[str, Any]:
+    """Retrieve one bounded sanitized structured MCP bridge result."""
+    return audit_log.get_result(
+        result_id=result_id,
+        trace_id=trace_id,
+        bridge_request_id=bridge_request_id,
+    )
+
+
 @server.tool()
 def get_project_memory() -> dict[str, Any]:
     """Read durable engineering memory from this project's .walter folder."""
     return project_memory.read()
+
+
+@server.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    )
+)
+def query_project_memory(
+    categories: Annotated[
+        list[Literal["constraint", "decision", "note", "preference", "workflow"]],
+        Field(min_length=1, max_length=5),
+    ] | None = None,
+    contains: Annotated[str | None, Field(min_length=1)] = None,
+    since: Annotated[str | None, Field(min_length=1)] = None,
+    until: Annotated[str | None, Field(min_length=1)] = None,
+    offset: Annotated[int, Field(ge=0)] = 0,
+    limit: Annotated[int, Field(ge=1, le=200)] = 50,
+) -> dict[str, Any]:
+    """Query bounded durable project-memory entries by category and text."""
+    return project_memory.query(
+        categories=categories,
+        contains=contains,
+        since=since,
+        until=until,
+        offset=offset,
+        limit=limit,
+    )
 
 
 @server.tool()
@@ -333,11 +452,124 @@ def inspect_document(
     doc_name: str | None = None,
     depth: Annotated[int, Field(ge=0, le=20)] = 2,
     filter: str | None = None,
+    offset: Annotated[int, Field(ge=0)] = 0,
+    limit: Annotated[int, Field(ge=1, le=500)] = 200,
 ) -> dict[str, Any]:
     """Inspect the live FreeCAD DAG, parameter sets, and monotonic state_revision."""
     return client.call(
         "inspect_document",
-        _params(doc_name=doc_name, depth=depth, filter=filter),
+        _params(
+            doc_name=doc_name,
+            depth=depth,
+            filter=filter,
+            offset=offset,
+            limit=limit,
+        ),
+    )
+
+
+@server.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    )
+)
+def query_document(
+    object_names: Annotated[
+        list[Annotated[str, Field(min_length=1)]],
+        Field(min_length=1, max_length=200),
+    ] | None = None,
+    type_ids: Annotated[
+        list[Annotated[str, Field(min_length=1)]],
+        Field(min_length=1, max_length=50),
+    ] | None = None,
+    name_contains: Annotated[str | None, Field(min_length=1)] = None,
+    fields: Annotated[
+        list[
+            Literal[
+                "identity",
+                "properties",
+                "expressions",
+                "shape",
+                "sketch",
+            ]
+        ],
+        Field(min_length=1, max_length=5),
+    ] | None = None,
+    property_names: Annotated[
+        list[Annotated[str, Field(min_length=1)]],
+        Field(min_length=1, max_length=100),
+    ] | None = None,
+    offset: Annotated[int, Field(ge=0)] = 0,
+    limit: Annotated[int, Field(ge=1, le=200)] = 50,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Query bounded live DAG data and semantic engineering fields read-only."""
+    return client.call(
+        "query_document",
+        _params(
+            doc_name=doc_name,
+            object_names=object_names,
+            type_ids=type_ids,
+            name_contains=name_contains,
+            fields=fields,
+            property_names=property_names,
+            offset=offset,
+            limit=limit,
+        ),
+    )
+
+
+@server.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    )
+)
+def query_sub_elements(
+    object_name: Annotated[str, Field(min_length=1)],
+    sub_element_types: Annotated[
+        list[Literal["face", "edge", "vertex"]],
+        Field(min_length=1, max_length=3),
+    ] | None = None,
+    geometry_types: Annotated[
+        list[Literal["plane", "cylinder", "line", "circle", "other"]],
+        Field(min_length=1, max_length=5),
+    ] | None = None,
+    min_area: Annotated[float | None, Field(ge=0, allow_inf_nan=False)] = None,
+    max_area: Annotated[float | None, Field(ge=0, allow_inf_nan=False)] = None,
+    min_length: Annotated[float | None, Field(ge=0, allow_inf_nan=False)] = None,
+    max_length: Annotated[float | None, Field(ge=0, allow_inf_nan=False)] = None,
+    normal_direction: Vector3Input | None = None,
+    min_normal_alignment: Annotated[
+        float | None,
+        Field(ge=-1, le=1, allow_inf_nan=False),
+    ] = None,
+    offset: Annotated[int, Field(ge=0)] = 0,
+    limit: Annotated[int, Field(ge=1, le=500)] = 100,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Query bounded Face, Edge, and Vertex topology for native model references."""
+    return client.call(
+        "query_sub_elements",
+        _params(
+            doc_name=doc_name,
+            object_name=object_name,
+            sub_element_types=sub_element_types,
+            geometry_types=geometry_types,
+            min_area=min_area,
+            max_area=max_area,
+            min_length=min_length,
+            max_length=max_length,
+            normal_direction=normal_direction,
+            min_normal_alignment=min_normal_alignment,
+            offset=offset,
+            limit=limit,
+        ),
     )
 
 
@@ -643,16 +875,23 @@ def capture_viewport(
     display_mode: str = "rendered",
     clip_plane: ClipPlaneInput | None = None,
     resolution: list[int] | None = None,
+    output_dir: str | None = None,
+    overwrite: bool = False,
+    frame_object_name: Annotated[str | None, Field(min_length=1)] = None,
 ) -> list[Any]:
     """Capture native FreeCAD views, optionally clipped, without moving the final camera."""
+    method = "capture_viewport_asset" if output_dir is not None else "capture_viewport"
     result = client.call(
-        "capture_viewport",
+        method,
         _params(
             doc_name=doc_name,
             views=views if views is not None else ["iso"],
             display_mode=display_mode,
             clip_plane=clip_plane,
             resolution=resolution if resolution is not None else [1024, 768],
+            output_dir=output_dir,
+            overwrite=overwrite if output_dir is not None else None,
+            frame_object_name=frame_object_name,
         ),
     )
     images = result.pop("images")
@@ -663,6 +902,7 @@ def capture_viewport(
     content.extend(
         Image(data=base64.b64decode(image["data_base64"]), format="png")
         for image in images
+        if "data_base64" in image
     )
     return content
 
@@ -732,6 +972,40 @@ def create_body(
             body_name=body_name,
             label=label,
             doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def attach_reference_image(
+    image_path: Annotated[str, Field(min_length=1)],
+    plane: Literal["XY", "XZ", "YZ"],
+    width_mm: Annotated[float, Field(gt=0, allow_inf_nan=False)],
+    height_mm: Annotated[float, Field(gt=0, allow_inf_nan=False)],
+    origin_offset_mm: Vector3Input,
+    expected_revision: Annotated[int, Field(ge=0)],
+    transparency: Annotated[
+        float,
+        Field(ge=0, le=100, allow_inf_nan=False),
+    ] = 50.0,
+    object_name: Annotated[str, Field(min_length=1)] = "OscarReferenceImage",
+    label: Annotated[str, Field(min_length=1)] = "O.S.C.A.R. Reference Image",
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Attach a calibrated OSCAR raster as a native reference ImagePlane."""
+    return client.call(
+        "attach_reference_image",
+        _params(
+            doc_name=doc_name,
+            image_path=image_path,
+            plane=plane,
+            width_mm=width_mm,
+            height_mm=height_mm,
+            origin_offset_mm=origin_offset_mm,
+            transparency=transparency,
+            expected_revision=expected_revision,
+            object_name=object_name,
+            label=label,
         ),
     )
 
@@ -1230,7 +1504,7 @@ def execute_freecad_python(
     expected_revision: Annotated[int, Field(ge=0)],
     doc_name: str | None = None,
 ) -> dict[str, Any]:
-    """Run restricted Python for a missing native primitive inside one atomic transaction."""
+    """Run engineer-supplied restricted Python; AI agents must not generate it."""
     return client.call(
         "execute_freecad_python",
         _params(
@@ -1301,7 +1575,58 @@ def run_reusable_tool(
     )
 
 
+_READ_ONLY_TOOL_NAMES = {
+    "bridge_hello",
+    "get_request_status",
+    "get_mcp_audit_summary",
+    "query_mcp_audit",
+    "get_mcp_result",
+    "get_project_memory",
+    "query_project_memory",
+    "get_workbench_capabilities",
+    "get_fem_capabilities",
+    "inspect_document",
+    "query_document",
+    "query_sub_elements",
+    "audit_geometry",
+    "audit_dfm",
+    "get_selection",
+    "search_reusable_tools",
+}
+_EXTERNAL_SIDE_EFFECT_TOOL_NAMES = {
+    "open_document",
+    "activate_document",
+    "save_document_as",
+    "append_project_memory",
+    "export_manufacturing",
+    "export_semantic_snapshot",
+    "capture_viewport",
+}
+_IDEMPOTENT_TOOL_NAMES = _READ_ONLY_TOOL_NAMES | {
+    "activate_document",
+    "export_semantic_snapshot",
+}
+_POTENTIALLY_DESTRUCTIVE_TOOL_NAMES = {
+    "save_document_as",
+    "append_project_memory",
+    "export_manufacturing",
+    "export_semantic_snapshot",
+    "resize_box",
+    "cleanup_model_tree",
+    "set_parameter",
+    "execute_freecad_python",
+    "run_fem_analysis",
+    "run_reusable_tool",
+    "capture_viewport",
+}
+
 for registered_tool in server._tool_manager._tools.values():
+    registered_tool.annotations = ToolAnnotations(
+        read_only_hint=registered_tool.name in _READ_ONLY_TOOL_NAMES,
+        destructive_hint=registered_tool.name in _POTENTIALLY_DESTRUCTIVE_TOOL_NAMES,
+        idempotent_hint=registered_tool.name in _IDEMPOTENT_TOOL_NAMES,
+        open_world_hint=registered_tool.name in _EXTERNAL_SIDE_EFFECT_TOOL_NAMES,
+    )
     registered_tool.fn_metadata.arg_model.model_config = ConfigDict(
         extra="forbid",
         arbitrary_types_allowed=True,

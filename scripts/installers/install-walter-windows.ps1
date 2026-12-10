@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$BundlePath = "",
-    [string]$BundleUrl = "https://github.com/ee-kapranov/walter-cad-assistant/releases/download/v0.1.0/walter-cad-assistant-bundle.zip",
+    [string]$BundleUrl = "https://github.com/ee-kapranov/walter-cad-assistant/releases/download/v0.2.0/walter-cad-assistant-bundle.zip",
     [string]$BundleSha256 = ""
 )
 
