@@ -176,6 +176,19 @@ with the exact `pyproject.toml` version:
 python3 scripts/build_release_bundle.py
 ```
 
+To bump W.A.L.T.E.R. and the sibling `oscar-cad-vision` independently using
+only local Python:
+
+```bash
+python3 scripts/bump_versions.py --walter-bump minor --oscar-bump patch
+python3 scripts/bump_versions.py --walter-set 1.2.3 --oscar-set 0.8.0
+python3 scripts/bump_versions.py --from-changes
+```
+
+Every bump also creates or updates a repository-local `CHANGELOG.md` entry for
+the target version. Entries are grouped from local Conventional Commits and
+current uncommitted file changes; repeat bump runs do not duplicate the entry.
+
 ### 4. Start the bridge in FreeCAD
 
 1. Open FreeCAD.

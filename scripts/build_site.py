@@ -12,7 +12,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import tomllib
+
 ROOT = Path(__file__).resolve().parents[1]
+PYPROJECT_PATH = ROOT / "pyproject.toml"
 MCP_SERVER_PATH = ROOT / "walter_mcp" / "server.py"
 REGISTRY_PATH = ROOT / "walter_tools" / "registry.json"
 ADR_README_PATH = ROOT / "docs" / "adr" / "README.md"
@@ -25,6 +28,7 @@ OUTPUT_JS_PATH = ROOT / "docs" / "assets" / "js" / "site-data.js"
 MCP_CATEGORY_MAP: dict[str, str] = {
     # Modeling
     "create_body": "Modeling",
+    "attach_reference_image": "Modeling",
     "create_box": "Modeling",
     "resize_box": "Modeling",
     "create_varset": "Modeling",
@@ -41,18 +45,23 @@ MCP_CATEGORY_MAP: dict[str, str] = {
     # Inspection & Lifecycle
     "bridge_hello": "Inspection & Lifecycle",
     "inspect_document": "Inspection & Lifecycle",
+    "query_document": "Inspection & Lifecycle",
     "get_selection": "Inspection & Lifecycle",
     "capture_viewport": "Inspection & Lifecycle",
     "get_workbench_capabilities": "Inspection & Lifecycle",
     "get_fem_capabilities": "Inspection & Lifecycle",
     "get_request_status": "Inspection & Lifecycle",
     "get_mcp_audit_summary": "Inspection & Lifecycle",
+    "get_mcp_result": "Inspection & Lifecycle",
+    "query_mcp_audit": "Inspection & Lifecycle",
     "get_project_memory": "Inspection & Lifecycle",
+    "query_project_memory": "Inspection & Lifecycle",
     "append_project_memory": "Inspection & Lifecycle",
     "save_document_as": "Inspection & Lifecycle",
     "open_document": "Inspection & Lifecycle",
     "activate_document": "Inspection & Lifecycle",
     "cleanup_model_tree": "Inspection & Lifecycle",
+    "query_sub_elements": "Inspection & Lifecycle",
     # Audit & DFM
     "audit_geometry": "Audit & DFM",
     "audit_dfm": "Audit & DFM",
@@ -265,6 +274,9 @@ def build_site_data() -> dict[str, Any]:
     reusable_tools = extract_reusable_tools()
     adrs = extract_adrs()
     verification = extract_verification_metrics()
+    with PYPROJECT_PATH.open("rb") as stream:
+        project = tomllib.load(stream)["project"]
+    protocol_version = project["version"]
 
     mcp_categories: dict[str, int] = {}
     for tool in mcp_tools:
@@ -275,7 +287,7 @@ def build_site_data() -> dict[str, Any]:
         "project": {
             "name": "W.A.L.T.E.R.",
             "full_name": "Workbench Assistant for Live Topology, Engineering & Review",
-            "protocol_version": "0.1.0",
+            "protocol_version": protocol_version,
             "bridge_host": "127.0.0.1",
             "bridge_port": verification["bridge_port"],
             "freecad_version": verification["freecad_version"],
