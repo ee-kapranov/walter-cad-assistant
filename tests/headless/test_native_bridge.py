@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import struct
+import zlib
 from pathlib import Path
 
 import FreeCAD as App
@@ -62,6 +64,39 @@ def test_native_box_and_revision_round_trip(bridge, document) -> None:
     assert inspected["state_revision"] == 2
     assert any(obj["Name"] == "Box" for obj in inspected["objects"])
 
+    queried = bridge.execute(
+        "query_document",
+        {
+            "object_names": ["Box"],
+            "fields": ["identity", "properties", "shape"],
+            "property_names": ["Length"],
+            "limit": 1,
+        },
+    )
+    assert queried["document"]["state_revision"] == 2
+    assert queried["total_count"] == 1
+    assert queried["objects"][0]["properties"]["Length"] == {
+        "value": 25.0,
+        "unit": "mm",
+    }
+    assert queried["objects"][0]["shape"]["volume"] == pytest.approx(1250.0)
+
+    top_faces = bridge.execute(
+        "query_sub_elements",
+        {
+            "object_name": "Box",
+            "sub_element_types": ["face"],
+            "geometry_types": ["plane"],
+            "normal_direction": [0, 0, 1],
+            "min_normal_alignment": 0.999,
+            "limit": 10,
+        },
+    )
+    assert top_faces["total_count"] == 1
+    assert top_faces["sub_elements"][0]["sub_element"] == "Face6"
+    assert top_faces["sub_elements"][0]["area"] == pytest.approx(250.0)
+    assert top_faces["sub_elements"][0]["normal_alignment"] == pytest.approx(1.0)
+
 
 def test_revision_guard_preserves_human_edit(bridge, document) -> None:
     bridge.execute("create_box", {"expected_revision": 0})
@@ -77,6 +112,73 @@ def test_revision_guard_preserves_human_edit(bridge, document) -> None:
     assert exc_info.value.error_code == "REVISION_MISMATCH"
     assert document.getObject("HumanBody") is human
     assert document.Box.Length.Value == pytest.approx(10)
+
+
+def test_attach_reference_image_is_revision_safe(
+    bridge,
+    document,
+    tmp_path: Path,
+) -> None:
+    image_path = tmp_path / "rectified.png"
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + kind
+            + data
+            + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+        )
+
+    image_path.write_bytes(
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(b"\x00\x00\x00\x00\xff"))
+        + chunk(b"IEND", b"")
+    )
+
+    attached = bridge.execute(
+        "attach_reference_image",
+        {
+            "expected_revision": 0,
+            "image_path": str(image_path),
+            "plane": "XY",
+            "width_mm": 210,
+            "height_mm": 297,
+            "origin_offset_mm": [10, 20, 30],
+            "transparency": 60,
+        },
+    )
+
+    image = document.getObject("OscarReferenceImage")
+    assert image.TypeId == "Image::ImagePlane"
+    assert Path(image.ImageFile).name == image_path.name
+    assert image.XSize.Value == pytest.approx(210)
+    assert image.YSize.Value == pytest.approx(297)
+    assert [image.Placement.Base.x, image.Placement.Base.y, image.Placement.Base.z] == [
+        115,
+        168.5,
+        30,
+    ]
+    assert attached["pixel_dimensions"] == [1, 1]
+    assert attached["placement_origin_mm"] == [115.0, 168.5, 30.0]
+    assert attached["state_revision"] == 1
+
+    image_path.write_bytes(
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+    )
+    with pytest.raises(WalterRpcError, match="could not be decoded"):
+        bridge.execute(
+            "attach_reference_image",
+            {
+                "expected_revision": 1,
+                "image_path": str(image_path),
+                "plane": "XY",
+                "width_mm": 210,
+                "height_mm": 297,
+                "origin_offset_mm": [0, 0, 0],
+                "object_name": "BrokenReference",
+            },
+        )
+    assert document.getObject("BrokenReference") is None
 
 
 def test_save_as_and_open_live_document(

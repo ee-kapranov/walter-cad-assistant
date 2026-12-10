@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from walter_bridge import __version__ as bridge_version
 from walter_bridge.dispatcher import BridgeDispatcher
 from walter_bridge.inspector import object_summary
 from walter_bridge.protocol import WalterRpcError
@@ -206,7 +207,7 @@ def test_queued_calls_wait_for_main_thread_drain() -> None:
 
     assert not future.done()
     assert bridge.drain() == 1
-    assert future.result()["bridge_version"] == "0.1.0"
+    assert future.result()["bridge_version"] == bridge_version
 
 
 def test_expired_write_is_dropped_before_transaction() -> None:
@@ -469,6 +470,103 @@ def test_inspection_depth_bounds_parent_and_child_traversal() -> None:
     assert by_name_shallow["Root"]["Children"] == ["Middle"]
     assert by_name_deep["Root"]["Children"] == ["Middle", "Leaf"]
     assert object_summary(leaf)["Parents"] == ["Middle"]
+
+
+def test_query_document_filters_fields_and_paginates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bridge, document, _gui = dispatcher()
+    document.addObject("PartDesign::Body", "MainPivotHousing")
+    monkeypatch.setattr(
+        "walter_bridge.snapshot.semantic_object",
+        lambda obj, **_kwargs: {
+            "Name": obj.Name,
+            "Label": "Rover Params",
+            "TypeId": obj.TypeId,
+            "Parents": [],
+            "Children": ["MainPivotHousing"],
+            "properties": {
+                "wheelbase": 420.0,
+                "Material": "PETG",
+            },
+            "expressions": [
+                {
+                    "property": "wheelbase",
+                    "expression": "420 mm",
+                }
+            ],
+        },
+    )
+    params = document.getObject("MainPivotHousing")
+    params.Name = "RoverParams"
+    params.Label = "Rover Params"
+    params.TypeId = "App::VarSet"
+
+    result = bridge.execute(
+        "query_document",
+        {
+            "type_ids": ["App::VarSet"],
+            "name_contains": "Rover",
+            "fields": ["identity", "properties", "expressions"],
+            "property_names": ["wheelbase"],
+            "offset": 0,
+            "limit": 1,
+        },
+    )
+
+    assert result["document"]["state_revision"] == 1
+    assert result["total_count"] == 1
+    assert result["returned_count"] == 1
+    assert result["objects"] == [
+        {
+            "Name": "RoverParams",
+            "Label": "Rover Params",
+            "TypeId": "App::VarSet",
+            "Parents": [],
+            "Children": ["MainPivotHousing"],
+            "properties": {"wheelbase": 420.0},
+            "expressions": [
+                {
+                    "property": "wheelbase",
+                    "expression": "420 mm",
+                }
+            ],
+        }
+    ]
+
+
+def test_query_sub_elements_rejects_invalid_topology_filters() -> None:
+    bridge, _document, _gui = dispatcher()
+
+    with pytest.raises(WalterRpcError, match="object_name"):
+        bridge.execute("query_sub_elements", {})
+    with pytest.raises(WalterRpcError, match="normal_direction"):
+        bridge.execute(
+            "query_sub_elements",
+            {
+                "object_name": "Body",
+                "min_normal_alignment": 0.5,
+            },
+        )
+
+
+@pytest.mark.parametrize(
+    ("params", "message"),
+    [
+        ({"limit": 0}, "limit"),
+        ({"offset": -1}, "offset"),
+        ({"fields": ["generated_code"]}, "unsupported"),
+        ({"property_names": []}, "property_names"),
+    ],
+)
+def test_query_document_rejects_unbounded_or_unsupported_requests(
+    params: dict[str, Any],
+    message: str,
+) -> None:
+    bridge, _document, _gui = dispatcher()
+
+    with pytest.raises(WalterRpcError, match=message):
+        bridge.execute("query_document", params)
 
 
 def test_busy_editor_prevents_transaction() -> None:

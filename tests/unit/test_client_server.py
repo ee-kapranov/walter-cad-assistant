@@ -18,12 +18,14 @@ from walter_mcp.audit import AuditMiddleware, McpAuditLog
 from walter_mcp.client import WalterClient, WalterClientError
 from walter_mcp.server import ClipPlaneInput
 from walter_mcp.server import activate_document as activate_document_tool
+from walter_mcp.server import attach_reference_image as attach_reference_image_tool
 from walter_mcp.server import audit_dfm as audit_dfm_tool
 from walter_mcp.server import capture_viewport as capture_viewport_tool
 from walter_mcp.server import create_techdraw_page as create_techdraw_page_tool
 from walter_mcp.server import export_manufacturing as export_manufacturing_tool
 from walter_mcp.server import export_semantic_snapshot as export_semantic_snapshot_tool
 from walter_mcp.server import open_document as open_document_tool
+from walter_mcp.server import query_document as query_document_tool
 from walter_mcp.server import run_fem_analysis as run_fem_analysis_tool
 from walter_mcp.server import save_document_as as save_document_as_tool
 from walter_mcp.server import server as mcp_server
@@ -287,6 +289,90 @@ def test_audit_middleware_distinguishes_tool_and_resource_reads(
     assert summary["recent"][0]["trace_id"] != summary["recent"][2]["trace_id"]
 
 
+def test_audit_query_filters_sanitized_events_and_paginates(tmp_path: Path) -> None:
+    audit = McpAuditLog(tmp_path / "audit.jsonl")
+    audit.record(
+        "mcp_tool_call",
+        status="ok",
+        tool_name="query_document",
+        arguments={"name_contains": "Rover", "fields": ["properties"]},
+    )
+    audit.record(
+        "bridge_call",
+        status="ok",
+        method="query_document",
+        params={"doc_name": "Rover"},
+    )
+    audit.record(
+        "mcp_tool_call",
+        status="error",
+        tool_name="execute_freecad_python",
+        arguments={"code": "forbidden code", "reason": "inspect"},
+    )
+
+    result = audit.query(
+        tool_names=["query_document"],
+        statuses=["ok"],
+        contains="rover",
+        offset=0,
+        limit=1,
+    )
+
+    assert result["total_count"] == 1
+    assert result["returned_count"] == 1
+    assert result["events"][0]["tool_name"] == "query_document"
+    assert "forbidden code" not in json.dumps(result)
+
+    bridge_events = audit.query(methods=["query_document"])
+    assert bridge_events["total_count"] == 1
+    assert bridge_events["events"][0]["method"] == "query_document"
+
+
+def test_audit_query_rejects_invalid_bounds_and_time_range(tmp_path: Path) -> None:
+    audit = McpAuditLog(tmp_path / "audit.jsonl")
+
+    with pytest.raises(ValueError, match="limit"):
+        audit.query(limit=201)
+    with pytest.raises(ValueError, match="since"):
+        audit.query(
+            since="2026-12-10T12:00:00Z",
+            until="2026-12-10T11:00:00Z",
+        )
+
+
+def test_audit_result_store_retrieves_bounded_structured_result(
+    tmp_path: Path,
+) -> None:
+    audit = McpAuditLog(tmp_path / "audit.jsonl")
+    result_id = audit.store_result(
+        method="audit_dfm",
+        bridge_request_id=42,
+        result={
+            "violations": [
+                {
+                    "code": "MIN_WALL_THICKNESS",
+                    "object_name": "PayloadCradle",
+                    "measured": 0.65,
+                }
+            ],
+            "secret": "not-for-storage",
+            "password": "not-for-storage",
+        },
+    )
+
+    retrieved = audit.get_result(result_id=result_id)
+
+    assert result_id is not None
+    assert retrieved["found"] is True
+    assert retrieved["record"]["bridge_request_id"] == 42
+    assert retrieved["record"]["result"]["violations"][0]["measured"] == 0.65
+    assert retrieved["record"]["result"]["secret"] == "<redacted>"
+    assert retrieved["record"]["result"]["password"] == "<redacted>"
+    assert audit.get_result(bridge_request_id=999)["found"] is False
+    with pytest.raises(ValueError, match="exactly one"):
+        audit.get_result(result_id=result_id, bridge_request_id=42)
+
+
 def test_client_reconnects_once_after_connection_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     client = WalterClient()
     attempts = 0
@@ -451,11 +537,16 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "save_document_as",
         "get_request_status",
         "get_mcp_audit_summary",
+        "query_mcp_audit",
+        "get_mcp_result",
         "get_project_memory",
+        "query_project_memory",
         "append_project_memory",
         "get_workbench_capabilities",
         "get_fem_capabilities",
         "inspect_document",
+        "query_document",
+        "query_sub_elements",
         "audit_geometry",
         "audit_dfm",
         "export_manufacturing",
@@ -468,6 +559,7 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "resize_box",
         "cleanup_model_tree",
         "create_body",
+        "attach_reference_image",
         "create_varset",
         "set_parameter",
         "create_sketch",
@@ -502,6 +594,32 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert tools["open_document"].input_schema["required"] == ["file_path"]
     assert tools["activate_document"].input_schema["required"] == ["doc_name"]
     assert all(tool.input_schema["additionalProperties"] is False for tool in tools.values())
+    assert tools["query_document"].annotations.read_only_hint is True
+    assert tools["query_document"].input_schema["properties"]["limit"]["maximum"] == 200
+    assert tools["query_document"].input_schema["properties"]["fields"]["anyOf"][0] == {
+        "items": {
+            "enum": ["identity", "properties", "expressions", "shape", "sketch"],
+            "type": "string",
+        },
+        "maxItems": 5,
+        "minItems": 1,
+        "type": "array",
+    }
+    assert tools["query_mcp_audit"].annotations.read_only_hint is True
+    assert tools["query_mcp_audit"].input_schema["properties"]["limit"]["maximum"] == 200
+    assert tools["query_sub_elements"].annotations.read_only_hint is True
+    assert tools["query_sub_elements"].input_schema["properties"]["limit"]["maximum"] == 500
+    assert tools["get_mcp_result"].annotations.read_only_hint is True
+    assert tools["query_project_memory"].annotations.read_only_hint is True
+    assert tools["attach_reference_image"].annotations.read_only_hint is False
+    assert tools["attach_reference_image"].annotations.destructive_hint is False
+    assert tools["capture_viewport"].annotations.read_only_hint is False
+    assert tools["capture_viewport"].annotations.open_world_hint is True
+    assert tools["export_manufacturing"].annotations.read_only_hint is False
+    assert tools["export_manufacturing"].annotations.open_world_hint is True
+    assert tools["cleanup_model_tree"].annotations.read_only_hint is False
+    assert tools["cleanup_model_tree"].annotations.destructive_hint is True
+    assert tools["append_project_memory"].annotations.open_world_hint is True
     assert tools["audit_geometry"].input_schema["required"] == ["object_names"]
     assert tools["audit_geometry"].input_schema["properties"]["object_names"][
         "minItems"
@@ -539,10 +657,10 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     }
     snapshot_annotations = tools["export_semantic_snapshot"].annotations
     assert snapshot_annotations is not None
-    assert snapshot_annotations.read_only_hint is True
-    assert snapshot_annotations.destructive_hint is False
+    assert snapshot_annotations.read_only_hint is False
+    assert snapshot_annotations.destructive_hint is True
     assert snapshot_annotations.idempotent_hint is True
-    assert snapshot_annotations.open_world_hint is False
+    assert snapshot_annotations.open_world_hint is True
     assert tools["create_techdraw_page"].input_schema["required"] == [
         "object_names",
         "expected_revision",
@@ -753,6 +871,44 @@ def test_mcp_viewport_forwards_clip_plane(monkeypatch: pytest.MonkeyPatch) -> No
     }
 
 
+def test_mcp_viewport_persists_oscar_asset(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+    response = {
+        "doc_name": "Document",
+        "display_mode": "wireframe",
+        "images": [
+            {
+                "view": "top",
+                "mime_type": "image/png",
+                "width": 2100,
+                "height": 2970,
+                "output_path": "/tmp/Document-wireframe-top.png",
+                "sha256": "digest",
+            }
+        ],
+    }
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda method, params: calls.append((method, params)) or response,
+    )
+
+    content = capture_viewport_tool(
+        views=["top"],
+        display_mode="wireframe",
+        resolution=[2100, 2970],
+        output_dir="/tmp",
+        overwrite=True,
+        frame_object_name="OscarReferenceImage",
+    )
+
+    assert calls[0][0] == "capture_viewport_asset"
+    assert calls[0][1]["output_dir"] == "/tmp"
+    assert calls[0][1]["overwrite"] is True
+    assert calls[0][1]["frame_object_name"] == "OscarReferenceImage"
+    assert content[0]["images"][0]["output_path"].endswith("top.png")
+    assert len(content) == 1
+
+
 def test_mcp_export_forwards_strict_options(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
     monkeypatch.setattr(
@@ -811,9 +967,30 @@ def test_mcp_documentation_tools_forward_strict_options(
         scale=0.5,
         doc_name="Document",
     )
+    attached = attach_reference_image_tool(
+        "/tmp/rectified.png",
+        "XY",
+        210.0,
+        297.0,
+        (0.0, 0.0, 0.0),
+        12,
+        transparency=60.0,
+        object_name="PhotoReference",
+        doc_name="Document",
+    )
+    query = query_document_tool(
+        object_names=["RoverParams"],
+        fields=["properties", "expressions"],
+        property_names=["wheelbase"],
+        offset=2,
+        limit=5,
+        doc_name="Document",
+    )
 
     assert snapshot == {"ok": True}
     assert drawing == {"ok": True}
+    assert query == {"ok": True}
+    assert attached == {"ok": True}
     assert calls == [
         (
             "export_semantic_snapshot",
@@ -833,6 +1010,32 @@ def test_mcp_documentation_tools_forward_strict_options(
                 "page_label": "WALTER Drawing",
                 "projection_standard": "third_angle",
                 "scale": 0.5,
+            },
+        ),
+        (
+            "attach_reference_image",
+            {
+                "doc_name": "Document",
+                "image_path": "/tmp/rectified.png",
+                "plane": "XY",
+                "width_mm": 210.0,
+                "height_mm": 297.0,
+                "origin_offset_mm": (0.0, 0.0, 0.0),
+                "transparency": 60.0,
+                "expected_revision": 12,
+                "object_name": "PhotoReference",
+                "label": "O.S.C.A.R. Reference Image",
+            },
+        ),
+        (
+            "query_document",
+            {
+                "doc_name": "Document",
+                "object_names": ["RoverParams"],
+                "fields": ["properties", "expressions"],
+                "property_names": ["wheelbase"],
+                "offset": 2,
+                "limit": 5,
             },
         ),
     ]

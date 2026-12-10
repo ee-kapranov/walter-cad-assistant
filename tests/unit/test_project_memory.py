@@ -7,17 +7,19 @@ import pytest
 from walter_mcp.project_memory import ProjectMemoryError, ProjectMemoryStore
 
 
-def test_project_memory_initializes_on_read_and_appends_transferable_markdown(
+def test_project_memory_reads_non_mutatingly_and_appends_transferable_markdown(
     tmp_path: Path,
 ) -> None:
     store = ProjectMemoryStore(tmp_path)
 
     initial = store.read()
-    assert initial["exists"] is True
+    assert initial["exists"] is False
     assert initial["path"] == str(tmp_path / ".walter" / "project-memory.md")
     assert initial["entry_count"] == 0
-    assert initial["content"].startswith("# W.A.L.T.E.R. Project Memory")
-    assert store.path.is_file()
+    assert initial["content"] == ""
+    assert not store.path.exists()
+    assert store.query()["exists"] is False
+    assert not tmp_path.joinpath(".walter").exists()
 
     first = store.append("decision", "Use 6061 aluminum and M4 fasteners.")
     store.append("constraint", "Keep the enclosure height below 30 mm.")
@@ -65,7 +67,7 @@ def test_project_memory_enforces_size_limit(tmp_path: Path) -> None:
     with pytest.raises(ProjectMemoryError, match="safety limit"):
         store.append("note", "x" * 200)
 
-    assert store.path.exists()
+    assert not store.path.exists()
 
 
 def test_project_memory_rejects_symlink_file(tmp_path: Path) -> None:
@@ -78,3 +80,25 @@ def test_project_memory_rejects_symlink_file(tmp_path: Path) -> None:
     store = ProjectMemoryStore(tmp_path)
     with pytest.raises(ProjectMemoryError, match="must not be a symlink"):
         store.read()
+
+
+def test_project_memory_query_filters_and_paginates_entries(tmp_path: Path) -> None:
+    store = ProjectMemoryStore(tmp_path)
+    store.append("decision", "Use PETG for the rover payload cradle.")
+    store.append("constraint", "Maintain 1.2 mm minimum walls.")
+    store.append("decision", "Use M3 screws for the shell.")
+
+    result = store.query(
+        categories=["decision"],
+        contains="M3",
+        offset=0,
+        limit=10,
+    )
+
+    assert result["total_count"] == 1
+    assert result["returned_count"] == 1
+    assert result["entries"][0]["category"] == "decision"
+    assert result["entries"][0]["content"] == "Use M3 screws for the shell."
+
+    with pytest.raises(ProjectMemoryError, match="limit"):
+        store.query(limit=0)
