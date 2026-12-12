@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import os
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Image, MCPServer
@@ -12,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from walter_mcp.audit import AuditMiddleware, audit_log
 from walter_mcp.client import WalterClient
 from walter_mcp.project_memory import ProjectMemoryStore
+from walter_mcp.toolsets import resolve_toolsets
 
 server = MCPServer(
     "W.A.L.T.E.R.",
@@ -399,6 +401,14 @@ def get_mcp_result(
 def get_project_memory() -> dict[str, Any]:
     """Read durable engineering memory from this project's .walter folder."""
     return project_memory.read()
+
+
+@server.tool()
+def list_toolsets() -> dict[str, Any]:
+    """List available MCP toolsets and their exact tool memberships."""
+    from walter_mcp.toolsets import toolset_membership
+
+    return {"toolsets": toolset_membership()}
 
 
 @server.tool(
@@ -1623,6 +1633,7 @@ _READ_ONLY_TOOL_NAMES = {
     "audit_dfm",
     "get_selection",
     "search_reusable_tools",
+    "list_toolsets",
 }
 _EXTERNAL_SIDE_EFFECT_TOOL_NAMES = {
     "open_document",
@@ -1667,7 +1678,23 @@ for registered_tool in server._tool_manager._tools.values():
     registered_tool.parameters["additionalProperties"] = False
 
 
-def main() -> None:
+def configure_toolsets(toolsets: str | None = None) -> set[str]:
+    """Remove tools outside the requested profiles."""
+    raw = toolsets if toolsets is not None else os.environ.get("WALTER_TOOLSETS")
+    selected = resolve_toolsets("all" if raw is None else raw)
+    for name in list(server._tool_manager._tools):
+        if name not in selected:
+            server.remove_tool(name)
+    return selected
+
+
+# Apply environment filtering once on module import for stdio launchers.
+configure_toolsets()
+
+
+def main(toolsets: str | None = None) -> None:
+    if toolsets is not None:
+        configure_toolsets(toolsets)
     server.run("stdio")
 
 

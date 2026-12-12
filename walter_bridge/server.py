@@ -58,8 +58,8 @@ class WalterRequestHandler(socketserver.StreamRequestHandler):
                     self.server.auth_token,
                 ):
                     raise WalterRpcError(
-                        "AUTHENTICATION_FAILED",
-                        "W.A.L.T.E.R. bridge authentication failed",
+                        "UNAUTHORIZED_BRIDGE_CLIENT",
+                        "W.A.L.T.E.R. bridge rejected the unauthenticated or mismatched client",
                     )
                 if request.method == "walter.get_request_status":
                     result = self.server.dispatcher.get_request_status(

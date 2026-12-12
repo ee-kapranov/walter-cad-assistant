@@ -1,0 +1,151 @@
+"""Deterministic local diagnostics for W.A.L.T.E.R."""
+
+from __future__ import annotations
+
+import shutil
+import socket
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+
+from walter_bridge.runtime import bridge_token_path, read_bridge_token
+
+
+def _check(name: str, status: str, detail: str, fix: str | None = None) -> dict[str, str]:
+    return {
+        "name": name,
+        "status": status,
+        "detail": detail,
+        "fix": fix or "",
+    }
+
+
+def find_freecad() -> str | None:
+    for name in ("FreeCAD", "freecad", "freecadcmd", "FreeCADCmd"):
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def check_freecad() -> dict[str, str]:
+    executable = find_freecad()
+    if executable is None:
+        return _check(
+            "FreeCAD",
+            "FAIL",
+            "No FreeCAD executable found",
+            "Install FreeCAD 1.1.4+ or add FreeCAD to PATH",
+        )
+    try:
+        probe = subprocess.run(
+            [executable, "--version"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        detail = (probe.stdout or probe.stderr).strip().splitlines()[0] if (
+            probe.stdout or probe.stderr
+        ) else executable
+    except (OSError, subprocess.TimeoutExpired):
+        detail = executable
+    return _check("FreeCAD", "PASS", f"{detail} ({executable})")
+
+
+def check_addon_install(home: Path | None = None) -> dict[str, str]:
+    home = home or Path.home()
+    candidates = [
+        home / ".local/share/FreeCAD/v1-1/Mod/WalterBridge",
+        home / ".local/share/FreeCAD/v26-3/Mod/WalterBridge",
+        home / ".local/share/FreeCAD/Mod/WalterBridge",
+        home / ".var/app/org.freecad.FreeCAD/data/FreeCAD/v1-1/Mod/WalterBridge",
+        home / ".var/app/org.freecad.FreeCAD/data/FreeCAD/v26-3/Mod/WalterBridge",
+        home / ".var/app/org.freecad.FreeCAD/data/FreeCAD/Mod/WalterBridge",
+    ]
+    found = [path for path in candidates if path.exists() or path.is_symlink()]
+    if found:
+        return _check("WalterBridge addon", "PASS", ", ".join(str(path) for path in found))
+    return _check(
+        "WalterBridge addon",
+        "FAIL",
+        "No WalterBridge addon installation found",
+        "walter-mcp install-addon",
+    )
+
+
+def check_bridge(host: str = "127.0.0.1", port: int = 43871) -> dict[str, str]:
+    try:
+        with socket.create_connection((host, port), timeout=0.5):
+            pass
+    except OSError:
+        return _check(
+            "Bridge",
+            "FAIL",
+            f"No bridge listener at {host}:{port}",
+            "Start WalterBridge from FreeCAD, then retry walter-mcp doctor",
+        )
+    return _check("Bridge", "PASS", f"Reachable at {host}:{port}")
+
+
+def check_pairing_token() -> dict[str, str]:
+    path = bridge_token_path()
+    try:
+        token = read_bridge_token()
+    except ValueError as exc:
+        return _check(
+            "Pairing token",
+            "FAIL",
+            str(exc),
+            "Rotate or repair the bridge token from the FreeCAD W.A.L.T.E.R. panel",
+        )
+    if not token:
+        return _check(
+            "Pairing token",
+            "WARN",
+            f"No token found at {path}",
+            "Start WalterBridge once, then run walter-mcp --pair-bridge",
+        )
+    return _check("Pairing token", "PASS", f"Protected token at {path}")
+
+
+def check_external_tools() -> list[dict[str, str]]:
+    checks: list[dict[str, str]] = []
+    for name, binary, fix in (
+        ("Gmsh", "gmsh", "Install Gmsh and add it to PATH"),
+        ("CalculiX", "ccx", "Install CalculiX and add it to PATH"),
+        ("OrcaSlicer", "orca-slicer", "Install OrcaSlicer and add it to PATH"),
+        ("KiCad", "kicad-cli", "Install KiCad 9+ and add kicad-cli to PATH"),
+        ("Blender", "blender", "Install Blender and add it to PATH"),
+    ):
+        found = shutil.which(binary)
+        checks.append(
+            _check(name, "PASS" if found else "WARN", found or "Not found", fix)
+        )
+    return checks
+
+
+def run_doctor(
+    *,
+    home: Path | None = None,
+    port: int = 43871,
+    bridge_check: Callable[[str, int], dict[str, str]] | None = None,
+) -> list[dict[str, str]]:
+    checks = [
+        check_freecad(),
+        check_addon_install(home),
+        (bridge_check or check_bridge)("127.0.0.1", port),
+        check_pairing_token(),
+        *check_external_tools(),
+    ]
+    return checks
+
+
+def format_doctor(checks: list[dict[str, str]]) -> str:
+    lines = []
+    for check in checks:
+        line = f"[{check['status']}] {check['name']}: {check['detail']}"
+        if check["fix"]:
+            line += f"\n    Fix: {check['fix']}"
+        lines.append(line)
+    return "\n".join(lines)

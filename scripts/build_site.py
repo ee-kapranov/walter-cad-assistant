@@ -45,6 +45,7 @@ MCP_CATEGORY_MAP: dict[str, str] = {
     "add_countersunk_hole_pattern": "Modeling",
     # Inspection & Lifecycle
     "bridge_hello": "Inspection & Lifecycle",
+    "list_toolsets": "Inspection & Lifecycle",
     "inspect_document": "Inspection & Lifecycle",
     "query_document": "Inspection & Lifecycle",
     "get_selection": "Inspection & Lifecycle",

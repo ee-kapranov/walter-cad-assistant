@@ -46,6 +46,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0040](0040-bounded-topology-results-and-approval-metadata.md) | Bounded Topology, Result Retrieval, and MCP Approval Metadata     | Accepted | 2026-12-10 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs`                  |
 | [ADR-0041](0041-oscar-mcp-photo-to-part-handoff.md)            | OSCAR and W.A.L.T.E.R. Photo-to-Part MCP Handoff                   | Accepted | 2026-12-10 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs`                  |
 | [ADR-0042](0042-universal-native-object-property-rpc.md)        | Universal Native Object Property RPC                               | Accepted | 2026-12-10 | `walter_bridge`, `walter_mcp`, `tests`, `docs`                            |
+| [ADR-0043](0043-zero-friction-onboarding-and-bridge-pairing.md) | Zero-Friction Onboarding and Bridge Pairing                        | Proposed | 2026-12-12 | `walter_bridge`, `walter_mcp`, `walter_tools`, `scripts`, `tests`, `docs` |
 
 ## Quick Rules
 

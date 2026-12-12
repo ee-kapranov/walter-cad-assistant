@@ -49,6 +49,7 @@ if getattr(App, "GuiUp", False):
         read_preferences,
         recent_ai_activity,
         register_mcp,
+        rotate_bridge_token,
         sanitize_launch_environment,
         workspace_path,
         write_preferences,
@@ -80,6 +81,9 @@ if getattr(App, "GuiUp", False):
             controls.addWidget(self.start_button)
             controls.addWidget(self.stop_button)
             layout.addLayout(controls)
+
+            self.rotate_token_button = QtWidgets.QPushButton("Rotate Pairing Token")
+            layout.addWidget(self.rotate_token_button)
 
             self.transactions = QtWidgets.QListWidget()
             self.transactions.setMinimumHeight(90)
@@ -113,6 +117,7 @@ if getattr(App, "GuiUp", False):
 
             self.start_button.clicked.connect(self.start_clicked)
             self.stop_button.clicked.connect(self.stop_clicked)
+            self.rotate_token_button.clicked.connect(self.rotate_pairing_token)
             self.connect_button.clicked.connect(self.connect_ai)
             self.workflow_prompt_selector.activated.connect(
                 lambda _index: self.copy_workflow_prompt()
@@ -138,6 +143,29 @@ if getattr(App, "GuiUp", False):
 
         def stop_clicked(self) -> None:
             stop_bridge()
+            self.refresh()
+
+        def rotate_pairing_token(self) -> None:
+            answer = QtWidgets.QMessageBox.question(
+                self,
+                "Rotate W.A.L.T.E.R. pairing token",
+                "Rotate the pairing token and restart the local bridge?",
+            )
+            if answer != QtWidgets.QMessageBox.Yes:
+                return
+            try:
+                token = rotate_bridge_token()
+                was_running = active_bridge() is not None
+                if was_running:
+                    preferences = read_preferences(App)
+                    stop_bridge()
+                    start_bridge(App, Gui, port=preferences["port"], auth_token=token)
+                self.status_label.setText("Pairing token rotated")
+            except Exception as exc:
+                App.Console.PrintError(
+                    f"W.A.L.T.E.R. pairing token rotation failed: {exc}\n"
+                )
+                self.status_label.setText(f"Pairing: Error — {exc}")
             self.refresh()
 
         def copy_workflow_prompt(self) -> None:
