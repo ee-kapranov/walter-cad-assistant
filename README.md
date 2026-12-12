@@ -131,6 +131,21 @@ Do not run `walter-mcp` separately during normal use; the AI client launches it.
 
 </details>
 
+#### LM Studio (100% Offline / Local LLM)
+
+LM Studio 0.4+ can launch W.A.L.T.E.R. entirely on-device. Use the
+[one-click LM Studio MCP link](lmstudio://add_mcp?name=walter&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyJ3YWx0ZXItbWNwIiwiLS10b29sc2V0cyIsImNvcmUsbW9kZWxpbmcsZGZtLGV4cG9ydCJdLCJlbnYiOnsiV0FMVEVSX0JSSURHRV9QT1JUIjoiNDM4NzEifX0%3D)
+to register `uvx walter-mcp --toolsets core,modeling,dfm,export`, or configure
+it from the terminal:
+
+```bash
+walter-mcp configure lmstudio
+```
+
+For the best tool-calling reliability, choose a model with **Native Tool Use**
+support and at least a 16K–32K context window. If LM Studio's `lms` CLI is on
+`PATH`, `lms chat` also works directly in FreeCAD's embedded PTY terminal.
+
 See the [installation and connection guide](docs/user-guide/01-install-and-connect.md) for details.
 
 ## 4. Engineering Workflow

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -39,13 +40,14 @@ WORKFLOW_PROMPT_PRESETS: tuple[tuple[str, str], ...] = (
 
 if getattr(App, "GuiUp", False):
     import FreeCADGui as Gui
-    from PySide import QtCore, QtWidgets
+    from PySide import QtCore, QtGui, QtWidgets
 
     from walter_bridge.runtime import (
         available_ai_clis,
         format_active_ai_activity,
         launch_spec,
         load_config,
+        mcp_command,
         read_preferences,
         recent_ai_activity,
         register_mcp,
@@ -55,6 +57,7 @@ if getattr(App, "GuiUp", False):
         write_preferences,
     )
     from walter_bridge.server import active_bridge, start_bridge, stop_bridge
+    from walter_mcp.cli import build_lmstudio_deeplink, lmstudio_server_config
 
 
 if getattr(App, "GuiUp", False):
@@ -109,6 +112,16 @@ if getattr(App, "GuiUp", False):
             prompt_controls.addWidget(self.copy_prompt_button)
             layout.addLayout(prompt_controls)
 
+            mcp_config_controls = QtWidgets.QHBoxLayout()
+            self.copy_mcp_config_button = QtWidgets.QPushButton("Copy MCP Config")
+            self.add_lmstudio_button = QtWidgets.QPushButton("Add to LM Studio")
+            mcp_config_controls.addWidget(self.copy_mcp_config_button)
+            mcp_config_controls.addWidget(self.add_lmstudio_button)
+            layout.addLayout(mcp_config_controls)
+            self.integration_status_label = QtWidgets.QLabel("")
+            self.integration_status_label.setWordWrap(True)
+            layout.addWidget(self.integration_status_label)
+
             layout.addStretch(1)
 
             self.connect_button = QtWidgets.QPushButton("Connect AI")
@@ -123,6 +136,8 @@ if getattr(App, "GuiUp", False):
                 lambda _index: self.copy_workflow_prompt()
             )
             self.copy_prompt_button.clicked.connect(self.copy_workflow_prompt)
+            self.copy_mcp_config_button.clicked.connect(self.copy_mcp_config)
+            self.add_lmstudio_button.clicked.connect(self.add_to_lmstudio)
             self.setWidget(root)
 
             self._timer = QtCore.QTimer(self)
@@ -175,6 +190,51 @@ if getattr(App, "GuiUp", False):
                 return
             QtWidgets.QApplication.clipboard().setText(prompt)
             self.status_label.setText("Workflow prompt copied to clipboard")
+
+        def _local_mcp_config(self) -> dict[str, object]:
+            command = mcp_command(load_config()).resolve()
+            return lmstudio_server_config(command=str(command))
+
+        def copy_mcp_config(self) -> None:
+            try:
+                config = {"mcpServers": {"walter": self._local_mcp_config()}}
+                QtWidgets.QApplication.clipboard().setText(
+                    json.dumps(config, indent=2)
+                )
+                self.integration_status_label.setText(
+                    "MCP config copied to clipboard"
+                )
+            except Exception as exc:
+                self.integration_status_label.setText(f"MCP config error — {exc}")
+                App.Console.PrintError(
+                    f"W.A.L.T.E.R. MCP config copy failed: {exc}\n"
+                )
+
+        def add_to_lmstudio(self) -> None:
+            try:
+                config = self._local_mcp_config()
+                deeplink = build_lmstudio_deeplink(
+                    str(config["command"]),
+                    list(config["args"]),
+                    dict(config["env"]),
+                )
+                if not QtGui.QDesktopServices.openUrl(QtCore.QUrl(deeplink)):
+                    self.integration_status_label.setText(
+                        "LM Studio link could not be opened. "
+                        "Install LM Studio 0.4+ or run "
+                        "walter-mcp configure lmstudio."
+                    )
+                    return
+                self.integration_status_label.setText(
+                    "LM Studio add-server request opened"
+                )
+            except Exception as exc:
+                self.integration_status_label.setText(
+                    f"LM Studio link error — {exc}"
+                )
+                App.Console.PrintError(
+                    f"W.A.L.T.E.R. LM Studio link failed: {exc}\n"
+                )
 
         def refresh(self) -> None:
             bridge = active_bridge()

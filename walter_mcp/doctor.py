@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import json
+import os
 import shutil
 import socket
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
 from walter_bridge.runtime import bridge_token_path, read_bridge_token
+
+LMSTUDIO_CONFIGURE_COMMAND = "walter-mcp configure lmstudio"
 
 
 def _check(name: str, status: str, detail: str, fix: str | None = None) -> dict[str, str]:
@@ -109,6 +114,106 @@ def check_pairing_token() -> dict[str, str]:
     return _check("Pairing token", "PASS", f"Protected token at {path}")
 
 
+def lmstudio_config_path(
+    home: Path | None = None,
+    *,
+    platform: str | None = None,
+    environ: dict[str, str] | None = None,
+) -> Path:
+    """Return LM Studio's per-user MCP configuration path."""
+    platform = platform or sys.platform
+    environ = os.environ if environ is None else environ
+    if home is not None:
+        user_home = home
+    elif platform == "win32":
+        user_home = Path(environ.get("USERPROFILE", str(Path.home())))
+    else:
+        user_home = Path.home()
+    return user_home / ".lmstudio" / "mcp.json"
+
+
+def check_lmstudio(
+    home: Path | None = None,
+    *,
+    config_path: Path | None = None,
+) -> dict[str, str]:
+    path = config_path or lmstudio_config_path(home)
+    if not path.is_file():
+        return _check(
+            "LM Studio",
+            "INFO",
+            f"LM Studio MCP configuration not found at {path}",
+            LMSTUDIO_CONFIGURE_COMMAND,
+        )
+    try:
+        content = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return _check(
+            "LM Studio",
+            "WARN",
+            f"Cannot read {path}: {exc}",
+            f"Repair {path}, then run {LMSTUDIO_CONFIGURE_COMMAND}",
+        )
+    if not isinstance(content, dict):
+        return _check(
+            "LM Studio",
+            "WARN",
+            f"{path} must contain a JSON object",
+            f"Repair {path}, then run {LMSTUDIO_CONFIGURE_COMMAND}",
+        )
+
+    servers = content.get("mcpServers")
+    if servers is not None and not isinstance(servers, dict):
+        return _check(
+            "LM Studio",
+            "WARN",
+            f'LM Studio config field "mcpServers" is invalid in {path}',
+            f"Repair {path}, then run {LMSTUDIO_CONFIGURE_COMMAND}",
+        )
+    walter = servers.get("walter") if isinstance(servers, dict) else None
+    if not isinstance(walter, dict):
+        return _check(
+            "LM Studio",
+            "INFO",
+            f"LM Studio is available, but no mcpServers.walter entry exists in {path}",
+            LMSTUDIO_CONFIGURE_COMMAND,
+        )
+
+    command = walter.get("command")
+    if not isinstance(command, str) or not command.strip():
+        return _check(
+            "LM Studio",
+            "WARN",
+            "The LM Studio mcpServers.walter command is missing or invalid",
+            LMSTUDIO_CONFIGURE_COMMAND,
+        )
+    resolved = shutil.which(command)
+    if resolved is None:
+        return _check(
+            "LM Studio",
+            "WARN",
+            f"LM Studio W.A.L.T.E.R. command is not resolvable: {command}",
+            LMSTUDIO_CONFIGURE_COMMAND,
+        )
+
+    local_cli = next(
+        (binary for binary in ("lms", "llmster") if shutil.which(binary)),
+        None,
+    )
+    if local_cli is None:
+        return _check(
+            "LM Studio",
+            "INFO",
+            f"Configured for {resolved}; lms and llmster are not available on PATH",
+            "Add LM Studio's CLI/daemon to PATH for lms chat in the embedded terminal",
+        )
+    return _check(
+        "LM Studio",
+        "PASS",
+        f"Configured for {resolved}; {local_cli} is available",
+    )
+
+
 def check_external_tools() -> list[dict[str, str]]:
     checks: list[dict[str, str]] = []
     for name, binary, fix in (
@@ -136,6 +241,7 @@ def run_doctor(
         check_addon_install(home),
         (bridge_check or check_bridge)("127.0.0.1", port),
         check_pairing_token(),
+        check_lmstudio(home),
         *check_external_tools(),
     ]
     return checks

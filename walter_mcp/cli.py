@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
+import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
+from urllib.parse import quote
 
 from walter_bridge.runtime import ensure_bridge_token
-from walter_mcp.doctor import format_doctor, run_doctor
+from walter_mcp.doctor import format_doctor, lmstudio_config_path, run_doctor
 from walter_mcp.toolsets import parse_toolsets
 
 SUPPORTED_CLIENTS = (
@@ -21,7 +26,10 @@ SUPPORTED_CLIENTS = (
     "roo-code",
     "opencode",
     "goose",
+    "lmstudio",
 )
+DEFAULT_LMSTUDIO_TOOLSETS = "core,modeling,dfm,export"
+DEFAULT_BRIDGE_PORT = 43871
 
 
 def _config_for_client(client: str, command: str, port: int) -> dict[str, object]:
@@ -60,8 +68,124 @@ def configure_client(
         raise ValueError(
             f"Unsupported MCP client {client!r}; choose from {', '.join(SUPPORTED_CLIENTS)}"
         )
+    if client == "lmstudio":
+        return lmstudio_server_config(command=command, port=port)
     executable = command or str(Path(sys.executable).with_name("walter-mcp"))
     return _config_for_client(client, executable, port)
+
+
+def resolve_walter_mcp_command(command: str | None = None) -> str:
+    if command:
+        resolved = shutil.which(command)
+        return (
+            str(Path(resolved).resolve())
+            if resolved
+            else str(Path(command).expanduser().resolve())
+        )
+    resolved = shutil.which("walter-mcp")
+    if resolved:
+        return str(Path(resolved).resolve())
+    executable = "walter-mcp.exe" if sys.platform == "win32" else "walter-mcp"
+    return str(Path(sys.executable).resolve().with_name(executable))
+
+
+def build_lmstudio_deeplink(
+    command: str,
+    args: list[str],
+    env: dict[str, str],
+) -> str:
+    config = json.dumps(
+        {"command": command, "args": args, "env": env},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    encoded = base64.b64encode(config).decode("ascii")
+    return f"lmstudio://add_mcp?name=walter&config={quote(encoded, safe='')}"
+
+
+def lmstudio_server_config(
+    *,
+    command: str | None = None,
+    use_uvx: bool = False,
+    toolsets: str = DEFAULT_LMSTUDIO_TOOLSETS,
+    port: int = DEFAULT_BRIDGE_PORT,
+) -> dict[str, object]:
+    parse_toolsets(toolsets)
+    if command and use_uvx:
+        raise ValueError("--command and --use-uvx cannot be used together")
+    executable = "uvx" if use_uvx else resolve_walter_mcp_command(command)
+    args = ["--toolsets", toolsets]
+    if use_uvx:
+        args.insert(0, "walter-mcp")
+    return {
+        "command": executable,
+        "args": args,
+        "env": {"WALTER_BRIDGE_PORT": str(port)},
+    }
+
+
+def configure_lmstudio(
+    *,
+    config_path: Path | None = None,
+    home: Path | None = None,
+    command: str | None = None,
+    use_uvx: bool = False,
+    toolsets: str = DEFAULT_LMSTUDIO_TOOLSETS,
+    port: int = DEFAULT_BRIDGE_PORT,
+) -> tuple[Path, str]:
+    path = config_path or lmstudio_config_path(home)
+    document: dict[str, object] = {}
+    if path.exists():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Cannot read existing LM Studio config {path}: {exc}") from exc
+        if not isinstance(loaded, dict):
+            raise ValueError(f"LM Studio config {path} must contain a JSON object")
+        document = loaded
+
+    servers = document.get("mcpServers")
+    if servers is None:
+        servers = {}
+        document["mcpServers"] = servers
+    if not isinstance(servers, dict):
+        raise ValueError('LM Studio config field "mcpServers" must be a JSON object')
+
+    server_config = lmstudio_server_config(
+        command=command,
+        use_uvx=use_uvx,
+        toolsets=toolsets,
+        port=port,
+    )
+    servers["walter"] = server_config
+    serialized = json.dumps(document, indent=2, ensure_ascii=False) + "\n"
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            temporary.write(serialized)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        os.replace(temporary_path, path)
+    except OSError:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+        raise
+
+    deeplink = build_lmstudio_deeplink(
+        str(server_config["command"]),
+        list(server_config["args"]),
+        dict(server_config["env"]),
+    )
+    return path, deeplink
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -80,10 +204,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     install.add_argument("--target", default="auto")
     install.add_argument("--force", action="store_true")
 
-    configure = subparsers.add_parser("configure", help="Print MCP client configuration")
+    configure = subparsers.add_parser("configure", help="Configure an MCP client")
     configure.add_argument("client", choices=SUPPORTED_CLIENTS)
-    configure.add_argument("--command")
+    command_group = configure.add_mutually_exclusive_group()
+    command_group.add_argument("--command")
+    command_group.add_argument(
+        "--use-uvx",
+        action="store_true",
+        help="Configure uvx walter-mcp instead of a resolved local executable",
+    )
     configure.add_argument("--port", type=int, default=43871)
+    configure.add_argument(
+        "--toolsets",
+        dest="configure_toolsets",
+        default=DEFAULT_LMSTUDIO_TOOLSETS,
+        help="Comma-separated MCP toolsets for LM Studio",
+    )
 
     parser.add_argument("--stdio", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args(argv)
@@ -109,6 +245,20 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             sys.argv = old_argv
     if args.action == "configure":
+        if args.client == "lmstudio":
+            try:
+                path, deeplink = configure_lmstudio(
+                    command=args.command,
+                    use_uvx=args.use_uvx,
+                    toolsets=args.configure_toolsets,
+                    port=args.port,
+                )
+            except (OSError, ValueError) as exc:
+                print(f"LM Studio configuration failed: {exc}", file=sys.stderr)
+                return 1
+            print(f"Configured LM Studio W.A.L.T.E.R. server in {path}")
+            print(deeplink)
+            return 0
         print(
             json.dumps(
                 configure_client(args.client, command=args.command, port=args.port),
@@ -121,8 +271,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Bridge pairing token ready ({len(token)} characters)")
     if args.toolsets:
         parse_toolsets(args.toolsets)
-        import os
-
         os.environ["WALTER_TOOLSETS"] = args.toolsets
     from walter_mcp.server import main as run_stdio
 
