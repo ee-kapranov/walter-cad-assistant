@@ -637,6 +637,60 @@
       "verified_freecad_version": "1.1.1",
       "module": "walter_tools.tools.export.orca_slice_check",
       "entrypoint": "run"
+    },
+    {
+      "id": "blender_render",
+      "version": "1.0.0",
+      "category": "export",
+      "description": "Render GLB or STEP-compatible presentation stills and turntable animations with headless Blender.",
+      "tags": [
+        "blender",
+        "render",
+        "glb",
+        "turntable",
+        "presentation"
+      ],
+      "min_freecad_version": "1.0",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "input_path",
+          "output_path"
+        ],
+        "properties": {
+          "input_path": {"type": "string", "minLength": 1},
+          "output_path": {"type": "string", "minLength": 1},
+          "mode": {"type": "string", "enum": ["still", "turntable"]},
+          "samples": {"type": "integer", "minimum": 1, "maximum": 4096},
+          "blender_binary": {"type": "string", "minLength": 1},
+          "timeout_seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 55}
+        }
+      },
+      "returns": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "input_path",
+          "output_path",
+          "rendered"
+        ],
+        "properties": {
+          "input_path": {"type": "string", "minLength": 1},
+          "output_path": {"type": "string", "minLength": 1},
+          "rendered": {"type": "boolean"},
+          "status": {"type": "string"},
+          "exit_code": {"type": ["integer", "null"]}
+        }
+      },
+      "native_objects_created": [],
+      "usage_count": 0,
+      "test_status": "passing",
+      "source_sha256": "38527f6d5c8dfcc29809a475b8173e374617a492d5d6cab71726595b2bdf44a6",
+      "verified_at": "2026-12-12",
+      "verified_freecad_version": "1.1.1",
+      "module": "walter_tools.tools.export.blender_render",
+      "entrypoint": "run"
     }
   ]
 }

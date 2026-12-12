@@ -73,8 +73,13 @@ EXPORT = {
     "export_techdraw_pdf",
     "slice_for_3d_printing",
 }
-ECAD = set()
-ROBOTICS = set()
+ECAD = {
+    "import_kicad_pcb",
+    "generate_pcb_mounting_features",
+    "export_kicad_board_outline",
+    "run_kicad_checks",
+}
+ROBOTICS = {"export_robotics_model"}
 
 TOOLSETS: dict[str, set[str]] = {
     "core": CORE,

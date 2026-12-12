@@ -19,6 +19,8 @@ DEFAULT_MIN_K_FACTOR = 0.0
 DEFAULT_MAX_K_FACTOR = 1.0
 DEFAULT_MIN_INTERNAL_CORNER_RADIUS = 1.0
 DEFAULT_MAX_TOOL_REACH = 50.0
+DEFAULT_MIN_DRAFT_ANGLE = 1.0
+DEFAULT_MAX_WALL_THICKNESS_RATIO = 1.5
 _PLANAR_FACE_TYPE = "Part::GeomPlane"
 _CYLINDER_FACE_TYPE = "Part::GeomCylinder"
 _LINE_CURVE_TYPE = "Part::GeomLine"
@@ -144,6 +146,140 @@ def _optional_lateral_toolpath(
                 )
         points.append(normalized)
     return points
+
+
+def _pull_direction(params: dict[str, Any]) -> tuple[float, float, float]:
+    value = params.get("pull_direction", (0.0, 0.0, 1.0))
+    if value is None:
+        value = (0.0, 0.0, 1.0)
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        aliases = {
+            "+z": (0.0, 0.0, 1.0),
+            "-z": (0.0, 0.0, -1.0),
+            "+x": (1.0, 0.0, 0.0),
+            "-x": (-1.0, 0.0, 0.0),
+            "+y": (0.0, 1.0, 0.0),
+            "-y": (0.0, -1.0, 0.0),
+        }
+        value = aliases.get(normalized)
+        if value is None:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "pull_direction must be +Z, -Z, +X, -X, +Y, -Y, or a 3D vector",
+            )
+    if not isinstance(value, (list, tuple)) or len(value) != 3:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "pull_direction must contain exactly X, Y, and Z components",
+        )
+    components: list[float] = []
+    for component in value:
+        if isinstance(component, bool) or not isinstance(component, (int, float)):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "pull_direction components must be numbers",
+            )
+        result = float(component)
+        if not math.isfinite(result):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "pull_direction components must be finite",
+            )
+        components.append(result)
+    length = math.sqrt(sum(component * component for component in components))
+    if length <= _DISTANCE_EPSILON:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "pull_direction must be a non-zero direction",
+        )
+    return tuple(component / length for component in components)
+
+
+def _injection_molding_violations(
+    object_name: str,
+    shape: Any,
+    pull_direction: tuple[float, float, float],
+    min_draft_angle: float,
+    max_wall_ratio: float,
+) -> list[dict[str, Any]]:
+    violations: list[dict[str, Any]] = []
+    for index, face in enumerate(getattr(shape, "Faces", []), 1):
+        sub_element = f"Face{index}"
+        try:
+            normal = face.normalAt(0.0, 0.0)
+            nx, ny, nz = float(normal.x), float(normal.y), float(normal.z)
+            length = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if length <= _DISTANCE_EPSILON:
+                continue
+            nx, ny, nz = nx / length, ny / length, nz / length
+            normal_pull = nx * pull_direction[0] + ny * pull_direction[1] + nz * pull_direction[2]
+
+            # Angle of the wall normal away from the mold plane: zero for a
+            # strictly vertical wall and 90 degrees for a plane normal to pull.
+            normal_angle = math.degrees(math.acos(min(1.0, abs(normal_pull))))
+            draft_angle = abs(90.0 - normal_angle)
+            if abs(normal_pull) < 0.999 and draft_angle < min_draft_angle:
+                violations.append(
+                    {
+                        "code": "draft_angle",
+                        "severity": "violation",
+                        "object": object_name,
+                        "sub_element": sub_element,
+                        "message": (
+                            f"{sub_element} draft angle {draft_angle:.2f} deg is below "
+                            f"the minimum {min_draft_angle:.2f} deg"
+                        ),
+                        "measured_value": draft_angle,
+                        "limit": min_draft_angle,
+                    }
+                )
+            if normal_pull < -0.05:
+                violations.append(
+                    {
+                        "code": "undercut",
+                        "severity": "violation",
+                        "object": object_name,
+                        "sub_element": sub_element,
+                        "message": (
+                            f"{sub_element} faces opposite the +mold-pull direction "
+                            "and may be an undercut"
+                        ),
+                        "measured_value": normal_pull,
+                        "limit": -0.05,
+                    }
+                )
+        except (AttributeError, TypeError, ValueError, ZeroDivisionError):
+            continue
+
+    try:
+        box = shape.BoundBox
+        dimensions = [
+            float(box.XLength),
+            float(box.YLength),
+            float(box.ZLength),
+        ]
+        positive = [dimension for dimension in dimensions if dimension > _DISTANCE_EPSILON]
+        if len(positive) >= 2:
+            wall_ratio = max(positive) / min(positive)
+            if wall_ratio > max_wall_ratio:
+                violations.append(
+                    {
+                        "code": "wall_thickness_ratio",
+                        "severity": "violation",
+                        "object": object_name,
+                        "sub_element": None,
+                        "message": (
+                            f"Bounding wall thickness ratio {wall_ratio:.2f}x exceeds "
+                            f"{max_wall_ratio:.2f}x"
+                        ),
+                        "measured_value": wall_ratio,
+                        "limit": max_wall_ratio,
+                    }
+                )
+    except (AttributeError, TypeError, ValueError):
+        pass
+    return violations
 
 
 def _tool_axis(params: dict[str, Any]) -> tuple[float, float, float]:
@@ -1699,10 +1835,10 @@ def audit_dfm(
 ) -> dict[str, Any]:
     """Audit native manufacturing geometry without mutating the FreeCAD document."""
     process = params.get("process", "fdm")
-    if process not in {"fdm", "sheet_metal", "cnc"}:
+    if process not in {"fdm", "sheet_metal", "cnc", "injection_molding"}:
         raise WalterRpcError(
             "INVALID_REQUEST",
-            "process must be 'fdm', 'sheet_metal', or 'cnc'",
+            "process must be 'fdm', 'sheet_metal', 'cnc', or 'injection_molding'",
             data={"process": process},
         )
     resolved_profile = vendor_profile(params.get("vendor_profile"))
@@ -1883,6 +2019,38 @@ def audit_dfm(
         rules = {
             "min_wall_thickness": minimum,
             "max_overhang_angle": maximum,
+            "interference_threshold": geometry_audit["interference_threshold"],
+        }
+        scope_limitations = _scope_limitations(shapes)
+    elif process == "injection_molding":
+        pull_direction = _pull_direction(params)
+        minimum_draft = _finite_number(
+            params,
+            "min_draft_angle",
+            DEFAULT_MIN_DRAFT_ANGLE,
+            maximum=90.0,
+            allow_zero=True,
+        )
+        maximum_ratio = _finite_number(
+            params,
+            "max_wall_thickness_ratio",
+            DEFAULT_MAX_WALL_THICKNESS_RATIO,
+            allow_zero=True,
+        )
+        for obj, shape in shapes:
+            violations.extend(
+                _injection_molding_violations(
+                    obj.Name,
+                    shape,
+                    pull_direction,
+                    minimum_draft,
+                    maximum_ratio,
+                )
+            )
+        rules = {
+            "pull_direction": list(pull_direction),
+            "min_draft_angle": minimum_draft,
+            "max_wall_thickness_ratio": maximum_ratio,
             "interference_threshold": geometry_audit["interference_threshold"],
         }
         scope_limitations = _scope_limitations(shapes)

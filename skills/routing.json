@@ -91,7 +91,7 @@
       ]
     },
     "walter-analysis-dfm": {
-      "description": "Run native FEM, FDM, SheetMetal, or CNC DFM checks, structural stress or vibration analysis, and round-trip-verified manufacturing exports.",
+      "description": "Run native FEM, FDM, SheetMetal, CNC, injection-molding, robotics, KiCad, or presentation export workflows with round-trip verification.",
       "triggers": [
         "fdm dfm",
         "cnc dfm",
@@ -109,7 +109,16 @@
         "export step",
         "export 3mf",
         "export stl",
-        "export dxf"
+        "export dxf",
+        "injection molding",
+        "draft angle",
+        "undercut",
+        "urdf",
+        "mjcf",
+        "kicad",
+        "pcb mounting",
+        "glb",
+        "blender render"
       ],
       "owns": [
         "FEM",

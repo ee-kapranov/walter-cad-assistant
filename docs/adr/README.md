@@ -49,6 +49,10 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0043](0043-zero-friction-onboarding-and-bridge-pairing.md) | Zero-Friction Onboarding and Bridge Pairing                        | Proposed | 2026-12-12 | `walter_bridge`, `walter_mcp`, `walter_tools`, `scripts`, `tests`, `docs` |
 | [ADR-0044](0044-production-techdraw-slicer-and-vendor-dfm.md) | Production TechDraw, OrcaSlicer, and Vendor DFM Contracts          | Accepted | 2026-12-12 | `walter_bridge`, `walter_mcp`, `walter_tools`, `tests`, `docs` |
 | [ADR-0045](0045-native-cam-and-fasteners-integration.md) | Native CAM and Fasteners Integration                              | Proposed | 2026-12-12 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
+| [ADR-0046](0046-assembly-fem-and-injection-molding-dfm.md) | Bonded Assembly FEM and Injection-Molding DFM                    | Accepted | 2026-12-12 | `walter_bridge`, `walter_mcp`, `tests`, `docs` |
+| [ADR-0047](0047-robotics-urdf-mjcf-export.md) | Robotics URDF, SRDF, and MJCF Export                              | Accepted | 2026-12-12 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
+| [ADR-0048](0048-bidirectional-kicad-ecad-bridge.md) | Bidirectional KiCad MCAD and ECAD Bridge                         | Accepted | 2026-12-12 | `walter_bridge`, `walter_mcp`, `walter_tools`, `skills`, `tests`, `docs` |
+| [ADR-0049](0049-glb-and-blender-presentation-renders.md) | GLB Manufacturing Export and Blender Presentation Renders        | Accepted | 2026-12-12 | `walter_bridge`, `walter_mcp`, `walter_tools`, `tests`, `docs` |
 
 ## Quick Rules
 

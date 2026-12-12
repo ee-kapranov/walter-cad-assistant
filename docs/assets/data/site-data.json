@@ -8,10 +8,10 @@
     "freecad_version": "1.1.1"
   },
   "counts": {
-    "mcp_tools": 61,
-    "reusable_tools": 7,
-    "adrs": 45,
-    "unit_tests": 293,
+    "mcp_tools": 66,
+    "reusable_tools": 8,
+    "adrs": 49,
+    "unit_tests": 297,
     "headless_tests": 49,
     "gui_scripts": 13,
     "e2e_scripts": 4
@@ -22,7 +22,8 @@
     "CAM": 6,
     "FEM": 1,
     "Audit & DFM": 2,
-    "Export & Docs": 5,
+    "Export & Docs": 7,
+    "Robotics & KiCad": 3,
     "Modeling": 16,
     "Tools & Python": 3
   },
@@ -346,6 +347,8 @@
         "expected_revision"
       ],
       "optional_params": [
+        "object_names",
+        "tie_tolerance",
         "analysis_type",
         "loads",
         "material_name",
@@ -401,6 +404,9 @@
         "tool_stickout",
         "tool_taper_angle",
         "tool_axis",
+        "pull_direction",
+        "min_draft_angle",
+        "max_wall_thickness_ratio",
         "lateral_toolpath_points",
         "interference_threshold",
         "highlight",
@@ -408,9 +414,80 @@
       ]
     },
     {
+      "name": "export_robotics_model",
+      "category": "Export & Docs",
+      "description": "Export a native assembly as URDF, SRDF, or MJCF robotics XML.",
+      "required_params": [
+        "format"
+      ],
+      "optional_params": [
+        "output_path",
+        "object_names",
+        "robot_name",
+        "joint_axis",
+        "density_g_mm3",
+        "overwrite",
+        "doc_name"
+      ]
+    },
+    {
+      "name": "import_kicad_pcb",
+      "category": "Robotics & KiCad",
+      "description": "Import a KiCad PCB outline and mounting holes into native FreeCAD.",
+      "required_params": [
+        "expected_revision"
+      ],
+      "optional_params": [
+        "input_path",
+        "object_name",
+        "hole_depth",
+        "doc_name"
+      ]
+    },
+    {
+      "name": "generate_pcb_mounting_features",
+      "category": "Robotics & KiCad",
+      "description": "Generate VarSet-compatible native PCB standoffs from imported holes.",
+      "required_params": [
+        "hole_object_names",
+        "expected_revision"
+      ],
+      "optional_params": [
+        "standoff_height",
+        "standoff_diameter",
+        "clearance",
+        "doc_name"
+      ]
+    },
+    {
+      "name": "export_kicad_board_outline",
+      "category": "Export & Docs",
+      "description": "Export a verified 1:1 FreeCAD board/edge outline to KiCad DXF.",
+      "required_params": [
+        "object_names"
+      ],
+      "optional_params": [
+        "output_path",
+        "overwrite",
+        "doc_name"
+      ]
+    },
+    {
+      "name": "run_kicad_checks",
+      "category": "Robotics & KiCad",
+      "description": "Run optional headless KiCad CLI ERC/DRC, Gerber, or BOM checks.",
+      "required_params": [],
+      "optional_params": [
+        "input_path",
+        "check",
+        "kicad_cli",
+        "timeout_seconds"
+      ]
+    },
+    {
       "name": "export_manufacturing",
       "category": "Export & Docs",
-      "description": "Export STEP, 3MF, STL, or face-normal DXF only after native round-trip verification.",
+      "description": "Export STEP, 3MF, STL, GLB, or face-normal DXF only after round-trip verification.",
       "required_params": [
         "format",
         "object_names"
@@ -1104,6 +1181,25 @@
         "object_names",
         "output_3mf"
       ]
+    },
+    {
+      "id": "blender_render",
+      "category": "export",
+      "description": "Render GLB or STEP-compatible presentation stills and turntable animations with headless Blender.",
+      "tags": [
+        "blender",
+        "render",
+        "glb",
+        "turntable",
+        "presentation"
+      ],
+      "test_status": "passing",
+      "verified_freecad_version": "1.1.1",
+      "native_objects_created": [],
+      "required_params": [
+        "input_path",
+        "output_path"
+      ]
     }
   ],
   "adrs": [
@@ -1690,14 +1786,70 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0046",
+      "href": "adr/0046-assembly-fem-and-injection-molding-dfm.md",
+      "title": "Bonded Assembly FEM and Injection-Molding DFM",
+      "status": "Accepted",
+      "date": "2026-12-12",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "tests",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0047",
+      "href": "adr/0047-robotics-urdf-mjcf-export.md",
+      "title": "Robotics URDF, SRDF, and MJCF Export",
+      "status": "Accepted",
+      "date": "2026-12-12",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0048",
+      "href": "adr/0048-bidirectional-kicad-ecad-bridge.md",
+      "title": "Bidirectional KiCad MCAD and ECAD Bridge",
+      "status": "Accepted",
+      "date": "2026-12-12",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "walter_tools",
+        "skills",
+        "tests",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0049",
+      "href": "adr/0049-glb-and-blender-presentation-renders.md",
+      "title": "GLB Manufacturing Export and Blender Presentation Renders",
+      "status": "Accepted",
+      "date": "2026-12-12",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "walter_tools",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 293,
-    "unit_test_functions": 199,
-    "unit_test_files": 20,
+    "unit_tests": 297,
+    "unit_test_functions": 203,
+    "unit_test_files": 21,
     "headless_tests": 49,
     "headless_test_files": 11,
     "gui_scripts": [

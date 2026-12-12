@@ -91,6 +91,12 @@ MCP_CATEGORY_MAP: dict[str, str] = {
     "create_techdraw_page": "Export & Docs",
     "export_techdraw_pdf": "Export & Docs",
     "slice_for_3d_printing": "Export & Docs",
+    "export_robotics_model": "Export & Docs",
+    "export_kicad_board_outline": "Export & Docs",
+    # Robotics & KiCad
+    "import_kicad_pcb": "Robotics & KiCad",
+    "generate_pcb_mounting_features": "Robotics & KiCad",
+    "run_kicad_checks": "Robotics & KiCad",
     # Tools & Python
     "search_reusable_tools": "Tools & Python",
     "run_reusable_tool": "Tools & Python",

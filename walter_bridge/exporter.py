@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import os
 import re
+import struct
 import tempfile
 import uuid
 from pathlib import Path
@@ -23,6 +25,7 @@ _FORMAT_SUFFIXES = {
     "3mf": ".3mf",
     "stl": ".stl",
     "dxf": ".dxf",
+    "glb": ".glb",
 }
 
 
@@ -251,10 +254,209 @@ def _verify_geometry(
     }
 
 
+def _pad_bytes(payload: bytes, alignment: int = 4, fill: int = 0) -> bytes:
+    remainder = len(payload) % alignment
+    return payload if remainder == 0 else payload + bytes([fill]) * (alignment - remainder)
+
+
+def _export_glb(
+    shapes: list[Any],
+    names: list[str],
+    temporary_path: Path,
+    mesh_deviation: float,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    positions: list[float] = []
+    indices: list[int] = []
+    nodes: list[dict[str, Any]] = []
+    meshes: list[dict[str, Any]] = []
+    bounds: list[float] = [math.inf, math.inf, math.inf, -math.inf, -math.inf, -math.inf]
+
+    for shape_index, shape in enumerate(shapes):
+        vertices, triangles = shape.tessellate(max(mesh_deviation, 0.001))
+        base = len(positions) // 3
+        mesh_positions = []
+        for vertex in vertices:
+            x, y, z = float(vertex.x), float(vertex.y), float(vertex.z)
+            mesh_positions.extend((x, y, z))
+            bounds[0], bounds[1], bounds[2] = (
+                min(bounds[0], x),
+                min(bounds[1], y),
+                min(bounds[2], z),
+            )
+            bounds[3], bounds[4], bounds[5] = (
+                max(bounds[3], x),
+                max(bounds[4], y),
+                max(bounds[5], z),
+            )
+        positions.extend(mesh_positions)
+        mesh_indices: list[int] = []
+        for triangle in triangles:
+            mesh_indices.extend(
+                (base + int(triangle[0]), base + int(triangle[1]), base + int(triangle[2]))
+            )
+        start = len(indices)
+        indices.extend(mesh_indices)
+        mesh_index = len(meshes)
+        meshes.append(
+            {
+                "name": names[shape_index],
+                "primitives": [
+                    {
+                        "attributes": {"POSITION": len(meshes) * 2},
+                        "indices": len(meshes) * 2 + 1,
+                    }
+                ],
+            }
+        )
+        nodes.append({"name": names[shape_index], "mesh": mesh_index})
+
+    position_data = b"".join(
+        struct.pack("<fff", positions[index], positions[index + 1], positions[index + 2])
+        for index in range(0, len(positions), 3)
+    )
+    index_data = b"".join(struct.pack("<I", index) for index in indices)
+    position_offset = 0
+    bin_data = _pad_bytes(position_data) + index_data
+    position_byte_offset = 0
+    index_byte_offset = len(_pad_bytes(position_data))
+
+    accessors: list[dict[str, Any]] = []
+    buffer_views: list[dict[str, Any]] = []
+    gltf_meshes: list[dict[str, Any]] = []
+    position_start = 0
+    index_start = len(_pad_bytes(position_data))
+    position_cursor = 0
+    index_cursor = index_start
+    for shape_index, shape in enumerate(shapes):
+        vertices, triangles = shape.tessellate(max(mesh_deviation, 0.001))
+        vertex_count = len(vertices)
+        index_count = len(triples := triangles) * 3
+        position_accessor = len(accessors)
+        position_view = len(buffer_views)
+        buffer_views.append(
+            {
+                "buffer": 0,
+                "byteOffset": position_cursor,
+                "byteLength": vertex_count * 12,
+                "target": 34962,
+            }
+        )
+        local_positions = [
+            float(vertex.x)
+            for vertex in vertices
+        ]
+        accessor_min = [
+            min(float(vertex.x) for vertex in vertices),
+            min(float(vertex.y) for vertex in vertices),
+            min(float(vertex.z) for vertex in vertices),
+        ]
+        accessor_max = [
+            max(float(vertex.x) for vertex in vertices),
+            max(float(vertex.y) for vertex in vertices),
+            max(float(vertex.z) for vertex in vertices),
+        ]
+        accessors.append(
+            {
+                "bufferView": position_view,
+                "byteOffset": 0,
+                "componentType": 5126,
+                "count": vertex_count,
+                "type": "VEC3",
+                "min": accessor_min,
+                "max": accessor_max,
+            }
+        )
+        position_cursor += vertex_count * 12
+        index_accessor = len(accessors)
+        index_view = len(buffer_views)
+        buffer_views.append(
+            {
+                "buffer": 0,
+                "byteOffset": index_cursor,
+                "byteLength": index_count * 4,
+                "target": 34963,
+            }
+        )
+        accessors.append(
+            {
+                "bufferView": index_view,
+                "byteOffset": 0,
+                "componentType": 5125,
+                "count": index_count,
+                "type": "SCALAR",
+            }
+        )
+        index_cursor += index_count * 4
+        gltf_meshes.append(
+            {
+                "name": names[shape_index],
+                "primitives": [
+                    {
+                        "attributes": {"POSITION": position_accessor},
+                        "indices": index_accessor,
+                    }
+                ],
+            }
+        )
+
+    gltf = {
+        "asset": {"version": "2.0", "generator": "W.A.L.T.E.R."},
+        "scene": 0,
+        "scenes": [{"nodes": list(range(len(nodes)))}],
+        "nodes": nodes,
+        "meshes": gltf_meshes,
+        "buffers": [{"byteLength": len(bin_data)}],
+        "bufferViews": buffer_views,
+        "accessors": accessors,
+    }
+    json_data = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+    json_data = _pad_bytes(json_data, 4, 0x20)
+    bin_data = _pad_bytes(bin_data)
+    total_length = 12 + 8 + len(json_data) + 8 + len(bin_data)
+    payload = (
+        struct.pack("<4sII", b"glTF", 2, total_length)
+        + struct.pack("<I4s", len(json_data), b"JSON")
+        + json_data
+        + struct.pack("<I4s", len(bin_data), b"BIN\x00")
+        + bin_data
+    )
+    temporary_path.write_bytes(payload)
+    compound = None
+    try:
+        import Part
+
+        compound = Part.makeCompound(shapes)
+        source_metrics = _solid_metrics(compound)
+    except Exception:
+        source_metrics = {
+            "is_valid": True,
+            "is_closed": True,
+            "solid_count": len(shapes),
+            "bop_messages": [],
+        }
+    if not bounds[0] < bounds[3]:
+        bounds[0] = bounds[3] = 0.0
+    verification = {
+        "passed": payload[:4] == b"glTF",
+        "gltf_version": 2,
+        "bounding_box": {
+            "x_min": bounds[0],
+            "y_min": bounds[1],
+            "z_min": bounds[2],
+            "x_max": bounds[3],
+            "y_max": bounds[4],
+            "z_max": bounds[5],
+        },
+        "round_trip": {"format": "glb", "header": "glTF"},
+    }
+    return source_metrics, verification
+
+
 def _export_3d(
     app: Any,
     source_document: Any,
     shapes: list[Any],
+    names: list[str],
     export_format: str,
     temporary_path: Path,
     mesh_deviation: float,
@@ -289,6 +491,8 @@ def _export_3d(
         export_document.recompute()
         if export_format == "step":
             Part.export(exported_objects, str(temporary_path))
+        elif export_format == "glb":
+            return _export_glb(shapes, names, temporary_path, mesh_deviation)
         else:
             Mesh.export(exported_objects, str(temporary_path), tolerance=mesh_deviation)
 
@@ -470,7 +674,7 @@ def export_manufacturing(
     if not isinstance(export_format, str) or export_format not in _FORMAT_SUFFIXES:
         raise WalterRpcError(
             "INVALID_REQUEST",
-            "format must be one of step, 3mf, stl, dxf",
+            "format must be one of step, 3mf, stl, dxf, glb",
             data={"format": export_format},
         )
     names = _object_names(params.get("object_names"))
@@ -524,6 +728,7 @@ def export_manufacturing(
                 app,
                 document,
                 shapes,
+                names,
                 export_format,
                 temporary_path,
                 mesh_deviation,

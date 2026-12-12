@@ -1,6 +1,6 @@
 ---
 name: walter-analysis-dfm
-description: Run native FEM, FDM, SheetMetal, or CNC DFM checks, structural stress or vibration analysis, and round-trip-verified manufacturing exports.
+description: Run native FEM, FDM, SheetMetal, CNC, injection-molding, robotics, KiCad, or presentation export workflows with round-trip verification.
 ---
 
 # Native analysis and DFM
@@ -58,6 +58,22 @@ description: Run native FEM, FDM, SheetMetal, or CNC DFM checks, structural stre
 16. For Fasteners hardware, require the Fasteners addon capability. Align
     repeated instances only to verified circular `EdgeN` hole axes and use
     `audit_geometry` to verify zero interference except intentional thread fit.
+17. For bonded assembly FEM, pass `object_names`, a positive `tie_tolerance`,
+    exact fixed sub-elements, and latest `expected_revision`. Reject
+    `DISJOINT_ASSEMBLY_FEM` preflight findings instead of retrying a singular
+    solver.
+18. For injection molding, explicitly set the pull direction, minimum draft
+    angle, and maximum wall-thickness ratio. Treat draft, undercut, and
+    non-uniform-wall findings as face-specific DFM feedback.
+19. For robotics exports, report URDF/SRDF/MJCF XML only after inertia and joint
+    axis validation. Convert FreeCAD millimeters and density units to meters and
+    kg/m³ before interpreting the exported model.
+20. For KiCad workflows, preserve the Y-down to Y-up coordinate transform,
+    verify mounting-hole centers below 0.01 mm error, and use `kicad-cli`
+    checks only when the binary is available.
+21. For GLB and Blender presentation output, require glTF 2.0 header validation
+    and bounding-box parity. Report Blender renders as unavailable rather than
+    successful when the optional binary or output is missing.
 
 This skill does not define revision handling, geometry construction, visual QA
 framing, TechDraw, semantic snapshots, or tool-registry promotion.

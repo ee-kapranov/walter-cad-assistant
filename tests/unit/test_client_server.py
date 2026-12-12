@@ -609,6 +609,11 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "export_gcode",
         "add_fastener",
         "add_fastener_to_holes",
+        "export_robotics_model",
+        "import_kicad_pcb",
+        "generate_pcb_mounting_features",
+        "export_kicad_board_outline",
+        "run_kicad_checks",
     }
     assert tools["create_box"].input_schema["required"] == ["expected_revision"]
     assert tools["save_document_as"].input_schema["required"] == [
@@ -667,6 +672,7 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "3mf",
         "stl",
         "dxf",
+        "glb",
     ]
     assert tools["export_manufacturing"].input_schema["properties"]["object_names"]["minItems"] == 1
     assert tools["export_semantic_snapshot"].input_schema["properties"]["overwrite"] == {
@@ -729,7 +735,12 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert countersunk["properties"]["centers"]["minItems"] == 1
     assert countersunk["properties"]["allow_generated_face"]["default"] is False
     dfm = tools["audit_dfm"].input_schema
-    assert dfm["properties"]["process"]["enum"] == ["fdm", "sheet_metal", "cnc"]
+    assert dfm["properties"]["process"]["enum"] == [
+        "fdm",
+        "sheet_metal",
+        "cnc",
+        "injection_molding",
+    ]
     assert dfm["properties"]["min_k_factor"]["maximum"] == 1
     assert dfm["properties"]["min_bend_feature_clearance"]["minimum"] == 0
     assert dfm["properties"]["min_internal_corner_radius"]["minimum"] == 0

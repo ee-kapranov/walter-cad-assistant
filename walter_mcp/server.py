@@ -640,6 +640,8 @@ def export_gcode(
     """Post-process and statically validate machine-safe G-code for an existing CAM job."""
     return client.call(
         "export_gcode",
+        "export_robotics_model",
+        "export_kicad_board_outline",
         _params(
             job_name=job_name,
             post_processor=post_processor,
@@ -795,6 +797,11 @@ def run_fem_analysis(
         Field(min_length=1),
     ],
     expected_revision: Annotated[int, Field(ge=0)],
+    object_names: Annotated[list[str] | None, Field(min_length=1)] = None,
+    tie_tolerance: Annotated[
+        float,
+        Field(gt=0, allow_inf_nan=False),
+    ] = 0.05,
     analysis_type: Literal["static", "frequency"] = "static",
     loads: list[FemLoadInput] | None = None,
     material_name: Annotated[str, Field(min_length=1)] = "WALTER Steel",
@@ -836,6 +843,8 @@ def run_fem_analysis(
     params = _params(
         expected_revision=expected_revision,
         object_name=object_name,
+        object_names=object_names,
+        tie_tolerance=tie_tolerance,
         fixed_sub_elements=fixed_sub_elements,
         analysis_type=analysis_type,
         loads=loads if loads is not None else [],
@@ -894,7 +903,7 @@ def audit_geometry(
 @server.tool()
 def audit_dfm(
     object_names: Annotated[list[str], Field(min_length=1)],
-    process: Literal["fdm", "sheet_metal", "cnc"] = "fdm",
+    process: Literal["fdm", "sheet_metal", "cnc", "injection_molding"] = "fdm",
     vendor_profile: Literal["sendcutsend", "jlcpcb", "pcbway"] | None = None,
     min_wall_thickness: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 0.8,
     max_overhang_angle: Annotated[
@@ -942,6 +951,12 @@ def audit_dfm(
         Field(ge=0, le=89.999, allow_inf_nan=False),
     ] = None,
     tool_axis: Vector3Input | None = None,
+    pull_direction: Vector3Input | None = None,
+    min_draft_angle: Annotated[float, Field(ge=0, le=90, allow_inf_nan=False)] = 1.0,
+    max_wall_thickness_ratio: Annotated[
+        float,
+        Field(gt=0, allow_inf_nan=False),
+    ] = 1.5,
     lateral_toolpath_points: Annotated[
         list[Vector2Input] | None,
         Field(min_length=2),
@@ -978,6 +993,11 @@ def audit_dfm(
             "tool_axis": tool_axis,
             "lateral_toolpath_points": lateral_toolpath_points,
         },
+        "injection_molding": {
+            "pull_direction": pull_direction,
+            "min_draft_angle": min_draft_angle,
+            "max_wall_thickness_ratio": max_wall_thickness_ratio,
+        },
     }[process]
     return client.call(
         "audit_dfm",
@@ -994,8 +1014,117 @@ def audit_dfm(
 
 
 @server.tool()
+def export_robotics_model(
+    format: Literal["urdf", "srdf", "mjcf"],
+    output_path: str = Field(min_length=1),
+    object_names: Annotated[list[str] | None, Field(min_length=1)] = None,
+    robot_name: str = "WALTER_Robot",
+    joint_axis: Vector3Input | None = None,
+    density_g_mm3: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 0.00785,
+    overwrite: bool = False,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Export a native assembly as URDF, SRDF, or MJCF robotics XML."""
+    return client.call(
+        "export_robotics_model",
+        _params(
+            doc_name=doc_name,
+            format=format,
+            output_path=output_path,
+            object_names=object_names,
+            robot_name=robot_name,
+            joint_axis=joint_axis,
+            density_g_mm3=density_g_mm3,
+            overwrite=overwrite,
+        ),
+    )
+
+
+@server.tool()
+def import_kicad_pcb(
+    expected_revision: Annotated[int, Field(ge=0)],
+    input_path: str = Field(min_length=1),
+    object_name: str = "KiCadPCB",
+    hole_depth: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 5.0,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Import a KiCad PCB outline and mounting holes into native FreeCAD."""
+    return client.call(
+        "import_kicad_pcb",
+        _params(
+            doc_name=doc_name,
+            expected_revision=expected_revision,
+            input_path=input_path,
+            object_name=object_name,
+            hole_depth=hole_depth,
+        ),
+    )
+
+
+@server.tool()
+def generate_pcb_mounting_features(
+    hole_object_names: Annotated[list[str], Field(min_length=1)],
+    expected_revision: Annotated[int, Field(ge=0)],
+    standoff_height: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 5.0,
+    standoff_diameter: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 6.0,
+    clearance: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 0.2,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Generate VarSet-compatible native PCB standoffs from imported holes."""
+    return client.call(
+        "generate_pcb_mounting_features",
+        _params(
+            doc_name=doc_name,
+            expected_revision=expected_revision,
+            hole_object_names=hole_object_names,
+            standoff_height=standoff_height,
+            standoff_diameter=standoff_diameter,
+            clearance=clearance,
+        ),
+    )
+
+
+@server.tool()
+def export_kicad_board_outline(
+    object_names: Annotated[list[str], Field(min_length=1)],
+    output_path: str = Field(min_length=1),
+    overwrite: bool = False,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Export a verified 1:1 FreeCAD board/edge outline to KiCad DXF."""
+    return client.call(
+        "export_kicad_board_outline",
+        _params(
+            doc_name=doc_name,
+            object_names=object_names,
+            output_path=output_path,
+            overwrite=overwrite,
+        ),
+    )
+
+
+@server.tool()
+def run_kicad_checks(
+    input_path: str = Field(min_length=1),
+    check: Literal["drc", "erc", "gerbers", "bom"] = "drc",
+    kicad_cli: str | None = None,
+    timeout_seconds: Annotated[float, Field(gt=0, le=55, allow_inf_nan=False)] = 30.0,
+) -> dict[str, Any]:
+    """Run optional headless KiCad CLI ERC/DRC, Gerber, or BOM checks."""
+    return client.call(
+        "run_kicad_checks",
+        _params(
+            input_path=input_path,
+            check=check,
+            kicad_cli=kicad_cli,
+            timeout_seconds=timeout_seconds,
+        ),
+    )
+
+
+@server.tool()
 def export_manufacturing(
-    format: Literal["step", "3mf", "stl", "dxf"],
+    format: Literal["step", "3mf", "stl", "dxf", "glb"],
     object_names: Annotated[list[str], Field(min_length=1)],
     output_path: str = Field(min_length=1),
     face_sub_element: str | None = None,
@@ -1008,7 +1137,7 @@ def export_manufacturing(
     overwrite: bool = False,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
-    """Export STEP, 3MF, STL, or face-normal DXF only after native round-trip verification."""
+    """Export STEP, 3MF, STL, GLB, or face-normal DXF only after round-trip verification."""
     return client.call(
         "export_manufacturing",
         _params(
@@ -1094,6 +1223,8 @@ def export_techdraw_pdf(
     """Export a recomputed TechDraw page to verified PDF with a PNG preview."""
     return client.call(
         "export_techdraw_pdf",
+        "export_robotics_model",
+        "export_kicad_board_outline",
         _params(
             doc_name=doc_name,
             page_name=page_name,
@@ -1902,6 +2033,7 @@ _READ_ONLY_TOOL_NAMES = {
     "get_selection",
     "search_reusable_tools",
     "list_toolsets",
+    "run_kicad_checks",
 }
 _EXTERNAL_SIDE_EFFECT_TOOL_NAMES = {
     "open_document",

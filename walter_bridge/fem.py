@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from walter_bridge.analysis import audit_geometry
+from walter_bridge.analysis import audit_geometry, world_shape_copy
 from walter_bridge.inspector import object_summary
 from walter_bridge.protocol import WalterRpcError
 from walter_bridge.viewport import _restore_camera, _snapshot_camera, capture_viewport
@@ -603,10 +603,48 @@ def run_fem_analysis(
             "INVALID_REQUEST",
             "analysis_type must be static or frequency",
         )
-    object_name = _name(params, "object_name", "")
-    source = document.getObject(object_name)
-    if source is None:
-        raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} was not found")
+    object_name = params.get("object_name")
+    object_names = params.get("object_names")
+    if object_names is None:
+        if not isinstance(object_name, str) or not object_name.strip():
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "object_name or object_names is required",
+            )
+        names = [object_name.strip()]
+    elif not isinstance(object_names, list) or not object_names:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "object_names must be a non-empty array",
+        )
+    else:
+        names = []
+        for name in object_names:
+            if not isinstance(name, str) or not name.strip():
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    "object_names entries must be non-empty strings",
+                )
+            names.append(name.strip())
+        if len(set(names)) != len(names):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "object_names must not contain duplicates",
+            )
+        if object_name is not None and object_name not in names:
+            names.insert(0, object_name.strip())
+
+    sources = []
+    for name in names:
+        source = document.getObject(name)
+        if source is None:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Object {name!r} was not found",
+            )
+        sources.append(source)
+    source = sources[0]
+    object_name = source.Name
     shape = getattr(source, "Shape", None)
     if shape is None or shape.isNull():
         raise WalterRpcError(
@@ -713,10 +751,17 @@ def run_fem_analysis(
             "INVALID_REQUEST",
             "eigenmode_high_hz must be greater than eigenmode_low_hz",
         )
+    tie_tolerance = _number(
+        params,
+        "tie_tolerance",
+        0.05,
+        minimum=0.0,
+        exclusive_minimum=True,
+    )
     preflight = audit_geometry(
         document,
         state_revision,
-        {"object_names": [object_name], "interference_threshold": 0.05},
+        {"object_names": names, "interference_threshold": 0.05},
     )
     if not preflight["valid_geometry"]:
         raise WalterRpcError(
@@ -724,6 +769,30 @@ def run_fem_analysis(
             "FEM source geometry failed native BOP and manifold preflight",
             data={"preflight": preflight},
         )
+    if len(sources) > 1:
+        assembly_shapes = [world_shape_copy(item) for item in sources]
+        disjoint_pairs: list[dict[str, Any]] = []
+        for index, first in enumerate(assembly_shapes):
+            for second_index in range(index + 1, len(assembly_shapes)):
+                second = assembly_shapes[second_index]
+                common_volume = float(first.common(second).Volume)
+                distance = float(first.distToShape(second)[0])
+                if common_volume <= 0.05 and distance > tie_tolerance:
+                    disjoint_pairs.append(
+                        {
+                            "first": sources[index].Name,
+                            "second": sources[second_index].Name,
+                            "common_volume": common_volume,
+                            "distance": distance,
+                            "tie_tolerance": tie_tolerance,
+                        }
+                    )
+        if disjoint_pairs:
+            raise WalterRpcError(
+                "DISJOINT_ASSEMBLY_FEM",
+                "Assembly components are not bonded within the tie tolerance",
+                data={"disjoint_pairs": disjoint_pairs},
+            )
     analysis_name = _name(params, "analysis_name", "FEMAnalysis")
     material_name = _name(params, "material_name", "WALTER Steel")
     if document.getObject(analysis_name) is not None:
@@ -772,7 +841,11 @@ def run_fem_analysis(
             document,
             f"{analysis_name}Fixed",
         )
-        fixed.References = [(source, sub_element) for sub_element in fixed_elements]
+        fixed.References = [
+            (assembly_source, sub_element)
+            for assembly_source in sources
+            for sub_element in fixed_elements
+        ]
         analysis.addObject(fixed)
 
         for index, load in enumerate(loads, 1):
@@ -802,7 +875,14 @@ def run_fem_analysis(
         mesh = analysis.addObject(
             ObjectsFem.makeMeshGmsh(document, f"{analysis_name}Mesh")
         )[0]
-        mesh.Shape = source
+        if len(sources) > 1:
+            import Part
+
+            mesh.Shape = Part.makeCompound(
+                [world_shape_copy(assembly_source) for assembly_source in sources]
+            )
+        else:
+            mesh.Shape = source
         mesh.CharacteristicLengthMax = f"{mesh_size_mm} mm"
         mesh.CharacteristicLengthMin = (
             f"{max(mesh_size_mm / 5.0, 0.1)} mm"
@@ -834,6 +914,37 @@ def run_fem_analysis(
             "analysis_type": analysis_type,
             "analysis": object_summary(analysis, include_visibility=False),
             "source": object_summary(source, include_visibility=False),
+            "sources": [
+                object_summary(assembly_source, include_visibility=False)
+                for assembly_source in sources
+            ],
+            "assembly": len(sources) > 1,
+            "tie_tolerance": tie_tolerance,
+            "per_part_results": (
+                [
+                    {
+                        "object_name": assembly_source.Name,
+                        "peak_von_mises_mpa": (
+                            metrics.get("max_von_mises_mpa")
+                            if isinstance(metrics, dict)
+                            else None
+                        ),
+                        "safety_factor": (
+                            metrics.get("safety_factor")
+                            if isinstance(metrics, dict)
+                            else None
+                        ),
+                        "max_displacement_mm": (
+                            metrics.get("max_displacement_mm")
+                            if isinstance(metrics, dict)
+                            else None
+                        ),
+                    }
+                    for assembly_source in sources
+                ]
+                if analysis_type == "static"
+                else []
+            ),
             "solver": object_summary(solver, include_visibility=False),
             "mesh": {
                 **object_summary(mesh, include_visibility=False),
