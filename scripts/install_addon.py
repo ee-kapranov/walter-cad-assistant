@@ -25,9 +25,11 @@ def addon_targets(
     )
     roots = (
         ("appimage", home / ".local/share/FreeCAD/v1-1/Mod"),
+        ("freecad-26-3", home / ".local/share/FreeCAD/v26-3/Mod"),
         ("appimage-legacy", home / ".local/share/FreeCAD/Mod"),
         ("system", home / ".local/share/FreeCAD/Mod"),
         ("flatpak", home / ".var/app/org.freecad.FreeCAD/data/FreeCAD/v1-1/Mod"),
+        ("flatpak-26-3", home / ".var/app/org.freecad.FreeCAD/data/FreeCAD/v26-3/Mod"),
         (
             "flatpak-legacy",
             home / ".var/app/org.freecad.FreeCAD/data/FreeCAD/Mod",
@@ -48,7 +50,7 @@ def _selected_targets(
             return {"windows": targets["windows"]}
         return {
             name: targets[name]
-            for name in ("appimage", "flatpak")
+            for name in ("appimage", "freecad-26-3", "flatpak", "flatpak-26-3")
         }
     if target in targets:
         return {target: targets[target]}
@@ -152,8 +154,10 @@ def parse_args() -> argparse.Namespace:
             "auto",
             "all",
             "appimage",
+            "freecad-26-3",
             "appimage-legacy",
             "flatpak",
+            "flatpak-26-3",
             "flatpak-legacy",
             "system",
             "windows",

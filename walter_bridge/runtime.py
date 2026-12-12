@@ -133,6 +133,31 @@ def ensure_bridge_token(config: dict[str, Any] | None = None) -> str:
     return token
 
 
+def rotate_bridge_token(config: dict[str, Any] | None = None) -> str:
+    """Atomically replace the per-user bridge credential."""
+    path = bridge_token_path(config)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        raise ValueError(f"W.A.L.T.E.R. bridge token path must not be a symlink: {path}")
+    token = secrets.token_urlsafe(32)
+    descriptor: int | None = None
+    try:
+        descriptor = os.open(
+            path,
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+            0o600,
+        )
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            descriptor = None
+            stream.write(token + "\n")
+        if os.name != "nt":
+            os.chmod(path, 0o600)
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+    return token
+
+
 def read_bridge_token() -> str | None:
     """Resolve a token from an explicit value or the protected token file."""
     direct = os.environ.get("WALTER_BRIDGE_TOKEN", "").strip()

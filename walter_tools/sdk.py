@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import importlib
 import re
 from typing import Any
 
@@ -10,6 +11,9 @@ from walter_bridge.protocol import WalterRpcError
 
 _ALLOWED_IMPORT_ROOTS = {
     "__future__",
+    "Assembly",
+    "CAM",
+    "Fasteners",
     "Draft",
     "Fem",
     "FreeCAD",
@@ -199,6 +203,31 @@ class _ToolPolicyVisitor(ast.NodeVisitor):
                 data={"policy": "forbidden_attribute", "attribute": node.attr},
             )
         self.generic_visit(node)
+
+
+def resolve_compat_module(module_names: tuple[str, ...] | list[str] | str):
+    """Import the first available module name from a FreeCAD-version alias list."""
+    names = (module_names,) if isinstance(module_names, str) else tuple(module_names)
+    for name in names:
+        try:
+            return importlib.import_module(name)
+        except (ImportError, ModuleNotFoundError):
+            continue
+    raise WalterRpcError(
+        "NO_COMPATIBLE_WORKBENCH",
+        f"No compatible FreeCAD module found for aliases {list(names)!r}",
+        data={"module_aliases": list(names)},
+    )
+
+
+def resolve_cam_module():
+    """Resolve CAM in FreeCAD 1.0+ and legacy Path in older releases."""
+    return resolve_compat_module(("CAM", "Path"))
+
+
+def resolve_pyside_module():
+    """Resolve PySide6 or the PySide compatibility package."""
+    return resolve_compat_module(("PySide6", "PySide"))
 
 
 def validate_tool_source(source: str, *, filename: str = "<walter-tool>") -> ast.Module:

@@ -113,11 +113,11 @@ def test_bridge_rejects_unauthenticated_requests_before_dispatch(
         response = json.loads(sock.makefile("rb").readline())
 
     assert response["id"] == 1
-    assert response["error"]["data"]["error_code"] == "AUTHENTICATION_FAILED"
+    assert response["error"]["data"]["error_code"] == "UNAUTHORIZED_BRIDGE_CLIENT"
     assert bridge_server.dispatcher.submitted == []  # type: ignore[attr-defined]
 
 
-def test_client_reports_authentication_failure(bridge_server: WalterBridgeServer) -> None:
+def test_client_reports_unauthorized_bridge_client(bridge_server: WalterBridgeServer) -> None:
     client = WalterClient(
         port=bridge_server.bound_port,
         auth_token="w" * 32,
@@ -125,7 +125,7 @@ def test_client_reports_authentication_failure(bridge_server: WalterBridgeServer
     with pytest.raises(WalterClientError) as exc_info:
         client.call("inspect_document")
 
-    assert exc_info.value.error_code == "AUTHENTICATION_FAILED"
+    assert exc_info.value.error_code == "UNAUTHORIZED_BRIDGE_CLIENT"
 
 
 def test_client_reports_actionable_connection_failure(bridge_server: WalterBridgeServer) -> None:
@@ -548,6 +548,7 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
 
     assert set(tools) == {
         "bridge_hello",
+        "list_toolsets",
         "open_document",
         "activate_document",
         "save_document_as",

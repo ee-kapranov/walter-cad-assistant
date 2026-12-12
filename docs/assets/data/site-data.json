@@ -8,16 +8,16 @@
     "freecad_version": "1.1.1"
   },
   "counts": {
-    "mcp_tools": 50,
+    "mcp_tools": 51,
     "reusable_tools": 6,
-    "adrs": 42,
-    "unit_tests": 276,
+    "adrs": 43,
+    "unit_tests": 282,
     "headless_tests": 48,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
   "mcp_categories": {
-    "Inspection & Lifecycle": 19,
+    "Inspection & Lifecycle": 20,
     "FEM": 1,
     "Audit & DFM": 2,
     "Export & Docs": 3,
@@ -123,6 +123,14 @@
       "name": "get_project_memory",
       "category": "Inspection & Lifecycle",
       "description": "Read durable engineering memory from this project's .walter folder.",
+      "required_params": [],
+      "optional_params": [],
+      "mutates_state": false
+    },
+    {
+      "name": "list_toolsets",
+      "category": "Inspection & Lifecycle",
+      "description": "List available MCP toolsets and their exact tool memberships.",
       "required_params": [],
       "optional_params": [],
       "mutates_state": false
@@ -1527,14 +1535,29 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0043",
+      "href": "adr/0043-zero-friction-onboarding-and-bridge-pairing.md",
+      "title": "Zero-Friction Onboarding and Bridge Pairing",
+      "status": "Proposed",
+      "date": "2026-12-12",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "walter_tools",
+        "scripts",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 276,
-    "unit_test_functions": 182,
-    "unit_test_files": 17,
+    "unit_tests": 282,
+    "unit_test_functions": 188,
+    "unit_test_files": 18,
     "headless_tests": 48,
     "headless_test_files": 10,
     "gui_scripts": [

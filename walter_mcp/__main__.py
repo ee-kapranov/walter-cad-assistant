@@ -1,3 +1,3 @@
-from walter_mcp.server import main
+from walter_mcp.cli import main
 
-main()
+raise SystemExit(main())

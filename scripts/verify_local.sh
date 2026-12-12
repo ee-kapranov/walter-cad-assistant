@@ -68,6 +68,10 @@ printf '\n==> Ruff\n'
 printf '\n==> ADR append-only contract\n'
 python3 scripts/check_adr_append_only.py
 
+printf '\n==> CLI and release smoke checks\n'
+python3 -m walter_mcp --help >/dev/null
+python3 -m walter_mcp configure claude-code --port 43871 >/dev/null
+
 printf '\n==> Staged ADR local hook\n'
 if [ -x .githooks/pre-commit ]; then
     .githooks/pre-commit

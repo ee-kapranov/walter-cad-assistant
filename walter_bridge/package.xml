@@ -3,7 +3,7 @@
   <name>W.A.L.T.E.R.</name>
   <description>Live native FreeCAD DAG co-editing bridge and MCP assistant.</description>
   <version>0.2.0</version>
-  <date>2026-12-05</date>
+  <date>2026-12-12</date>
   <maintainer email="evgeny@localhost">ee-kapranov</maintainer>
   <license>MIT</license>
   <url type="repository">https://github.com/ee-kapranov/walter-cad-assistant</url>

@@ -21,10 +21,13 @@ dev = [
 ]
 
 [project.scripts]
-walter-mcp = "walter_mcp.server:main"
+walter-mcp = "walter_mcp.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["walter_bridge*", "walter_mcp*", "walter_tools*"]
+
+[tool.setuptools.package-data]
+walter_bridge = ["*.xml", "*.ui", "*.png", "skills/**/*", "docs/**/*"]
 
 [tool.pytest.ini_options]
 addopts = "-ra"
