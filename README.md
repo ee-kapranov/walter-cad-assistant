@@ -1,589 +1,298 @@
+[English](README.md) | [Українська](README.uk.md)
+
+<div align="center">
+
 # W.A.L.T.E.R.
 
 **Workbench Assistant for Live Topology, Engineering & Review**
 
-W.A.L.T.E.R. connects an AI MCP client to the **live FreeCAD document** so an
-engineer and an AI assistant can edit the same native parametric model without
-reloading files or regenerating geometry from external scripts.
+**Engineer-first · AI Assistant · Live FreeCAD**
 
-The active FreeCAD document is the source of truth. Writes run on FreeCAD's Qt
-main thread, use native transactions, update the live viewport, and can be
-reverted with one normal FreeCAD `Ctrl+Z`.
+[![Made in Ukraine](https://img.shields.io/badge/Made%20in-Ukraine-0057b7)](#license-and-restrictions)
+[![FreeCAD](https://img.shields.io/badge/FreeCAD-1.1%2B-5c9dbe)](#current-scope-and-tested-baseline)
+[![Local](https://img.shields.io/badge/100%25-Local-2f7d32)](#security-model)
+[![Source-Available](https://img.shields.io/badge/Source--Available-License-795548)](#license-and-restrictions)
 
-## User documentation
+</div>
 
-Step-by-step installation, prompt-only modeling, live editing, and
-troubleshooting are available in the
-[user guide](docs/user-guide/README.md).
+## 1. Overview
 
-## What it provides
+W.A.L.T.E.R. connects an AI MCP client to the live FreeCAD document. The engineer controls the model and manufacturing intent; the AI assistant proposes, inspects and applies changes; the in-memory FreeCAD DAG remains the source of truth.
 
-- Native PartDesign bodies, `App::VarSet` parameters, fully constrained sketches,
-  DatumPlanes, pads, pockets, revolutions, patterns, fillets and chamfers.
-- Native countersunk hole patterns, Assembly components/joints, and optional
-  SheetMetal base walls, bends and unfold operations.
-- Live DAG inspection, selection provenance and multi-view viewport capture.
-- Read-only geometry validation, interference classification and exact
-  `FaceN`/`EdgeN` highlighting.
-- FDM, SheetMetal and CNC DFM audits, including oriented and tapered CNC cutter
-  envelopes for explicit stationary or straight-segment lateral checks.
-- Native static and modal FEM through Gmsh and CalculiX, with structured metrics
-  and optional stress heatmaps.
-- Round-trip-verified STEP, 3MF, STL and face-normal DXF exports.
-- Native TechDraw pages and deterministic semantic document snapshots.
-- Searchable, hot-reloadable and AST-gated reusable FreeCAD tools.
-- Transferable project engineering memory in `.walter/project-memory.md`.
+Every structural change is native and parametric, executed on FreeCAD's Qt main thread, committed as an atomic transaction and visibly reflected in the live viewport.
 
-W.A.L.T.E.R. is native-first: primary geometry is created with FreeCAD
-parametric objects. It does not use a second copy of the model as an external
-source of truth.
+### Demo
 
-## Project memory
+<!-- Replace this placeholder with a real, locally hosted GIF or MP4 of a live W.A.L.T.E.R. session. -->
 
-W.A.L.T.E.R. stores durable, project-specific engineering decisions in
-`.walter/project-memory.md` below the AI process working directory. The
-**Connect AI** flow starts the AI in the saved FCStd's directory, so the memory
-file travels with the CAD project and remains readable by engineers and
-different AI agents/models.
+> A real co-editing demo is coming here: AI inspects the live DAG, the engineer makes a human edit, then the next AI operation is revision-bound and undoable.
 
-Use `get_project_memory` at the beginning of resumed or multi-step work and
-`append_project_memory` only after the engineer confirms a durable decision,
-constraint, preference, or workflow. Project memory must not contain secrets,
-credentials, transient conversation history, or geometry. The live FreeCAD DAG
-remains the sole source of truth for model state; project memory is context,
-not a second model. If `.walter/project-memory.md` is absent in an existing
-project, the first read creates it with the standard template.
+## 2. Capabilities
 
-Set `WALTER_PROJECT_ROOT` before launching W.A.L.T.E.R. MCP when the project
-directory must be selected explicitly. The host-local MCP audit log is
-separate and remains under XDG state by default.
+- **Live co-editing:** Read, modify and re-inspect the active native FreeCAD document without restarting or regenerating it externally.
+- **Native undo safety:** Atomic `WALTER:` transactions support one-step `Ctrl+Z`; `BUSY_IN_EDIT_MODE` protects an open Sketch or Task Panel.
+- **Native parametric modeling:** `PartDesign::Body`, `App::VarSet`, `Sketcher::SketchObject`, DatumPlanes, pads, pockets, revolutions, patterns, fillets and chamfers with `DoF = 0`.
+- **Geometry and DFM audits:** BOP validity, volume-thresholded interference, FDM, SheetMetal and explicit-geometry CNC checks with exact `FaceN`/`EdgeN` highlighting.
+- **Native FEM:** Linear static stress and modal analysis through Gmsh and CalculiX, with structured metrics and optional stress heatmaps.
+- **Verified exports:** Round-trip checks for STEP, 3MF, STL and face-normal DXF; native TechDraw pages; deterministic `.fcstd.snapshot.json` files.
+- **Assembly and SheetMetal:** Native Assembly components and joints, plus optional SheetMetal base walls, bends and unfold operations.
+- **Reusable tools:** Searchable, hot-reloadable `walter_tools/`, protected by JSON Schemas, an AST gate and native headless tests.
 
-## How the pieces connect
+## 3. Quick Start
 
-```text
-AI / MCP client
-      |
-      | stdio MCP
-      v
-walter-mcp
-      |
-      | loopback NDJSON JSON-RPC on 127.0.0.1:43871
-      v
-W.A.L.T.E.R. FreeCAD workbench
-      |
-      v
-live FreeCAD document DAG
-```
+### Requirements
 
-The bridge binds only to localhost. Keep both FreeCAD and the MCP client on the
-same machine unless you provide a separately secured transport; no remote
-transport is included.
+- FreeCAD **1.1+** is recommended; the repository's documented baseline is FreeCAD 1.1.1.
+- Python **3.10+**
+- [`uv`](https://docs.astral.sh/uv/) for the MCP environment
+- One supported local AI CLI
 
-## Requirements
-
-Required:
-
-- FreeCAD **1.0 or newer**
-- Python **3.10 or newer**
-- [`uv`](https://docs.astral.sh/uv/) for the recommended Python environment
-
-Optional:
-
-- FreeCAD Assembly workbench for Assembly joint operations
-- SheetMetal workbench for SheetMetal modeling and unfold
-- Gmsh and CalculiX for FEM analysis
-- Xvfb, a FreeCAD AppImage and Flatpak FreeCAD for the complete local test
-  matrix
-
-The repository has been verified locally with FreeCAD 1.1.1.
-
-## Install W.A.L.T.E.R.
-
-### 1. Clone the repository
+### 1. Clone and prepare the environment
 
 ```bash
 git clone https://github.com/ee-kapranov/walter-cad-assistant.git
 cd walter-cad-assistant
-```
-
-### 2. Create the MCP Python environment
-
-```bash
 uv sync
 ```
 
-For development and tests:
+Use `uv sync --extra dev` for development and test dependencies.
 
-```bash
-uv sync --extra dev
-```
-
-The `walter-mcp` executable will be available at:
-
-```text
-<repository>/.venv/bin/walter-mcp
-```
-
-### 3. Install the FreeCAD workbench
-
-W.A.L.T.E.R. installs as a FreeCAD addon symlink so the running FreeCAD session
-always uses the current repository code.
+### 2. Install the FreeCAD workbench
 
 ```bash
 python3 scripts/install_addon.py --status
 python3 scripts/install_addon.py
 ```
 
-The installer detects standard/AppImage and Flatpak user `Mod/` directories.
-Typical targets use the addon name `WalterBridge` below the versioned FreeCAD
-`Mod/` directory.
+Restart FreeCAD after installing `WalterBridge`.
 
-Restart FreeCAD after installing the workbench.
-
-### One-shot bundle installers
-
-The standalone installers can use an unpacked bundle passed as their first
-argument, or download `walter-cad-assistant-bundle.zip` when no argument is
-provided. Remote downloads are version-pinned, require the published SHA-256,
-and are rejected before extraction when verification fails. `uv` is required
-for the frozen dependency install.
-
-Linux AppImage/System and Flatpak:
+<details>
+<summary>Standalone Linux installer</summary>
 
 ```bash
 ./scripts/installers/install-walter-linux.sh /path/to/unpacked/bundle
+```
 
+If no bundle is supplied, the installer downloads a pinned `walter-cad-assistant-bundle.zip` and verifies the published SHA-256.
+
+```bash
 WALTER_BUNDLE_SHA256="<published-sha256>" \
   ./scripts/installers/install-walter-linux.sh
 ```
 
-Windows 10/11 (currently experimental until verified on native Windows):
+</details>
+
+<details>
+<summary>Windows installer (experimental)</summary>
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass `
   -File .\scripts\installers\install-walter-windows.ps1 `
   -BundlePath C:\path\to\unpacked\bundle
+```
 
+For a pinned download:
+
+```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass `
   -File .\scripts\installers\install-walter-windows.ps1 `
   -BundleSha256 "<published-sha256>"
 ```
 
-Release maintainers build the ZIP and checksum only from a clean commit tagged
-with the exact `pyproject.toml` version:
+</details>
 
-```bash
-python3 scripts/build_release_bundle.py
-```
+### 3. Start the bridge
 
-To bump W.A.L.T.E.R. and the sibling `oscar-cad-vision` independently using
-only local Python:
-
-```bash
-python3 scripts/bump_versions.py --walter-bump minor --oscar-bump patch
-python3 scripts/bump_versions.py --walter-set 1.2.3 --oscar-set 0.8.0
-python3 scripts/bump_versions.py --from-changes
-```
-
-Every bump also creates or updates a repository-local `CHANGELOG.md` entry for
-the target version. Entries are grouped from local Conventional Commits and
-current uncommitted file changes; repeat bump runs do not duplicate the entry.
-
-### 4. Start the bridge in FreeCAD
-
-1. Open FreeCAD.
-2. Create or open a document.
-3. Select the **W.A.L.T.E.R.** workbench.
-4. The workbench activation starts the bridge automatically.
-5. Confirm the FreeCAD status bar reports:
+1. Open or create a `.FCStd` document in FreeCAD.
+2. Activate the **W.A.L.T.E.R.** workbench.
+3. Confirm the status bar reports:
 
    ```text
    W.A.L.T.E.R. bridge listening on 127.0.0.1:43871
    ```
 
-The workbench also provides:
+The dock panel provides **Start W.A.L.T.E.R. Bridge**, **Stop W.A.L.T.E.R. Bridge**, **Launch AI CLI** and **Connect AI**.
 
-- **Start W.A.L.T.E.R. Bridge**
-- **Stop W.A.L.T.E.R. Bridge**
+### 4. Connect an AI client
 
-FreeCAD's Python console reports structured startup failures. The default port
-can be changed for both sides with `WALTER_BRIDGE_PORT`.
+**Connect AI** detects an installed local AI CLI, registers or refreshes the `walter` stdio MCP server and opens a fresh interactive session.
 
-### 5. Configure the AI connection
+<details>
+<summary>Supported AI CLI clients</summary>
 
-In the W.A.L.T.E.R. dock panel:
+The workbench currently detects `copilot`, `agy`, `claude`, `gemini` and `codex`. Advanced command and port overrides are available in **W.A.L.T.E.R. → AI Connection Settings...**.
 
-1. Click **Connect AI** once.
-
-The button starts the bridge if needed, detects the installed AI CLI, registers
-or refreshes the `walter` stdio MCP server without prompting for JSON, and
-opens a fresh interactive CLI session. Repeating the button is safe. Advanced
-port and command overrides remain in **W.A.L.T.E.R. → AI Connection
-Settings...**.
-
-If `oscar-mcp` is discovered (via `oscar_mcp_command`, `oscar_workspace_path`,
-`../oscar-cad-vision/.venv/bin/oscar-mcp`, or `oscar-mcp` in `PATH`), the same
-button also registers or refreshes MCP server `oscar` next to `walter`
-automatically.
-
-Do not invoke `walter-mcp` separately in a terminal during normal use; the MCP
-client launches it over stdio.
-
-To smoke-test the process and its installed entry point:
-
-```bash
-.venv/bin/walter-mcp
+```text
+walter-mcp launches over stdio
+WALTER_BRIDGE_PORT may override the default 43871 port
 ```
 
-It waits for MCP messages on standard input. A blank terminal with no immediate
-output is normal. Stop it with `Ctrl+C`, then let the MCP client launch it.
+Do not run `walter-mcp` separately during normal use; the AI client launches it.
 
-For an already-open AI CLI session, close that old session and use **Launch AI
-CLI** from the dock panel for subsequent sessions.
+</details>
 
-## First live session
+See the [installation and connection guide](docs/user-guide/01-install-and-connect.md) for details.
 
-### 1. Open a model
+## 4. Engineering Workflow
 
-Open an existing `.FCStd` file or create a new document in FreeCAD. Save the
-document normally if you want a persistent file.
+The normal workflow keeps FreeCAD, the AI client and the engineer in one live loop:
 
-Unsaved documents are supported, but snapshots and exports need explicit output
-paths.
+1. Open or save a native document and inspect the live DAG.
+2. Select the object, face or edge that defines engineering intent.
+3. Use the in-workbench PTY terminal or a dock workflow prompt.
+4. Pass the live `state_revision` to each mutating MCP call.
+5. Inspect or audit the result; use ordinary FreeCAD `Ctrl+Z` for atomic rollback.
+6. Copy or continue with a 3-line handoff to avoid stale context.
 
-### 2. Confirm connectivity
+Before structural edits, the `walter-design-alignment` skill requires a concise alignment gate: goal, selected geometry, constraints and verification method. For multi-file projects, W.A.L.T.E.R. follows the `00_master → 01_parts → 03_assemblies` pattern.
 
-In the AI client, ask:
+- [Live editing workflow](docs/user-guide/03-live-edit-workflows.md)
+- [Workflow prompts and handoff](docs/user-guide/README.md)
+- [Multi-file project architecture](docs/adr/0038-hybrid-multi-file-parametric-projects.md)
 
-> Connect to W.A.L.T.E.R., inspect the active FreeCAD document, and tell me its
-> internal object names, labels and current revision.
+## 5. Architecture
 
-The assistant should call `bridge_hello` and `inspect_document`.
-
-### 3. Make a safe native edit
-
-For example:
-
-> Create a native PartDesign body with a VarSet named `Width` set to 40 mm.
-> Keep the change atomic and report the revision. Then inspect the result.
-
-Writes must include the latest `expected_revision`. If you edit the document in
-FreeCAD between assistant turns, the assistant must re-inspect it instead of
-using a stale revision.
-
-If a Sketch or Task Panel is open, W.A.L.T.E.R. refuses mutations with
-`BUSY_IN_EDIT_MODE`. Close the modal editor, then retry after inspecting the
-document again.
-
-### 4. Refer to selected geometry
-
-Select a face, edge or object in FreeCAD, then ask:
-
-> Inspect my current selection, create a fully constrained sketch on a
-> TNP-resistant datum plane, and add four countersunk M4 holes with a 10 mm
-> edge margin.
-
-Use this workflow for phrases such as "this face" or "the selected hole."
-Selection results include internal `Name`, display `Label`, sub-element,
-geometry and feature provenance.
-
-### 5. Review before accepting changes
-
-Every native mutation is an atomic FreeCAD transaction. Inspect the result and:
-
-- press `Ctrl+Z` once to revert the complete assistant operation;
-- press `Ctrl+Y` once to restore it;
-- or continue with another inspected, revision-bound edit.
-
-Do not save merely to make W.A.L.T.E.R. refresh its state; it works in memory.
-
-## Common user workflows
-
-### Native parametric modeling
-
-> Inspect the active document. Add a VarSet parameter `Thickness = 6 mm`, create
-> a fully constrained profile on the XY plane, pad it, and use `Thickness` in the
-> feature expression. Audit the solid when finished.
-
-Available MCP operations include:
-
-- `create_body`, `create_varset`, `set_parameter`
-- `create_sketch`, `add_sketch_geometry_and_constraints`
-- `add_datum_plane`, `add_pad`, `add_pocket`, `add_revolution`
-- `add_pattern`, `add_dressup`, `add_countersunk_hole_pattern`
-
-Generated sketches must report zero degrees of freedom. Structural features are
-kept before dress-ups where the tree order requires it.
-
-### Modify an existing model
-
-> Inspect the live document and preserve every human edit. Change parameter
-> `HoleSpacing` to 28 mm, audit the affected solid, and show the state revision
-> before and after.
-
-If the expected revision is stale, the operation must stop with a structured
-conflict. The assistant should inspect again and ask for confirmation when the
-human edit changes the intended target.
-
-### Geometry and collision audit
-
-> Audit `Body`, `PCB` and `Fixture` for invalid geometry and interference above
-> 0.05 mm³. Highlight exact offending sub-elements without changing the model.
-
-`audit_geometry` is read-only. It reports BOP validity, bounding dimensions,
-volume, center of mass and volume-thresholded pairwise interference.
-
-### FDM review
-
-> Run an FDM audit on the enclosure with 0.8 mm minimum wall thickness and a
-> 45° maximum overhang. Highlight every violation.
-
-`audit_dfm` returns exact object/sub-element findings and does not mutate the
-live model. DFM highlighting changes native FreeCAD selection, not geometry.
-
-### SheetMetal review
-
-> Check the selected SheetMetal objects for bend-radius, bend-to-hole clearance
-> and K-factor violations.
-
-Install and activate the SheetMetal workbench in FreeCAD first. Missing or
-incompatible capabilities return a structured error.
-
-### CNC accessibility review
-
-For a stationary tool:
-
-> Audit this pocket for CNC internal-corner radii, tool reach and fixture
-> collision. Use a 2 mm cutter, 6 mm holder, 5 mm stickout, 15° cutter taper and
-> tool axis (0.2, 0, 1).
-
-For an explicit straight toolpath:
-
-> Sweep the supplied absolute-XY path [(10, 10), (16, 10)] at each detected
-> pocket floor using the same tool and axis.
-
-CNC checks currently use explicit geometry and engineer-supplied straight
-segments. They do **not** infer CAM toolpaths, stock allowance, undercuts,
-controller motion, or multi-setup planning. `tool_taper_angle` describes the
-straight-sided cutter half-angle; the holder remains cylindrical.
-
-### Visual QA
-
-> Capture isometric, front, top and right views, then add a world-space section
-> normal to X at 35 mm. Restore the original camera and clip state.
-
-`capture_viewport` returns images while preserving the engineer's camera. It
-also refuses to replace an engineer-owned active clip plane.
-
-### Static or modal FEM
-
-First ask for capabilities:
-
-> Check FEM capabilities and report Gmsh and CalculiX availability.
-
-Then provide exact native references:
-
-> Run static FEM on `Bracket`, fix `Face1`, apply 0.05 MPa pressure to `Face6`,
-> use steel properties, 2 mm mesh size and a 250 MPa yield strength. Return max
-> von Mises stress, displacement and safety factor with a heatmap.
-
-FEM operations preflight geometry and run as one undoable transaction. Treat the
-reported structured values as engineering data; the heatmap alone is not proof
-of structural safety.
-
-### Verified export
-
-> Export `Bracket` to `/absolute/path/bracket.step` with round-trip verification.
-> Refuse to report success unless dimensional validation passes.
-
-Supported formats:
-
-- STEP
-- 3MF
-- STL
-- DXF from an explicitly selected face and exact face-normal projection
-
-The output is not published as verified if re-import validation fails.
-
-### Semantic snapshot
-
-For a saved document:
-
-> Export a semantic snapshot next to the FCStd file.
-
-For an unsaved document, supply a path ending in `.fcstd.snapshot.json`. The
-snapshot is deterministic and is intended for human-readable Git diffs; it is
-not proof of geometric validity.
-
-### Save As and open document
-
-To preserve the current live DAG under another name:
-
-> Save the active document as `/absolute/path/bracket-v2.FCStd`. Refuse
-> overwrite unless I explicitly approve it.
-
-To open another native document without restarting FreeCAD:
-
-> Open `/absolute/path/reference.FCStd` in W.A.L.T.E.R. and make it the active
-> document.
-
-Relative filenames are resolved next to the active document, and an already
-open document can be switched to by internal `Name` without reopening it:
-
-> Activate the already open `MountImproved` document.
-
-These operations are typed MCP calls executed inside the FreeCAD bridge. The
-controlled Python escape hatch still blocks direct `saveAs`, `saveCopy`,
-`openDocument`, `App`, and `FreeCAD` access.
-
-### TechDraw
-
-> Create a linked first-angle TechDraw page for `Bracket` with front, top and
-> right projections and overall dimensions.
-
-TechDraw creation is a native transaction and can be undone in one step.
-
-### Reusable tools
-
-Always ask the assistant to search before creating one-off Python:
-
-> Search stable reusable tools for a bolt circle, then run the matching tool if
-> it is suitable.
-
-Only stable, schema-valid, AST-checked and tested tools are exposed as reusable.
-Promotion requires source-hash-bound headless-test evidence.
-
-## Safety and co-editing rules
-
-W.A.L.T.E.R. is designed for live collaboration:
-
-- Read the live DAG before structural edits.
-- Resolve objects by internal `Name`; display `Label` is informational.
-- Pass the latest `state_revision` for every write.
-- Stop on `BUSY_IN_EDIT_MODE`, `REVISION_MISMATCH` or uncertain timeouts.
-- Never retry an uncertain mutating request automatically.
-- Keep primary geometry native and parametric.
-- Audit after structural changes.
-- Preserve the user's camera, visibility and selection unless highlighting was
-  explicitly requested.
-
-The Python escape hatch is restricted and transactional. It is for uncovered
-gaps, not a replacement for native MCP modeling tools.
-
-## Troubleshooting
-
-### "Cannot connect to W.A.L.T.E.R. bridge"
-
-1. Open FreeCAD and select the **W.A.L.T.E.R.** workbench.
-2. Use **Start W.A.L.T.E.R. Bridge**.
-3. Confirm the status bar shows `127.0.0.1:43871`.
-4. Verify FreeCAD and `walter-mcp` use the same `WALTER_BRIDGE_PORT`.
-5. Restart the MCP client if it started the process with stale configuration.
-
-### The W.A.L.T.E.R. workbench does not appear
-
-1. Confirm `walter_bridge` is linked/copied into the `Mod` directory reported by
-   `App.getUserAppDataDir()`.
-2. Confirm that the installed directory contains `Init.py` and `InitGui.py`.
-3. Restart FreeCAD.
-4. Inspect FreeCAD's Report View or Python console for addon import errors.
-
-### `BUSY_IN_EDIT_MODE`
-
-Close the active Sketch editor or Task Panel in FreeCAD, inspect the document
-again, then retry with a fresh revision.
-
-### `REVISION_MISMATCH`
-
-A human or another client changed the model. Re-run `inspect_document`, verify
-that the intended object still exists, and apply the operation with the new
-revision.
-
-### FEM capability is unavailable
-
-Ask `get_fem_capabilities` for exact diagnostics. Install/configure Gmsh and
-CalculiX for the FreeCAD installation, then restart FreeCAD and recheck.
-
-### SheetMetal operation is unavailable
-
-Install a compatible SheetMetal workbench, restart FreeCAD, and check
-`get_workbench_capabilities`. The base project does not silently replace missing
-SheetMetal features with non-native geometry.
-
-### Export reports verification failure
-
-Check the returned round-trip diagnostics. Confirm the target directory exists,
-the path is writable, the source object is valid, and the selected DXF face is a
-valid explicit planar support.
-
-## Developer workflow
-
-Read the binding project rules before changing code:
-
-- [AGENTS.md](AGENTS.md)
-- [Engineering plan](docs/PLAN.md)
-- [ADR index](docs/adr/README.md)
-
-Install development dependencies:
-
-```bash
-uv sync --extra dev
+```mermaid
+flowchart LR
+    E[Engineer] --> C[AI MCP Client]
+    C -->|stdio MCP| M[walter_mcp]
+    M -->|127.0.0.1:43871\nNDJSON JSON-RPC| B[walter_bridge]
+    B -->|QTimer + atomic WALTER transaction| D[Live FreeCAD DAG]
+    D --> V[Native FreeCAD viewport]
+    V --> E
 ```
+
+The bridge is stateless at the protocol layer and delegates mutations to FreeCAD's main Qt thread. It binds only to the loopback interface.
+
+```text
+walter_bridge/   FreeCAD workbench and in-process QTimer bridge
+walter_mcp/      Thin stdio MCP proxy and loopback client
+walter_tools/    Reusable native tools, AST gate, registry and tests
+skills/          Engineering workflow and manufacturing skills
+tests/           Unit, headless, GUI and E2E verification
+docs/adr/        Append-only architecture decisions
+```
+
+## 6. MCP Tools and walter_tools/
+
+| Category | Representative operations |
+| --- | --- |
+| Modeling | `create_body`, `create_varset`, `create_sketch`, `add_pad`, `add_pocket`, `add_revolution`, `add_pattern`, `add_dressup` |
+| Inspection | `inspect_document`, `query_document`, `query_sub_elements`, `get_selection`, `capture_viewport` |
+| Audit and DFM | `audit_geometry`, `audit_dfm`, `get_workbench_capabilities`, `get_fem_capabilities` |
+| FEM | `run_fem_analysis` |
+| Assembly and SheetMetal | `create_assembly`, `add_assembly_component`, `add_assembly_joint`, `add_sheetmetal_base_wall`, `add_sheetmetal_bend`, `unfold_sheetmetal` |
+| Export | `export_manufacturing`, `export_semantic_snapshot`, `create_techdraw_page`, `save_document_as`, `open_document`, `activate_document` |
+| Tools and memory | `search_reusable_tools`, `run_reusable_tool`, `get_project_memory`, `append_project_memory`, `query_project_memory` |
+
+<details>
+<summary>Full MCP catalog</summary>
+
+```text
+save_document_as, open_document, activate_document
+get_request_status, get_mcp_audit_summary, query_mcp_audit, get_mcp_result
+get_project_memory, query_project_memory, append_project_memory
+get_workbench_capabilities, get_fem_capabilities
+inspect_document, query_document, query_sub_elements
+run_fem_analysis, audit_geometry, audit_dfm
+export_manufacturing, export_semantic_snapshot, create_techdraw_page
+get_selection, capture_viewport
+create_box, resize_box, create_body, attach_reference_image
+create_varset, set_parameter, set_object_property
+create_sketch, add_sketch_geometry_and_constraints, add_datum_plane
+add_pad, add_pocket, add_revolution, add_pattern, add_dressup
+add_countersunk_hole_pattern
+create_assembly, add_assembly_component, add_assembly_joint
+add_sheetmetal_base_wall, add_sheetmetal_bend, unfold_sheetmetal
+execute_freecad_python
+cleanup_model_tree
+search_reusable_tools, run_reusable_tool
+```
+
+</details>
+
+The current registry contains six passing reusable tools across modeling, analysis and export. Search reusable tools before adding one-off `execute_freecad_python` code. Hot reload takes effect in the running FreeCAD process. Promotion requires valid JSON Schemas, AST validation and a passing native `freecadcmd` test bound to the source hash.
+
+## 7. Current Scope and Tested Baseline
+
+W.A.L.T.E.R. is verified locally against FreeCAD 1.1.1. The repository exposes:
+
+- pure Python unit tests;
+- Ruff and append-only ADR enforcement;
+- native headless FreeCAD and `walter_tools/` tests;
+- live GUI smoke and E2E scenarios;
+- local verification through `./scripts/verify_local.sh`.
+
+Scope boundaries:
+
+- FEM is limited to linear static stress and modal analysis; nonlinear contact, thermal and fatigue studies are not implemented.
+- FDM, SheetMetal and CNC DFM are engineering heuristics, not CAM simulation or certification.
+- CNC support uses explicit geometry and straight-segment sweeps; it does not infer arbitrary toolpaths, controller motion or multi-setup planning.
+- Windows packaging and native verification are currently experimental.
+
+## 8. Security Model
+
+W.A.L.T.E.R. is local-first:
+
+- the FreeCAD bridge binds only to `127.0.0.1:43871`;
+- FreeCAD and the MCP client are intended to run on the same host;
+- no telemetry or cloud service is required;
+- project memory stays in `.walter/project-memory.md`; MCP audit data remains host-local;
+- mutating calls require the latest `state_revision` and are blocked in modal edit mode;
+- uncertain mutating requests are not retried automatically.
+
+The AST gate in `walter_tools/` is a source policy that blocks unsafe constructs and requires native test evidence. It is not an OS sandbox or a substitute for process isolation.
+
+The repository does not use GitHub Actions for release verification.
+
+## 9. Engineering Workflow Verification
 
 Run the complete local verification matrix:
 
 ```bash
-scripts/verify_local.sh
+uv sync --extra dev
+./scripts/verify_local.sh
 ```
 
-It runs:
-
-- pure Python unit tests;
-- Ruff;
-- strict ADR append-only enforcement and the staged local hook;
-- native headless FreeCAD and `walter_tools` tests;
-- phase GUI smoke tests;
-- E2E-1 through E2E-4.
-
-It uses local Flatpak/AppImage installations and Xvfb. It does not require or
-invoke GitHub Actions.
-
-The installed Flatpak FreeCAD may not include pytest. Provision ignored test
-dependencies with:
-
-```bash
-uv pip install --target .freecad-test-deps --python 3.13 'pytest>=8,<10'
-```
-
-Run pure Python unit tests directly with:
+Run focused checks directly:
 
 ```bash
 .venv/bin/pytest -q tests/unit/
-```
-
-Run lint directly with:
-
-```bash
 .venv/bin/ruff check walter_bridge walter_mcp walter_tools tests scripts
 ```
 
-## Project layout
+The staged pre-commit hook is available at `.githooks/pre-commit`.
 
-```text
-walter_bridge/   FreeCAD workbench and in-process live bridge
-walter_mcp/      Thin stdio MCP proxy and loopback client
-walter_tools/    Reusable tools, AST gate, registry and native tests
-skills/          Agent workflow and manufacturing skills
-tests/unit/      Python unit tests
-tests/headless/  Native FreeCAD headless tests
-tests/gui/       Live GUI smoke and E2E harnesses
-docs/PLAN.md     Engineering roadmap and acceptance criteria
-docs/adr/        Append-only architecture decisions
-```
+## 10. Development and ADRs
 
-## Current scope limits
+Read [AGENTS.md](AGENTS.md) before repository changes. The architecture and engineering invariants are recorded in:
 
-The current CNC DFM implementation supports explicit corners, tool reach,
-top-down obstruction, stationary fixtures, straight-segment lateral paths,
-arbitrary positive-Z axes and straight-sided tapered cutters. It does not infer
-CAM toolpaths, stock allowance, undercuts or multi-setup behavior.
+- [Engineering plan](docs/PLAN.md)
+- [Architecture Decision Records](docs/adr/README.md)
+
+ADR files `0001` and later are append-only: new decisions supersede old ones rather than rewriting historical lines. Routine bug fixes do not require a new ADR.
+
+The user guide is maintained in [docs/user-guide/README.md](docs/user-guide/README.md).
+
+## 11. Engineering Notice and Disclaimer
+
+W.A.L.T.E.R. is an assistive AI CAD workflow tool. Its probabilistic outputs, geometry, DFM heuristics, FEM results and exported files are not certified engineering deliverables.
+
+An independent qualified engineer must verify the model and all manufacturing or safety-critical decisions before prototyping or production. W.A.L.T.E.R. is not intended for uncertified critical systems.
+
+The software is provided **“AS IS”**, without warranties of fitness for a particular engineering, manufacturing or safety purpose.
+
+## 12. License and Restrictions
+
+W.A.L.T.E.R. is **Source-Available** and is distributed under the **W.A.L.T.E.R. Source-Available License 1.0 (Apache-2.0 Derived)**.
+
+The license includes territorial and sanctions restrictions for the Russian Federation, the Republic of Belarus, the Islamic Republic of Iran, the Democratic People's Republic of Korea, and designated sanctioned persons or entities under the listed NSDC, OFAC, EU or UK frameworks.
+
+- [LICENSE.md](LICENSE.md)
+- [Copyright and source](https://github.com/ee-kapranov/walter-cad-assistant)
+
+<div align="center">
+
+**Engineered & Made in Ukraine**
+
+</div>
