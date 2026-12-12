@@ -7,6 +7,7 @@ from itertools import combinations
 from typing import Any
 
 from walter_bridge.analysis import audit_geometry, world_shape_copy
+from walter_bridge.dfm_profiles import vendor_profile
 from walter_bridge.protocol import WalterRpcError
 
 DEFAULT_INTERFERENCE_THRESHOLD = 0.05
@@ -1609,6 +1610,87 @@ def highlight_dfm(
     return highlighted
 
 
+def _vendor_profile_violations(
+    profile: dict[str, Any] | None,
+    process: str,
+    shapes: list[tuple[Any, Any]],
+) -> list[dict[str, Any]]:
+    if profile is None:
+        return []
+    rules = profile.get("rules")
+    if not isinstance(rules, dict):
+        return []
+    violations: list[dict[str, Any]] = []
+    name = str(profile["name"]).upper()
+    for obj, shape in shapes:
+        box = getattr(shape, "BoundBox", None)
+        if box is not None:
+            dimensions = sorted(
+                (
+                    float(getattr(box, "XLength", 0.0)),
+                    float(getattr(box, "YLength", 0.0)),
+                    float(getattr(box, "ZLength", 0.0)),
+                )
+            )
+            min_feature = rules.get("min_feature_size_mm")
+            if isinstance(min_feature, (int, float)) and dimensions[0] > 0:
+                threshold = float(min_feature)
+                if dimensions[0] < threshold:
+                    violations.append(
+                        {
+                            "code": f"{name}_MIN_FEATURE_SIZE",
+                            "object_name": obj.Name,
+                            "sub_elements": ["Edge1"],
+                            "measured": dimensions[0],
+                            "threshold": threshold,
+                            "unit": "mm",
+                            "vendor_profile": profile["name"],
+                            "message": (
+                                f"{profile['display_name']} requires features at least "
+                                f"{threshold:g} mm; measured {dimensions[0]:g} mm."
+                            ),
+                        }
+                    )
+            if process == "sheet_metal":
+                min_flange = rules.get("min_flange_length_mm")
+                if isinstance(min_flange, (int, float)):
+                    threshold = float(min_flange)
+                    flange_length = dimensions[-1] if dimensions[-1] < 100 else dimensions[0]
+                    if flange_length < threshold:
+                        violations.append(
+                            {
+                                "code": f"{name}_MIN_FLANGE_LENGTH",
+                                "object_name": obj.Name,
+                                "sub_elements": ["Face1", "Edge1"],
+                                "measured": flange_length,
+                                "threshold": threshold,
+                                "unit": "mm",
+                                "vendor_profile": profile["name"],
+                                "message": (
+                                    f"{profile['display_name']} requires flange length "
+                                    f"at least {threshold:g} mm; measured "
+                                    f"{flange_length:g} mm."
+                                ),
+                            }
+                        )
+        if rules.get("closed_contour_required") is True:
+            is_closed = bool(getattr(shape, "isClosed", lambda: True)())
+            if not is_closed:
+                violations.append(
+                    {
+                        "code": f"{name}_OPEN_CONTOUR",
+                        "object_name": obj.Name,
+                        "sub_elements": ["Edge1"],
+                        "measured": 0,
+                        "threshold": 1,
+                        "unit": "closed_edges",
+                        "vendor_profile": profile["name"],
+                        "message": f"{profile['display_name']} requires closed 2D contours.",
+                    }
+                )
+    return violations
+
+
 def audit_dfm(
     gui: Any | None,
     document: Any,
@@ -1623,6 +1705,18 @@ def audit_dfm(
             "process must be 'fdm', 'sheet_metal', or 'cnc'",
             data={"process": process},
         )
+    resolved_profile = vendor_profile(params.get("vendor_profile"))
+    if resolved_profile is not None:
+        supported = resolved_profile.get("supported_processes", [])
+        if process not in supported:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"vendor_profile={resolved_profile['name']!r} does not support process={process!r}",
+                data={
+                    "vendor_profile": resolved_profile["name"],
+                    "supported_processes": supported,
+                },
+            )
     highlight = params.get("highlight", False)
     if not isinstance(highlight, bool):
         raise WalterRpcError("INVALID_REQUEST", "highlight must be a boolean")
@@ -1767,6 +1861,9 @@ def audit_dfm(
     violations = _geometry_violations(geometry_audit)
     if stock_geometry_audit is not None:
         violations.extend(_geometry_violations(stock_geometry_audit))
+    violations.extend(
+        _vendor_profile_violations(resolved_profile, process, shapes)
+    )
     if process == "fdm":
         minimum = _finite_number(
             params,
@@ -1919,6 +2016,9 @@ def audit_dfm(
                 }
             )
         scope_limitations = _cnc_scope_limitations(shapes)
+    if resolved_profile is not None:
+        rules["vendor_profile"] = resolved_profile["name"]
+        rules["vendor_rules"] = resolved_profile["rules"]
     violations.sort(key=_violation_sort_key)
     highlighted = (
         highlight_dfm(gui, document, violations)
@@ -1929,6 +2029,7 @@ def audit_dfm(
         "doc_name": document.Name,
         "state_revision": state_revision,
         "process": process,
+        "vendor_profile": resolved_profile["name"] if resolved_profile is not None else None,
         "rules": rules,
         "geometry": geometry_audit,
         "violations": violations,

@@ -61,6 +61,8 @@ EXPORT = {
     "export_semantic_snapshot",
     "capture_viewport",
     "create_techdraw_page",
+    "export_techdraw_pdf",
+    "slice_for_3d_printing",
 }
 ECAD = set()
 ROBOTICS = set()
