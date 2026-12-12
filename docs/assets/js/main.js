@@ -471,7 +471,10 @@ function initToolExplorer() {
 
         const mode = document.createElement("span");
         mode.className = `tool-mode mono ${tool.mutates_state ? "rw" : "ro"}`;
-        mode.textContent = tool.mutates_state ? "TX + REV" : "READ-ONLY";
+        mode.textContent =
+          [...tool.required_params, ...tool.optional_params].includes("expected_revision")
+            ? "TX + REV"
+            : "READ-ONLY";
 
         head.append(name, mode);
 

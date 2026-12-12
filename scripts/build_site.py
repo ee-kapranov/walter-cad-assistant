@@ -80,6 +80,8 @@ MCP_CATEGORY_MAP: dict[str, str] = {
     "export_manufacturing": "Export & Docs",
     "export_semantic_snapshot": "Export & Docs",
     "create_techdraw_page": "Export & Docs",
+    "export_techdraw_pdf": "Export & Docs",
+    "slice_for_3d_printing": "Export & Docs",
     # Tools & Python
     "search_reusable_tools": "Tools & Python",
     "run_reusable_tool": "Tools & Python",
@@ -132,8 +134,6 @@ def extract_mcp_tools(path: Path = MCP_SERVER_PATH) -> list[dict[str, Any]]:
                 "description": summary,
                 "required_params": required_params,
                 "optional_params": optional_params,
-                "mutates_state": "expected_revision" in required_params
-                or "expected_revision" in optional_params,
             }
         )
     return tools
@@ -148,15 +148,12 @@ def extract_reusable_tools(path: Path = REGISTRY_PATH) -> list[dict[str, Any]]:
         tools.append(
             {
                 "id": entry["id"],
-                "version": entry["version"],
                 "category": entry["category"],
                 "description": entry["description"],
                 "tags": entry.get("tags", []),
-                "min_freecad_version": entry.get("min_freecad_version", "1.0"),
-                "native_objects_created": entry.get("native_objects_created", []),
                 "test_status": entry.get("test_status", "untested"),
                 "verified_freecad_version": entry.get("verified_freecad_version", ""),
-                "module": entry.get("module", ""),
+                "native_objects_created": entry.get("native_objects_created", []),
                 "required_params": required_params,
             }
         )
