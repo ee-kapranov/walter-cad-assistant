@@ -112,6 +112,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass `
    ```
 
 The dock panel provides **Start W.A.L.T.E.R. Bridge**, **Stop W.A.L.T.E.R. Bridge**, **Launch AI CLI** and **Connect AI**.
+It is opened automatically on FreeCAD startup so W.A.L.T.E.R. controls stay visible across workbench switches.
 
 ### 4. Connect an AI client
 
@@ -226,15 +227,15 @@ search_reusable_tools, run_reusable_tool
 
 </details>
 
-The current registry contains six passing reusable tools across modeling, analysis and export. Search reusable tools before adding one-off `execute_freecad_python` code. Hot reload takes effect in the running FreeCAD process. Promotion requires valid JSON Schemas, AST validation and a passing native `freecadcmd` test bound to the source hash.
+W.A.L.T.E.R. exposes **66 MCP tools** and the current registry contains **8 passing reusable `walter_tools/`** across modeling, analysis and export. Search reusable tools before adding one-off `execute_freecad_python` code. Hot reload takes effect in the running FreeCAD process. Promotion requires valid JSON Schemas, AST validation and a passing native `freecadcmd` or Flatpak FreeCAD test bound to the source hash.
 
 ## 7. Current Scope and Tested Baseline
 
-W.A.L.T.E.R. is verified locally against FreeCAD 1.1.1. The repository exposes:
+W.A.L.T.E.R. is verified locally against Flatpak FreeCAD 26.3.0 (revision 49480). The verified baseline includes:
 
-- pure Python unit tests;
+- 313 pure Python unit tests;
 - Ruff and append-only ADR enforcement;
-- native headless FreeCAD and `walter_tools/` tests;
+- 54 native headless FreeCAD and `walter_tools/` tests;
 - live GUI smoke and E2E scenarios;
 - local verification through `./scripts/verify_local.sh`.
 

@@ -294,7 +294,6 @@ def _export_glb(
             mesh_indices.extend(
                 (base + int(triangle[0]), base + int(triangle[1]), base + int(triangle[2]))
             )
-        start = len(indices)
         indices.extend(mesh_indices)
         mesh_index = len(meshes)
         meshes.append(
@@ -315,22 +314,18 @@ def _export_glb(
         for index in range(0, len(positions), 3)
     )
     index_data = b"".join(struct.pack("<I", index) for index in indices)
-    position_offset = 0
     bin_data = _pad_bytes(position_data) + index_data
-    position_byte_offset = 0
-    index_byte_offset = len(_pad_bytes(position_data))
 
     accessors: list[dict[str, Any]] = []
     buffer_views: list[dict[str, Any]] = []
     gltf_meshes: list[dict[str, Any]] = []
-    position_start = 0
     index_start = len(_pad_bytes(position_data))
     position_cursor = 0
     index_cursor = index_start
     for shape_index, shape in enumerate(shapes):
         vertices, triangles = shape.tessellate(max(mesh_deviation, 0.001))
         vertex_count = len(vertices)
-        index_count = len(triples := triangles) * 3
+        index_count = len(triangles) * 3
         position_accessor = len(accessors)
         position_view = len(buffer_views)
         buffer_views.append(
@@ -341,10 +336,6 @@ def _export_glb(
                 "target": 34962,
             }
         )
-        local_positions = [
-            float(vertex.x)
-            for vertex in vertices
-        ]
         accessor_min = [
             min(float(vertex.x) for vertex in vertices),
             min(float(vertex.y) for vertex in vertices),
@@ -623,7 +614,11 @@ def _export_dxf(
         source = projection_document.addObject("Part::Feature", "SelectedFace")
         source.Shape = face.copy()
         projection_document.recompute()
-        projected = Draft.makeShape2DView(source, normal, [1])
+        make_shape_2d_view = getattr(Draft, "make_shape_2d_view", None)
+        if make_shape_2d_view is not None:
+            projected = make_shape_2d_view(source, normal, [1])
+        else:
+            projected = Draft.makeShape2DView(source, normal, [1])
         projection_document.recompute()
         if projected.Shape.isNull() or not projected.Shape.Edges:
             raise WalterRpcError(

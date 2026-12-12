@@ -382,6 +382,45 @@ def test_registry_schema_version_is_enforced(tmp_path: Path) -> None:
     assert exc_info.value.data["expected_schema_version"] == 1
 
 
+def test_flatpak_freecad_verifier_resolution(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loader = _write_fixture(tmp_path, "def run(document, params):\n    return {}\n")
+    test_path = tmp_path / "tests" / "test_candidate.py"
+    test_path.parent.mkdir()
+
+    monkeypatch.delenv("WALTER_FREECAD_VERIFIER", raising=False)
+    monkeypatch.delenv("FREECAD_APPIMAGE", raising=False)
+    monkeypatch.delenv("APPIMAGE", raising=False)
+    monkeypatch.delenv("FREECAD_FLATPAK_ID", raising=False)
+    monkeypatch.setattr(
+        loader_module.shutil,
+        "which",
+        lambda name: "/usr/bin/flatpak" if name == "flatpak" else None,
+    )
+    monkeypatch.setattr(
+        loader_module.subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(returncode=0),
+    )
+
+    command = loader._freecad_verifier_command(test_path, "dynamic_tool")
+
+    assert command is not None
+    assert command[:7] == [
+        "/usr/bin/flatpak",
+        "run",
+        "--filesystem=host",
+        "--command=freecadcmd",
+        "org.freecad.FreeCAD",
+        "-c",
+        command[6],
+    ]
+    assert command[5] == "-c"
+    assert "import json" in command[6]
+
+
 def test_promotion_without_verifier_keeps_candidate_unstable(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

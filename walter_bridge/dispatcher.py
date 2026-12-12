@@ -25,13 +25,13 @@ from walter_bridge.cleanup import cleanup_model_tree
 from walter_bridge.dfm import audit_dfm
 from walter_bridge.documents import activate_document, open_document, save_document_as
 from walter_bridge.drawing import create_techdraw_page, export_techdraw_pdf
-from walter_bridge.execution import execute_python
 from walter_bridge.ecad import (
     export_kicad_board_outline,
     generate_pcb_mounting_features,
     import_kicad_pcb,
     run_kicad_checks,
 )
+from walter_bridge.execution import execute_python
 from walter_bridge.exporter import export_manufacturing
 from walter_bridge.fem import (
     _restore_visual_state,

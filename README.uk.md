@@ -116,6 +116,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass `
    ```
 
 Dock panel містить **Start W.A.L.T.E.R. Bridge**, **Stop W.A.L.T.E.R. Bridge**, **Launch AI CLI** і **Connect AI**.
+Він відкривається автоматично під час запуску FreeCAD, щоб керування W.A.L.T.E.R. залишалися видимими між перемиканнями workbench.
 
 ### 4. Підключення AI-клієнта
 
@@ -215,15 +216,15 @@ search_reusable_tools, run_reusable_tool
 
 </details>
 
-Поточний registry містить 6 passing reusable tools для modeling, analysis і export. Перед одноразовим `execute_freecad_python` спочатку шукайте reusable tools. Hot reload працює в запущеному процесі FreeCAD. Promotion потребує valid JSON Schema, AST-перевірки та passing native `freecadcmd` test із прив'язкою до source hash.
+W.A.L.T.E.R. exposes **66 MCP tools**, а поточний registry містить **8 passing reusable `walter_tools/`** для modeling, analysis і export. Перед одноразовим `execute_freecad_python` спочатку шукайте reusable tools. Hot reload працює в запущеному процесі FreeCAD. Promotion потребує valid JSON Schema, AST-перевірки та passing native `freecadcmd` або Flatpak FreeCAD test із прив'язкою до source hash.
 
 ## 7. Поточні межі і перевірена база
 
-W.A.L.T.E.R. локально перевірено на FreeCAD 1.1.1. Репозиторій включає:
+W.A.L.T.E.R. локально перевірено на Flatpak FreeCAD 26.3.0 (revision 49480). Перевірена база включає:
 
-- pure Python unit tests;
+- 313 pure Python unit tests;
 - Ruff і append-only ADR enforcement;
-- native headless FreeCAD і `walter_tools/` tests;
+- 54 native headless FreeCAD і `walter_tools/` tests;
 - live GUI smoke і E2E-сценарії;
 - локальну перевірку через `./scripts/verify_local.sh`.
 

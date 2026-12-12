@@ -8,7 +8,19 @@ pytest_bin=${PYTEST_BIN:-"$repo_root/.venv/bin/pytest"}
 ruff_bin=${RUFF_BIN:-"$repo_root/.venv/bin/ruff"}
 freecad_appimage=${FREECAD_APPIMAGE:-${APPIMAGE:-}}
 if [ -z "$freecad_appimage" ]; then
-    freecad_appimage=$(command -v FreeCAD 2>/dev/null || command -v freecad 2>/dev/null || true)
+    freecad_appimage=$(
+        command -v FreeCAD 2>/dev/null ||
+        command -v freecad 2>/dev/null ||
+        true
+    )
+fi
+freecad_headless=${FREECADCMD:-}
+if [ -z "$freecad_headless" ]; then
+    freecad_headless=$(
+        command -v freecadcmd 2>/dev/null ||
+        command -v FreeCADCmd 2>/dev/null ||
+        true
+    )
 fi
 freecad_flatpak_id=${FREECAD_FLATPAK_ID:-org.freecad.FreeCAD}
 freecad_test_deps=${FREECAD_TEST_DEPS:-"$repo_root/.freecad-test-deps"}
@@ -32,8 +44,22 @@ run_gui() {
     test_script=$2
     printf '\n==> %s\n' "$test_script"
     log_file=$(mktemp)
-    if ! timeout "$timeout_seconds" xvfb-run -a \
-        "$freecad_appimage" "$repo_root/$test_script" >"$log_file" 2>&1; then
+    if [ -n "$freecad_appimage" ]; then
+        runner_command="native"
+    else
+        runner_command="flatpak"
+    fi
+    if [ "$runner_command" = "native" ]; then
+        if ! timeout "$timeout_seconds" xvfb-run -a \
+            "$freecad_appimage" "$repo_root/$test_script" >"$log_file" 2>&1; then
+            cat "$log_file"
+            rm -f "$log_file"
+            return 1
+        fi
+    elif ! timeout "$timeout_seconds" xvfb-run -a \
+        flatpak run --filesystem=host --command=FreeCAD "$freecad_flatpak_id" \
+        -c "exec(compile(open('$repo_root/$test_script', encoding='utf-8').read(), '$repo_root/$test_script', 'exec'), {'__file__': '$repo_root/$test_script', '__name__': '__main__'})" \
+        >"$log_file" 2>&1; then
         cat "$log_file"
         rm -f "$log_file"
         return 1
@@ -47,12 +73,18 @@ run_gui() {
     rm -f "$log_file"
 }
 
-require_file "$pytest_bin"
-require_file "$ruff_bin"
-require_file "$freecad_appimage"
-require_command flatpak
 require_command timeout
 require_command xvfb-run
+require_command uv
+
+if [ -z "$freecad_headless" ] && [ -z "$freecad_appimage" ]; then
+    require_command flatpak
+    if ! flatpak info "$freecad_flatpak_id" >/dev/null 2>&1; then
+        printf 'Missing native FreeCAD/AppImage and Flatpak %s\n' \
+            "$freecad_flatpak_id" >&2
+        exit 1
+    fi
+fi
 
 if [ ! -d "$freecad_test_deps" ]; then
     printf 'Missing FreeCAD test dependencies: %s\n' "$freecad_test_deps" >&2
@@ -60,17 +92,17 @@ if [ ! -d "$freecad_test_deps" ]; then
 fi
 
 printf '\n==> Pure Python unit tests\n'
-"$pytest_bin" -q tests/unit/
+uv run pytest tests/unit/ -q
 
 printf '\n==> Ruff\n'
-"$ruff_bin" check walter_bridge walter_mcp walter_tools tests scripts
+uv run ruff check walter_bridge walter_mcp walter_tools tests scripts
 
 printf '\n==> ADR append-only contract\n'
 python3 scripts/check_adr_append_only.py
 
 printf '\n==> CLI and release smoke checks\n'
-python3 -m walter_mcp --help >/dev/null
-python3 -m walter_mcp configure claude-code --port 43871 >/dev/null
+uv run python -m walter_mcp --help >/dev/null
+uv run python -m walter_mcp configure claude-code --port 43871 >/dev/null
 
 printf '\n==> Staged ADR local hook\n'
 if [ -x .githooks/pre-commit ]; then
@@ -78,11 +110,18 @@ if [ -x .githooks/pre-commit ]; then
 fi
 
 printf '\n==> Headless FreeCAD tests\n'
-printf '%s\n' \
+headless_code=$(printf '%s\n' \
     "import sys; sys.path[:0] = [r'$repo_root', r'$freecad_test_deps']" \
-    "import pytest; raise SystemExit(pytest.main(['-q', 'tests/headless/', 'walter_tools/tests/']))" \
-    | flatpak run --filesystem=host --command=/app/bin/FreeCADCmd \
-        "$freecad_flatpak_id" -c
+    "import pytest; raise SystemExit(pytest.main(['-q', 'tests/headless/', 'walter_tools/tests/']))")
+if [ -n "$freecad_headless" ]; then
+    printf '%s\n' "$headless_code" | "$freecad_headless" -c
+elif [ -n "$freecad_appimage" ]; then
+    printf '%s\n' "$headless_code" | "$freecad_appimage" -c
+else
+    printf '%s\n' "$headless_code" |
+        flatpak run --filesystem=host --command=freecadcmd \
+            "$freecad_flatpak_id" -c
+fi
 
 run_gui 180 tests/gui/run_phase1_live_smoke.py
 run_gui 180 tests/gui/run_phase5_launch_smoke.py

@@ -30,6 +30,21 @@ def find_freecad() -> str | None:
         found = shutil.which(name)
         if found:
             return found
+    flatpak = shutil.which("flatpak")
+    if flatpak:
+        flatpak_id = os.environ.get("FREECAD_FLATPAK_ID", "org.freecad.FreeCAD")
+        try:
+            probe = subprocess.run(
+                [flatpak, "info", flatpak_id],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            probe = None
+        if probe is not None and probe.returncode == 0:
+            return flatpak
     return None
 
 
@@ -43,8 +58,22 @@ def check_freecad() -> dict[str, str]:
             "Install FreeCAD 1.1.4+ or add FreeCAD to PATH",
         )
     try:
+        if Path(executable).name == "flatpak":
+            flatpak_id = os.environ.get(
+                "FREECAD_FLATPAK_ID",
+                "org.freecad.FreeCAD",
+            )
+            command = [
+                executable,
+                "run",
+                "--command=freecadcmd",
+                flatpak_id,
+                "--version",
+            ]
+        else:
+            command = [executable, "--version"]
         probe = subprocess.run(
-            [executable, "--version"],
+            command,
             check=False,
             capture_output=True,
             text=True,
@@ -216,6 +245,8 @@ def check_lmstudio(
 
 def check_external_tools() -> list[dict[str, str]]:
     checks: list[dict[str, str]] = []
+    flatpak = shutil.which("flatpak")
+    flatpak_id = os.environ.get("FREECAD_FLATPAK_ID", "org.freecad.FreeCAD")
     for name, binary, fix in (
         ("Gmsh", "gmsh", "Install Gmsh and add it to PATH"),
         ("CalculiX", "ccx", "Install CalculiX and add it to PATH"),
@@ -224,6 +255,28 @@ def check_external_tools() -> list[dict[str, str]]:
         ("Blender", "blender", "Install Blender and add it to PATH"),
     ):
         found = shutil.which(binary)
+        if found is None and flatpak and binary in {"gmsh", "ccx"}:
+            try:
+                probe = subprocess.run(
+                    [
+                        flatpak,
+                        "run",
+                        "--command=sh",
+                        flatpak_id,
+                        "-c",
+                        f"command -v {binary}",
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                probe = None
+            if probe is not None and probe.returncode == 0:
+                flatpak_path = (probe.stdout or "").strip()
+                if flatpak_path:
+                    found = f"{flatpak_path} (Flatpak)"
         checks.append(
             _check(name, "PASS" if found else "WARN", found or "Not found", fix)
         )

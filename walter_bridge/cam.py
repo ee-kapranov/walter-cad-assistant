@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from pathlib import Path
@@ -9,6 +10,8 @@ from typing import Any
 
 from walter_bridge.protocol import WalterRpcError
 from walter_tools.sdk import resolve_cam_module
+
+LOGGER = logging.getLogger(__name__)
 
 _POST_PROCESSORS = ("grbl", "linuxcnc", "fanuc", "haas", "mach3_mach4")
 _OPERATIONS = ("Profile", "PocketShape", "Drilling", "Face", "Adaptive")
@@ -99,8 +102,19 @@ def create_cam_job(document: Any, params: dict[str, Any]) -> dict[str, Any]:
         try:
             job.Stock = job.Stock
             job.Stock.setPropertyStatus("Length", "-ReadOnly")
-        except (AttributeError, TypeError, ValueError, RuntimeError):
-            pass
+        except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
+            try:
+                import FreeCAD
+
+                FreeCAD.Console.PrintWarning(
+                    "W.A.L.T.E.R. could not normalize native CAM Stock "
+                    f"properties: {type(exc).__name__}: {exc}\n"
+                )
+            except (ImportError, AttributeError) as console_exc:
+                LOGGER.warning(
+                    "W.A.L.T.E.R. could not print CAM Stock warning: %s",
+                    console_exc,
+                )
     wcs = params.get("wcs_origin", "G54")
     if not isinstance(wcs, str) or not wcs:
         raise WalterRpcError("INVALID_REQUEST", "wcs_origin must be a non-empty string")

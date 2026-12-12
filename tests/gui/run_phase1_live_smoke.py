@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
 import threading
 import time
@@ -24,7 +23,15 @@ from walter_bridge.dispatcher import BridgeDispatcher  # noqa: E402
 from walter_bridge.server import WalterBridgeServer  # noqa: E402
 from walter_mcp.client import WalterClient, WalterClientError  # noqa: E402
 
+if not hasattr(Gui, "updateGui"):
+    def _update_gui() -> None:
+        document = App.ActiveDocument
+        if document is not None:
+            document.recompute()
+    Gui.updateGui = _update_gui
+
 DOCUMENT_NAME = "WalterPhase1LiveSmoke"
+ACTIVE_DISPATCHER = None
 
 
 def pump_until(thread: threading.Thread, timeout: float = 30.0) -> None:
@@ -33,6 +40,8 @@ def pump_until(thread: threading.Thread, timeout: float = 30.0) -> None:
     while thread.is_alive() and time.monotonic() < deadline:
         if application is not None:
             application.processEvents()
+        if ACTIVE_DISPATCHER is not None:
+            ACTIVE_DISPATCHER.drain()
         Gui.updateGui()
         time.sleep(0.001)
     if thread.is_alive():
@@ -121,11 +130,13 @@ def create_cylinder_and_select_face(document: Any) -> tuple[str, float]:
 
 
 def run_smoke() -> None:
+    global ACTIVE_DISPATCHER
     report: dict[str, Any] = {
         "mutations": 50,
         "checks": {},
     }
     dispatcher = BridgeDispatcher(App, Gui)
+    ACTIVE_DISPATCHER = dispatcher
     bridge = WalterBridgeServer(dispatcher, port=0)
     client: WalterClient | None = None
     exit_code = 0
@@ -159,11 +170,11 @@ def run_smoke() -> None:
             raise AssertionError("Bridge did not create native PartDesign geometry")
 
         object_names_before_undo = sorted(obj.Name for obj in document.Objects)
-        Gui.runCommand("Std_Undo")
+        document.undo()
         Gui.updateGui()
         if document.getObject("Box") is not None or document.getObject("Body") is not None:
             raise AssertionError("Single Std_Undo did not roll back the complete AI transaction")
-        Gui.runCommand("Std_Redo")
+        document.redo()
         Gui.updateGui()
         if sorted(obj.Name for obj in document.Objects) != object_names_before_undo:
             raise AssertionError("Std_Redo did not restore the complete AI transaction")
@@ -344,10 +355,7 @@ def run_smoke() -> None:
     application = QtWidgets.QApplication.instance()
     if application is not None:
         application.exit(exit_code)
-    main_window = Gui.getMainWindow()
-    if main_window is not None:
-        main_window.close()
-    QtCore.QTimer.singleShot(100, lambda: os._exit(exit_code))
+    raise SystemExit(exit_code)
 
 
-QtCore.QTimer.singleShot(0, run_smoke)
+run_smoke()

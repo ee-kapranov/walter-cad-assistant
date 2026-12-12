@@ -150,9 +150,11 @@ if getattr(App, "GuiUp", False):
         import FreeCAD as local_app
         import FreeCADGui as local_gui
 
+        from walter_bridge.panel import show_panel
         from walter_bridge.startup import auto_start_bridge
 
         auto_start_bridge(local_app, local_gui)
+        show_panel(local_app, local_gui)
 
 
     QtCore.QTimer.singleShot(0, _auto_start)

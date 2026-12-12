@@ -111,10 +111,20 @@ _REQUIRED_ENTRY_KEYS = {
 }
 _SOURCE_HASH = re.compile(r"^[0-9a-f]{64}$")
 _CATEGORIES = {"modeling", "analysis", "dfm", "export", "inspection"}
-_SCHEMA_TYPES = {"object", "array", "string", "number", "integer", "boolean"}
+_SCHEMA_TYPES = {
+    "object",
+    "array",
+    "string",
+    "number",
+    "integer",
+    "boolean",
+    "null",
+}
 _SCHEMA_KEYS = {
     "additionalProperties",
     "enum",
+    "exclusiveMaximum",
+    "exclusiveMinimum",
     "items",
     "maxItems",
     "maximum",
@@ -345,7 +355,18 @@ def _validate_json_schema(schema: Any, path: str) -> None:
             data={"policy": "registry_schema", "path": path, "unknown": unknown},
         )
     schema_type = schema.get("type")
-    if schema_type not in _SCHEMA_TYPES:
+    if isinstance(schema_type, list):
+        valid_union = bool(schema_type) and all(
+            isinstance(item, str) and item in _SCHEMA_TYPES
+            for item in schema_type
+        )
+        if not valid_union:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"JSON Schema at {path} has unsupported type {schema_type!r}",
+                data={"policy": "registry_schema", "path": path},
+            )
+    elif schema_type not in _SCHEMA_TYPES:
         raise WalterRpcError(
             "INVALID_REQUEST",
             f"JSON Schema at {path} has unsupported type {schema_type!r}",

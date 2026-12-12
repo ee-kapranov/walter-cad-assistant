@@ -7,7 +7,12 @@ import os
 from pathlib import Path
 from typing import Any
 
-import FreeCAD as App
+try:
+    import FreeCAD as App
+except ImportError:
+    from types import SimpleNamespace
+
+    App = SimpleNamespace(GuiUp=False)
 
 WORKFLOW_PROMPT_PRESETS: tuple[tuple[str, str], ...] = (
     (
@@ -36,6 +41,25 @@ WORKFLOW_PROMPT_PRESETS: tuple[tuple[str, str], ...] = (
         "format only with round-trip verification and a complete report.",
     ),
 )
+
+
+def build_handoff_note(
+    doc_name: str | None,
+    state_revision: int,
+    active_body: str | None = None,
+    last_transaction: str | None = None,
+    next_goal: str = "<NEXT GOAL>",
+) -> str:
+    """Build a compact, clipboard-safe handoff without importing Qt."""
+    document = doc_name or "No active document"
+    body = active_body or "none"
+    transaction = last_transaction or "None yet"
+    return (
+        f"[W.A.L.T.E.R. Handoff] Doc: {document} "
+        f"(rev: {state_revision}, Body: {body})\n"
+        f"Last milestone: {transaction}\n"
+        f"Next goal: {next_goal} — run inspect_document() first to verify live state."
+    )
 
 
 if getattr(App, "GuiUp", False):
@@ -88,6 +112,11 @@ if getattr(App, "GuiUp", False):
             self.rotate_token_button = QtWidgets.QPushButton("Rotate Pairing Token")
             layout.addWidget(self.rotate_token_button)
 
+            self.copy_handoff_button = QtWidgets.QPushButton(
+                "Copy 3-Line Handoff"
+            )
+            layout.addWidget(self.copy_handoff_button)
+
             self.transactions = QtWidgets.QListWidget()
             self.transactions.setMinimumHeight(90)
             self.transactions.setMaximumHeight(150)
@@ -131,6 +160,7 @@ if getattr(App, "GuiUp", False):
             self.start_button.clicked.connect(self.start_clicked)
             self.stop_button.clicked.connect(self.stop_clicked)
             self.rotate_token_button.clicked.connect(self.rotate_pairing_token)
+            self.copy_handoff_button.clicked.connect(self.copy_handoff)
             self.connect_button.clicked.connect(self.connect_ai)
             self.workflow_prompt_selector.activated.connect(
                 lambda _index: self.copy_workflow_prompt()
@@ -190,6 +220,47 @@ if getattr(App, "GuiUp", False):
                 return
             QtWidgets.QApplication.clipboard().setText(prompt)
             self.status_label.setText("Workflow prompt copied to clipboard")
+
+        def copy_handoff(self) -> None:
+            document = App.ActiveDocument
+            bridge = active_bridge()
+            state_revision = 0
+            active_body = None
+            last_transaction = None
+            if document is not None:
+                if bridge is not None:
+                    state_revision = bridge.dispatcher.revisions.revision(document)
+                bodies = [
+                    obj
+                    for obj in getattr(document, "Objects", [])
+                    if getattr(obj, "TypeId", None) == "PartDesign::Body"
+                ]
+                if bodies:
+                    active_body = getattr(bodies[-1], "Name", None)
+            if bridge is not None:
+                transactions = bridge.status()["recent_transactions"]
+                for transaction in reversed(transactions):
+                    summary = transaction.get("summary")
+                    method = transaction.get("method")
+                    status = transaction.get("status")
+                    if isinstance(summary, str) and summary:
+                        last_transaction = summary
+                    elif isinstance(method, str) and method:
+                        last_transaction = (
+                            f"{method} ({status})"
+                            if isinstance(status, str)
+                            else method
+                        )
+                    if last_transaction:
+                        break
+            note = build_handoff_note(
+                getattr(document, "Name", None),
+                state_revision,
+                active_body,
+                last_transaction,
+            )
+            QtWidgets.QApplication.clipboard().setText(note)
+            self.status_label.setText("3-line handoff copied to clipboard")
 
         def _local_mcp_config(self) -> dict[str, object]:
             command = mcp_command(load_config()).resolve()

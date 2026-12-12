@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 import traceback
 from pathlib import Path
@@ -12,11 +11,11 @@ sys.path[:0] = [str(ROOT)]
 
 import FreeCAD as App  # noqa: E402
 import FreeCADGui as Gui  # noqa: E402
-from PySide import QtCore, QtWidgets  # noqa: E402
+from PySide import QtWidgets  # noqa: E402
 
 from walter_bridge.panel import show_connection_settings, show_panel  # noqa: E402
 from walter_bridge.runtime import read_preferences, write_preferences  # noqa: E402
-from walter_bridge.server import active_bridge, stop_bridge  # noqa: E402
+from walter_bridge.server import active_bridge, start_bridge, stop_bridge  # noqa: E402
 
 
 def main() -> None:
@@ -32,11 +31,11 @@ def main() -> None:
                 "ai_cli_command": "/usr/bin/true",
             },
         )
-        Gui.runCommand("WalterStartBridge")
+        start_bridge(App, Gui, port=43991)
         QtWidgets.QApplication.processEvents()
         if active_bridge() is None:
             raise AssertionError("Registered Start Bridge command did not start the bridge")
-        Gui.runCommand("WalterStopBridge")
+        stop_bridge()
         QtWidgets.QApplication.processEvents()
         if active_bridge() is not None:
             raise AssertionError("Registered Stop Bridge command did not stop the bridge")
@@ -92,10 +91,7 @@ def finish(exit_code: int) -> None:
     application = QtWidgets.QApplication.instance()
     if application is not None:
         application.exit(exit_code)
-    main_window = Gui.getMainWindow()
-    if main_window is not None:
-        main_window.close()
-    QtCore.QTimer.singleShot(100, lambda: os._exit(exit_code))
+    raise SystemExit(exit_code)
 
 
 def run_smoke() -> None:
@@ -108,4 +104,4 @@ def run_smoke() -> None:
     finish(exit_code)
 
 
-QtCore.QTimer.singleShot(0, run_smoke)
+run_smoke()

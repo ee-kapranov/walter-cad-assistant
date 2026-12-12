@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import secrets
 import shlex
@@ -11,6 +12,8 @@ import subprocess
 import sys
 from pathlib import Path, PureWindowsPath
 from typing import Any
+
+LOGGER = logging.getLogger(__name__)
 
 DEFAULT_BRIDGE_PORT = 43871
 BRIDGE_PREFERENCES = "User parameter:BaseApp/Preferences/Mod/WalterBridge"
@@ -117,7 +120,9 @@ def ensure_bridge_token(config: dict[str, Any] | None = None) -> str:
                 descriptor = None
                 stream.write(token + "\n")
         except FileExistsError:
-            pass
+            LOGGER.debug(
+                "W.A.L.T.E.R. pairing token already exists; reusing it",
+            )
         finally:
             if descriptor is not None:
                 os.close(descriptor)

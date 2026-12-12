@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import xml.etree.ElementTree as ET
+from pathlib import Path
 from typing import Any
 
-from walter_bridge.inspector import object_summary
 from walter_bridge.protocol import WalterRpcError
 
 
@@ -128,8 +127,14 @@ def export_robotics_model(
         ET.SubElement(
             inertial,
             "origin",
-            {"xyz": f"{float(box.Center.x)*1e-3:.9g} {float(box.Center.y)*1e-3:.9g} {float(box.Center.z)*1e-3:.9g}",
-             "rpy": "0 0 0"},
+            {
+                "xyz": (
+                    f"{float(box.Center.x) * 1e-3:.9g} "
+                    f"{float(box.Center.y) * 1e-3:.9g} "
+                    f"{float(box.Center.z) * 1e-3:.9g}"
+                ),
+                "rpy": "0 0 0",
+            },
         )
         ET.SubElement(inertial, "mass", {"value": f"{mass:.9g}"})
         ET.SubElement(

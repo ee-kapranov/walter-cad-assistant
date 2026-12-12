@@ -260,8 +260,19 @@ def slice_for_3d_printing(
             },
         )
 
-    candidates = sorted(gcode_path.parent.glob("*.gcode"), key=lambda path: path.stat().st_mtime, reverse=True)
-    parsed_gcode = _parse_gcode(gcode_path if gcode_path.is_file() else candidates[0] if candidates else gcode_path)
+    candidates = sorted(
+        gcode_path.parent.glob("*.gcode"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    selected_gcode = (
+        gcode_path
+        if gcode_path.is_file()
+        else candidates[0]
+        if candidates
+        else gcode_path
+    )
+    parsed_gcode = _parse_gcode(selected_gcode)
     parsed_3mf = _parse_3mf(output_3mf)
     return {
         "verified_3mf": export,

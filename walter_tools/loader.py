@@ -708,14 +708,29 @@ class ToolLoader:
                 return [resolved, "-c", python_code]
         flatpak = shutil.which("flatpak")
         if flatpak:
-            return [
-                flatpak,
-                "run",
-                "--filesystem=host",
-                "--command=/app/bin/FreeCADCmd",
-                os.environ.get("FREECAD_FLATPAK_ID", "org.freecad.FreeCAD"),
-                "-c",
-                python_code,
-            ]
+            flatpak_id = os.environ.get(
+                "FREECAD_FLATPAK_ID",
+                "org.freecad.FreeCAD",
+            )
+            try:
+                probe = subprocess.run(
+                    [flatpak, "info", flatpak_id],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                probe = None
+            if probe is not None and probe.returncode == 0:
+                return [
+                    flatpak,
+                    "run",
+                    "--filesystem=host",
+                    "--command=freecadcmd",
+                    flatpak_id,
+                    "-c",
+                    python_code,
+                ]
         return None
 

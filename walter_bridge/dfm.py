@@ -277,8 +277,20 @@ def _injection_molding_violations(
                         "limit": max_wall_ratio,
                     }
                 )
-    except (AttributeError, TypeError, ValueError):
-        pass
+    except (AttributeError, TypeError, ValueError) as exc:
+        violations.append(
+            {
+                "rule": "wall_thickness_ratio",
+                "object": None,
+                "sub_element": None,
+                "message": (
+                    "Wall-thickness ratio could not be measured: "
+                    f"{type(exc).__name__}: {exc}"
+                ),
+                "measured_value": None,
+                "limit": max_wall_ratio,
+            }
+        )
     return violations
 
 

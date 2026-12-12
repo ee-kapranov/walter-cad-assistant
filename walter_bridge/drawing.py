@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import math
 import time
-import base64
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +57,37 @@ def _positive_scale(params: dict[str, Any]) -> float:
             "scale must be a finite positive number",
         )
     return float(value)
+
+
+def _resolve_projection_views(group: Any) -> tuple[Any, Any, Any]:
+    front = group.getItemByLabel("Front")
+    top = group.getItemByLabel("Top")
+    right = group.getItemByLabel("Right")
+    if any(view is None for view in (front, top, right)):
+        raise WalterRpcError(
+            "WORKBENCH_UNAVAILABLE",
+            "TechDraw projection group did not expose all required views",
+        )
+    return front, top, right
+
+
+def _position_projection_views(
+    front: Any,
+    top: Any,
+    right: Any,
+) -> None:
+    positions = (
+        (front, 95.0, 70.0),
+        (top, 95.0, 155.0),
+        (right, 200.0, 70.0),
+    )
+    for view, x, y in positions:
+        if hasattr(view, "LockPosition"):
+            view.LockPosition = True
+        if hasattr(view, "X"):
+            view.X = x
+        if hasattr(view, "Y"):
+            view.Y = y
 
 
 def _template_path(app: Any, params: dict[str, Any]) -> Path:
@@ -252,6 +283,18 @@ def _view_layout(group: Any) -> dict[str, Any]:
         y = float(getattr(view, "Y", 0.0))
         width = float(getattr(view, "Width", 0.0))
         height = float(getattr(view, "Height", 0.0))
+        if width <= 0 or height <= 0:
+            try:
+                vertices = _projected_vertices(view)
+                if width <= 0:
+                    x_values = [float(point.x) for _name, point in vertices]
+                    width = max(x_values) - min(x_values)
+                if height <= 0:
+                    y_values = [float(point.y) for _name, point in vertices]
+                    height = max(y_values) - min(y_values)
+            except (WalterRpcError, AttributeError, TypeError, ValueError):
+                width = 0.0
+                height = 0.0
         rectangles.append((str(view.Label), x, y, width, height))
     for index, first in enumerate(rectangles):
         for second in rectangles[index + 1 :]:
@@ -387,6 +430,14 @@ def create_techdraw_page(
                     data={"projection": projection},
                 )
         document.recompute()
+        front = group.getItemByLabel("Front")
+        top = group.getItemByLabel("Top")
+        right = group.getItemByLabel("Right")
+        if any(view is None for view in (front, top, right)):
+            raise WalterRpcError(
+                "WORKBENCH_UNAVAILABLE",
+                "TechDraw projection group did not expose all required views",
+            )
         for view in (front, top, right):
             if hasattr(view, "HardHidden"):
                 view.HardHidden = True
@@ -398,16 +449,9 @@ def create_techdraw_page(
         for view in group.Views:
             view.autoPosition()
         document.recompute()
-
-        front = group.getItemByLabel("Front")
-        top = group.getItemByLabel("Top")
-        right = group.getItemByLabel("Right")
-        if any(view is None for view in (front, top, right)):
-            raise WalterRpcError(
-                "WORKBENCH_UNAVAILABLE",
-                "TechDraw projection group did not expose all required views",
-            )
         _wait_for_projection_vertices([front, top, right], timeout_seconds)
+        _position_projection_views(front, top, right)
+        document.recompute()
         dimensions = [
             _dimension(
                 document,

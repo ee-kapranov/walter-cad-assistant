@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import re
 import shutil
 import subprocess
@@ -229,7 +228,11 @@ def run_kicad_checks(
             "INVALID_REQUEST",
             "check must be drc, erc, gerbers, or bom",
         )
-    command = [binary, "pcb", "drc", input_path] if check == "drc" else [binary, "pcb", check, input_path]
+    command = (
+        [binary, "pcb", "drc", input_path]
+        if check == "drc"
+        else [binary, "pcb", check, input_path]
+    )
     if check == "erc":
         command = [binary, "sch", "erc", input_path]
     completed = subprocess.run(
