@@ -8,11 +8,11 @@
     "freecad_version": "1.1.1"
   },
   "counts": {
-    "mcp_tools": 51,
-    "reusable_tools": 6,
-    "adrs": 43,
-    "unit_tests": 282,
-    "headless_tests": 48,
+    "mcp_tools": 53,
+    "reusable_tools": 7,
+    "adrs": 44,
+    "unit_tests": 287,
+    "headless_tests": 49,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
@@ -20,7 +20,7 @@
     "Inspection & Lifecycle": 20,
     "FEM": 1,
     "Audit & DFM": 2,
-    "Export & Docs": 3,
+    "Export & Docs": 5,
     "Modeling": 16,
     "Assembly & SheetMetal": 6,
     "Tools & Python": 3
@@ -31,8 +31,7 @@
       "category": "Inspection & Lifecycle",
       "description": "Check W.A.L.T.E.R. connectivity, protocol compatibility, and active document state.",
       "required_params": [],
-      "optional_params": [],
-      "mutates_state": false
+      "optional_params": []
     },
     {
       "name": "save_document_as",
@@ -45,8 +44,7 @@
       "optional_params": [
         "overwrite",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "open_document",
@@ -55,8 +53,7 @@
       "required_params": [
         "file_path"
       ],
-      "optional_params": [],
-      "mutates_state": false
+      "optional_params": []
     },
     {
       "name": "activate_document",
@@ -65,8 +62,7 @@
       "required_params": [
         "doc_name"
       ],
-      "optional_params": [],
-      "mutates_state": false
+      "optional_params": []
     },
     {
       "name": "get_request_status",
@@ -75,8 +71,7 @@
       "required_params": [
         "request_id"
       ],
-      "optional_params": [],
-      "mutates_state": false
+      "optional_params": []
     },
     {
       "name": "get_mcp_audit_summary",
@@ -85,8 +80,7 @@
       "required_params": [],
       "optional_params": [
         "limit"
-      ],
-      "mutates_state": false
+      ]
     },
     {
       "name": "query_mcp_audit",
@@ -104,8 +98,7 @@
         "until",
         "offset",
         "limit"
-      ],
-      "mutates_state": false
+      ]
     },
     {
       "name": "get_mcp_result",
@@ -116,24 +109,21 @@
         "result_id",
         "trace_id",
         "bridge_request_id"
-      ],
-      "mutates_state": false
+      ]
     },
     {
       "name": "get_project_memory",
       "category": "Inspection & Lifecycle",
       "description": "Read durable engineering memory from this project's .walter folder.",
       "required_params": [],
-      "optional_params": [],
-      "mutates_state": false
+      "optional_params": []
     },
     {
       "name": "list_toolsets",
       "category": "Inspection & Lifecycle",
       "description": "List available MCP toolsets and their exact tool memberships.",
       "required_params": [],
-      "optional_params": [],
-      "mutates_state": false
+      "optional_params": []
     },
     {
       "name": "query_project_memory",
@@ -147,8 +137,7 @@
         "until",
         "offset",
         "limit"
-      ],
-      "mutates_state": false
+      ]
     },
     {
       "name": "append_project_memory",
@@ -158,24 +147,21 @@
         "category",
         "content"
       ],
-      "optional_params": [],
-      "mutates_state": false
+      "optional_params": []
     },
     {
       "name": "get_workbench_capabilities",
       "category": "Inspection & Lifecycle",
       "description": "Report native Assembly and SheetMetal capability without mutating FreeCAD.",
       "required_params": [],
-      "optional_params": [],
-      "mutates_state": false
+      "optional_params": []
     },
     {
       "name": "get_fem_capabilities",
       "category": "Inspection & Lifecycle",
       "description": "Report native FEM modules and Gmsh/CalculiX availability without mutation.",
       "required_params": [],
-      "optional_params": [],
-      "mutates_state": false
+      "optional_params": []
     },
     {
       "name": "inspect_document",
@@ -188,8 +174,7 @@
         "filter",
         "offset",
         "limit"
-      ],
-      "mutates_state": false
+      ]
     },
     {
       "name": "query_document",
@@ -205,8 +190,7 @@
         "offset",
         "limit",
         "doc_name"
-      ],
-      "mutates_state": false
+      ]
     },
     {
       "name": "query_sub_elements",
@@ -227,8 +211,7 @@
         "offset",
         "limit",
         "doc_name"
-      ],
-      "mutates_state": false
+      ]
     },
     {
       "name": "run_fem_analysis",
@@ -255,8 +238,7 @@
         "capture_heatmap",
         "analysis_name",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "audit_geometry",
@@ -268,8 +250,7 @@
       "optional_params": [
         "interference_threshold",
         "doc_name"
-      ],
-      "mutates_state": false
+      ]
     },
     {
       "name": "audit_dfm",
@@ -280,6 +261,7 @@
       ],
       "optional_params": [
         "process",
+        "vendor_profile",
         "min_wall_thickness",
         "max_overhang_angle",
         "min_bend_radius_factor",
@@ -300,8 +282,7 @@
         "interference_threshold",
         "highlight",
         "doc_name"
-      ],
-      "mutates_state": false
+      ]
     },
     {
       "name": "export_manufacturing",
@@ -319,8 +300,7 @@
         "mesh_volume_relative_tolerance",
         "overwrite",
         "doc_name"
-      ],
-      "mutates_state": false
+      ]
     },
     {
       "name": "export_semantic_snapshot",
@@ -331,13 +311,12 @@
         "output_path",
         "overwrite",
         "doc_name"
-      ],
-      "mutates_state": false
+      ]
     },
     {
       "name": "create_techdraw_page",
       "category": "Export & Docs",
-      "description": "Create a native three-view TechDraw page with linked overall dimensions.",
+      "description": "Create a native production-ready three-view TechDraw page.",
       "required_params": [
         "object_names",
         "expected_revision"
@@ -348,9 +327,45 @@
         "template_path",
         "projection_standard",
         "scale",
+        "deadline_ms",
+        "title_block",
+        "hole_callouts",
         "doc_name"
+      ]
+    },
+    {
+      "name": "export_techdraw_pdf",
+      "category": "Export & Docs",
+      "description": "Export a recomputed TechDraw page to verified PDF with a PNG preview.",
+      "required_params": [
+        "output_path"
       ],
-      "mutates_state": true
+      "optional_params": [
+        "page_name",
+        "preview_path",
+        "deadline_ms",
+        "overwrite",
+        "doc_name"
+      ]
+    },
+    {
+      "name": "slice_for_3d_printing",
+      "category": "Export & Docs",
+      "description": "Slice verified 3MF with OrcaSlicer and return print-time and filament estimates.",
+      "required_params": [
+        "object_names",
+        "output_3mf"
+      ],
+      "optional_params": [
+        "printer_profile",
+        "filament_profile",
+        "process_profile",
+        "gcode_output",
+        "orca_slicer_binary",
+        "timeout_ms",
+        "overwrite",
+        "doc_name"
+      ]
     },
     {
       "name": "get_selection",
@@ -359,8 +374,7 @@
       "required_params": [],
       "optional_params": [
         "doc_name"
-      ],
-      "mutates_state": false
+      ]
     },
     {
       "name": "capture_viewport",
@@ -376,8 +390,7 @@
         "output_dir",
         "overwrite",
         "frame_object_name"
-      ],
-      "mutates_state": false
+      ]
     },
     {
       "name": "create_box",
@@ -394,8 +407,7 @@
         "object_name",
         "label",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "resize_box",
@@ -410,8 +422,7 @@
         "width",
         "height",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "create_body",
@@ -424,8 +435,7 @@
         "body_name",
         "label",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "attach_reference_image",
@@ -444,8 +454,7 @@
         "object_name",
         "label",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "create_varset",
@@ -459,8 +468,7 @@
         "varset_name",
         "label",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "set_parameter",
@@ -475,8 +483,7 @@
         "value",
         "expression",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "set_object_property",
@@ -493,8 +500,7 @@
         "expression",
         "references",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "create_sketch",
@@ -511,8 +517,7 @@
         "support_sub_element",
         "allow_generated_face",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "add_sketch_geometry_and_constraints",
@@ -526,8 +531,7 @@
       ],
       "optional_params": [
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "add_datum_plane",
@@ -546,8 +550,7 @@
         "offset_z",
         "offset_expression",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "add_pad",
@@ -564,8 +567,7 @@
         "length",
         "length_expression",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "add_pocket",
@@ -582,8 +584,7 @@
         "length",
         "length_expression",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "add_revolution",
@@ -601,8 +602,7 @@
         "angle",
         "angle_expression",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "add_pattern",
@@ -624,8 +624,7 @@
         "angle",
         "angle_expression",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "add_dressup",
@@ -644,8 +643,7 @@
         "size",
         "size_expression",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "add_countersunk_hole_pattern",
@@ -670,8 +668,7 @@
         "hole_depth_expression",
         "countersink_depth_expression",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "create_assembly",
@@ -685,8 +682,7 @@
         "label",
         "joint_group_name",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "add_assembly_component",
@@ -701,8 +697,7 @@
         "object_name",
         "label",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "add_assembly_joint",
@@ -719,8 +714,7 @@
         "object_name",
         "label",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "add_sheetmetal_base_wall",
@@ -741,8 +735,7 @@
         "object_name",
         "label",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "add_sheetmetal_bend",
@@ -763,8 +756,7 @@
         "object_name",
         "label",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "unfold_sheetmetal",
@@ -779,8 +771,7 @@
         "unfold_object_name",
         "label",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "execute_freecad_python",
@@ -793,8 +784,7 @@
       ],
       "optional_params": [
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "cleanup_model_tree",
@@ -807,8 +797,7 @@
         "hide_object_names",
         "delete_object_names",
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     },
     {
       "name": "search_reusable_tools",
@@ -818,8 +807,7 @@
       "optional_params": [
         "query",
         "category"
-      ],
-      "mutates_state": false
+      ]
     },
     {
       "name": "run_reusable_tool",
@@ -832,14 +820,12 @@
       ],
       "optional_params": [
         "doc_name"
-      ],
-      "mutates_state": true
+      ]
     }
   ],
   "reusable_tools": [
     {
       "id": "cantilever_snap_fit",
-      "version": "1.0.0",
       "category": "modeling",
       "description": "Create a VarSet-driven native cantilever beam and integral snap-fit hook on a PartDesign body.",
       "tags": [
@@ -850,14 +836,12 @@
         "native",
         "parametric"
       ],
-      "min_freecad_version": "1.0",
+      "test_status": "passing",
+      "verified_freecad_version": "1.1.1",
       "native_objects_created": [
         "App::VarSet",
         "PartDesign::AdditiveBox"
       ],
-      "test_status": "passing",
-      "verified_freecad_version": "1.1.1",
-      "module": "walter_tools.tools.modeling.cantilever_snap_fit",
       "required_params": [
         "body_name",
         "origin",
@@ -871,7 +855,6 @@
     },
     {
       "id": "bolt_pattern_holes",
-      "version": "1.0.0",
       "category": "modeling",
       "description": "Create a native fully constrained sketch and PartDesign pocket for a rectangular-coordinate bolt pattern.",
       "tags": [
@@ -881,14 +864,12 @@
         "pocket",
         "native"
       ],
-      "min_freecad_version": "1.0",
+      "test_status": "passing",
+      "verified_freecad_version": "1.1.1",
       "native_objects_created": [
         "Sketcher::SketchObject",
         "PartDesign::Pocket"
       ],
-      "test_status": "passing",
-      "verified_freecad_version": "1.1.1",
-      "module": "walter_tools.tools.modeling.bolt_pattern_holes",
       "required_params": [
         "body_name",
         "centers",
@@ -898,7 +879,6 @@
     },
     {
       "id": "wall_thickness_analyzer",
-      "version": "1.0.0",
       "category": "analysis",
       "description": "Analyze opposing planar faces for FDM wall-thickness violations.",
       "tags": [
@@ -908,11 +888,9 @@
         "dfm",
         "analysis"
       ],
-      "min_freecad_version": "1.0",
-      "native_objects_created": [],
       "test_status": "passing",
       "verified_freecad_version": "1.1.1",
-      "module": "walter_tools.tools.analysis.wall_thickness_analyzer",
+      "native_objects_created": [],
       "required_params": [
         "object_name",
         "minimum"
@@ -920,7 +898,6 @@
     },
     {
       "id": "assembly_clearance_matrix",
-      "version": "1.0.0",
       "category": "analysis",
       "description": "Report pairwise world-space clearances and interference volumes.",
       "tags": [
@@ -930,11 +907,9 @@
         "collision",
         "analysis"
       ],
-      "min_freecad_version": "1.0",
-      "native_objects_created": [],
       "test_status": "passing",
       "verified_freecad_version": "1.1.1",
-      "module": "walter_tools.tools.analysis.assembly_clearance_matrix",
+      "native_objects_created": [],
       "required_params": [
         "object_names",
         "interference_threshold"
@@ -942,7 +917,6 @@
     },
     {
       "id": "enclosure_lip_and_groove",
-      "version": "1.0.0",
       "category": "modeling",
       "description": "Create native PartDesign additive lip and subtractive mating groove boxes.",
       "tags": [
@@ -952,14 +926,12 @@
         "clearance",
         "partdesign"
       ],
-      "min_freecad_version": "1.0",
+      "test_status": "passing",
+      "verified_freecad_version": "1.1.1",
       "native_objects_created": [
         "PartDesign::AdditiveBox",
         "PartDesign::SubtractiveBox"
       ],
-      "test_status": "passing",
-      "verified_freecad_version": "1.1.1",
-      "module": "walter_tools.tools.modeling.enclosure_lip_and_groove",
       "required_params": [
         "lip_body_name",
         "groove_body_name",
@@ -972,7 +944,6 @@
     },
     {
       "id": "verified_dxf_sheet_export",
-      "version": "1.0.0",
       "category": "export",
       "description": "Export a planar native face to DXF with face-normal round-trip checks.",
       "tags": [
@@ -982,15 +953,33 @@
         "verified",
         "face"
       ],
-      "min_freecad_version": "1.0",
-      "native_objects_created": [],
       "test_status": "passing",
       "verified_freecad_version": "1.1.1",
-      "module": "walter_tools.tools.export.verified_dxf_sheet_export",
+      "native_objects_created": [],
       "required_params": [
         "object_name",
         "face_sub_element",
         "output_path"
+      ]
+    },
+    {
+      "id": "orca_slice_check",
+      "category": "export",
+      "description": "Export verified 3MF and run OrcaSlicer with structured print-time and filament estimates.",
+      "tags": [
+        "3mf",
+        "orca",
+        "slicer",
+        "gcode",
+        "printability",
+        "verified"
+      ],
+      "test_status": "passing",
+      "verified_freecad_version": "1.1.1",
+      "native_objects_created": [],
+      "required_params": [
+        "object_names",
+        "output_3mf"
       ]
     }
   ],
@@ -1550,16 +1539,30 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0044",
+      "href": "adr/0044-production-techdraw-slicer-and-vendor-dfm.md",
+      "title": "Production TechDraw, OrcaSlicer, and Vendor DFM Contracts",
+      "status": "Accepted",
+      "date": "2026-12-12",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "walter_tools",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 282,
-    "unit_test_functions": 188,
-    "unit_test_files": 18,
-    "headless_tests": 48,
-    "headless_test_files": 10,
+    "unit_tests": 287,
+    "unit_test_functions": 193,
+    "unit_test_files": 19,
+    "headless_tests": 49,
+    "headless_test_files": 11,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",
       "tests/gui/run_phase5_launch_smoke.py",
