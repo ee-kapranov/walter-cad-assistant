@@ -698,6 +698,7 @@ def audit_geometry(
 def audit_dfm(
     object_names: Annotated[list[str], Field(min_length=1)],
     process: Literal["fdm", "sheet_metal", "cnc"] = "fdm",
+    vendor_profile: Literal["sendcutsend", "jlcpcb", "pcbway"] | None = None,
     min_wall_thickness: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 0.8,
     max_overhang_angle: Annotated[
         float,
@@ -787,6 +788,7 @@ def audit_dfm(
             doc_name=doc_name,
             object_names=object_names,
             process=process,
+            vendor_profile=vendor_profile,
             interference_threshold=interference_threshold,
             highlight=highlight,
             **process_params,
@@ -859,9 +861,12 @@ def create_techdraw_page(
     template_path: Annotated[str | None, Field(min_length=1)] = None,
     projection_standard: Literal["first_angle", "third_angle"] = "first_angle",
     scale: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 1.0,
+    deadline_ms: Annotated[int, Field(gt=0, le=55000)] = 30000,
+    title_block: dict[str, Any] | None = None,
+    hole_callouts: list[dict[str, Any]] | None = None,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
-    """Create a native three-view TechDraw page with linked overall dimensions."""
+    """Create a native production-ready three-view TechDraw page."""
     return client.call(
         "create_techdraw_page",
         _params(
@@ -873,6 +878,68 @@ def create_techdraw_page(
             template_path=template_path,
             projection_standard=projection_standard,
             scale=scale,
+            deadline_ms=deadline_ms,
+            title_block=title_block,
+            hole_callouts=hole_callouts,
+        ),
+    )
+
+
+@server.tool()
+def export_techdraw_pdf(
+    output_path: Annotated[str, Field(min_length=1)],
+    page_name: Annotated[str, Field(min_length=1)] = "WALTERDrawing",
+    preview_path: Annotated[str | None, Field(min_length=1)] = None,
+    deadline_ms: Annotated[int, Field(gt=0, le=55000)] = 30000,
+    overwrite: bool = False,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Export a recomputed TechDraw page to verified PDF with a PNG preview."""
+    return client.call(
+        "export_techdraw_pdf",
+        _params(
+            doc_name=doc_name,
+            page_name=page_name,
+            output_path=output_path,
+            preview_path=preview_path,
+            deadline_ms=deadline_ms,
+            overwrite=overwrite,
+        ),
+    )
+
+
+@server.tool()
+def slice_for_3d_printing(
+    object_names: Annotated[list[str], Field(min_length=1)],
+    output_3mf: Annotated[str, Field(min_length=1)],
+    printer_profile: Literal[
+        "bambu_p1s",
+        "bambu_x1c",
+        "prusa_mk4",
+        "klipper_generic",
+    ] = "bambu_p1s",
+    filament_profile: Annotated[str | None, Field(min_length=1)] = None,
+    process_profile: Annotated[str | None, Field(min_length=1)] = None,
+    gcode_output: Annotated[str | None, Field(min_length=1)] = None,
+    orca_slicer_binary: Annotated[str | None, Field(min_length=1)] = None,
+    timeout_ms: Annotated[int, Field(gt=0, le=55000)] = 30000,
+    overwrite: bool = False,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Slice verified 3MF with OrcaSlicer and return print-time and filament estimates."""
+    return client.call(
+        "slice_for_3d_printing",
+        _params(
+            doc_name=doc_name,
+            object_names=object_names,
+            output_3mf=output_3mf,
+            printer_profile=printer_profile,
+            filament_profile=filament_profile,
+            process_profile=process_profile,
+            gcode_output=gcode_output,
+            orca_slicer_binary=orca_slicer_binary,
+            timeout_ms=timeout_ms,
+            overwrite=overwrite,
         ),
     )
 
@@ -1643,6 +1710,8 @@ _EXTERNAL_SIDE_EFFECT_TOOL_NAMES = {
     "export_manufacturing",
     "export_semantic_snapshot",
     "capture_viewport",
+    "export_techdraw_pdf",
+    "slice_for_3d_printing",
 }
 _IDEMPOTENT_TOOL_NAMES = _READ_ONLY_TOOL_NAMES | {
     "activate_document",
@@ -1661,6 +1730,8 @@ _POTENTIALLY_DESTRUCTIVE_TOOL_NAMES = {
     "run_fem_analysis",
     "run_reusable_tool",
     "capture_viewport",
+    "export_techdraw_pdf",
+    "slice_for_3d_printing",
 }
 
 for registered_tool in server._tool_manager._tools.values():

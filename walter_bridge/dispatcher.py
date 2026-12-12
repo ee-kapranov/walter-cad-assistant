@@ -16,9 +16,10 @@ from walter_bridge.analysis import audit_geometry
 from walter_bridge.cleanup import cleanup_model_tree
 from walter_bridge.dfm import audit_dfm
 from walter_bridge.documents import activate_document, open_document, save_document_as
-from walter_bridge.drawing import create_techdraw_page
+from walter_bridge.drawing import create_techdraw_page, export_techdraw_pdf
 from walter_bridge.execution import execute_python
 from walter_bridge.exporter import export_manufacturing
+from walter_bridge.slicer import slice_for_3d_printing
 from walter_bridge.fem import (
     _restore_visual_state,
     _snapshot_visual_state,
@@ -91,6 +92,8 @@ _EXTERNAL_SIDE_EFFECT_METHODS = {
     "export_manufacturing",
     "export_semantic_snapshot",
     "capture_viewport_asset",
+    "export_techdraw_pdf",
+    "slice_for_3d_printing",
 }
 _JOURNALED_METHODS = (
     _WRITE_METHODS | _LIFECYCLE_METHODS | _EXTERNAL_SIDE_EFFECT_METHODS
@@ -701,6 +704,21 @@ class BridgeDispatcher:
         params: dict[str, Any],
     ) -> dict[str, Any]:
         document = resolve_document(self.app, params.get("doc_name"))
+        if method == "slice_for_3d_printing":
+            return slice_for_3d_printing(
+                self.app,
+                document,
+                self.revisions.revision(document),
+                params,
+            )
+        if method == "export_techdraw_pdf":
+            return export_techdraw_pdf(
+                self.app,
+                document,
+                self.revisions.revision(document),
+                params,
+                gui=self.gui,
+            )
         if method == "export_manufacturing":
             return export_manufacturing(
                 self.app,

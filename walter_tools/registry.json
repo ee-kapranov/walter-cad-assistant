@@ -576,6 +576,67 @@
       "verified_freecad_version": "1.1.1",
       "module": "walter_tools.tools.export.verified_dxf_sheet_export",
       "entrypoint": "run"
+    },
+    {
+      "id": "orca_slice_check",
+      "version": "1.0.0",
+      "category": "export",
+      "description": "Export verified 3MF and run OrcaSlicer with structured print-time and filament estimates.",
+      "tags": ["3mf", "orca", "slicer", "gcode", "printability", "verified"],
+      "min_freecad_version": "1.0",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["object_names", "output_3mf"],
+        "properties": {
+          "object_names": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "string", "minLength": 1}
+          },
+          "output_3mf": {"type": "string", "minLength": 1},
+          "printer_profile": {
+            "type": "string",
+            "enum": ["bambu_p1s", "bambu_x1c", "prusa_mk4", "klipper_generic"]
+          },
+          "filament_profile": {"type": "string", "minLength": 1},
+          "process_profile": {"type": "string", "minLength": 1},
+          "gcode_output": {"type": "string", "minLength": 1},
+          "orca_slicer_binary": {"type": "string", "minLength": 1},
+          "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 55000},
+          "overwrite": {"type": "boolean"}
+        }
+      },
+      "returns": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "print_time_seconds",
+          "filament_grams",
+          "filament_length_mm",
+          "support_volume_ratio",
+          "warnings",
+          "gcode_output",
+          "verified_3mf"
+        ],
+        "properties": {
+          "print_time_seconds": {"type": ["number", "null"]},
+          "filament_grams": {"type": ["number", "null"]},
+          "filament_length_mm": {"type": ["number", "null"]},
+          "support_volume_ratio": {"type": ["number", "null"]},
+          "warnings": {"type": "array", "items": {"type": "string"}},
+          "gcode_output": {"type": "string", "minLength": 1},
+          "verified_3mf": {"type": "string", "minLength": 1}
+        }
+      },
+      "native_objects_created": [],
+      "usage_count": 0,
+      "test_status": "passing",
+      "source_sha256": "861f5b1295d6e7743be676996ba0dd132788326f7219db82f85e4fc55d1b1e77",
+      "verified_at": "2026-12-12T12:00:00+00:00",
+      "verified_freecad_version": "1.1.1",
+      "module": "walter_tools.tools.export.orca_slice_check",
+      "entrypoint": "run"
     }
   ]
 }

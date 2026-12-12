@@ -1,0 +1,10 @@
+{
+  "display_name": "JLCPCB",
+  "supported_processes": ["cnc", "sheet_metal", "fdm", "sla", "mjf"],
+  "rules": {
+    "min_feature_size_mm": 0.8,
+    "min_wall_thickness_mm": 0.8,
+    "min_bend_radius_mm": 0.5,
+    "closed_contour_required": true
+  }
+}

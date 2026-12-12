@@ -569,6 +569,8 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "export_manufacturing",
         "export_semantic_snapshot",
         "create_techdraw_page",
+        "export_techdraw_pdf",
+        "slice_for_3d_printing",
         "run_fem_analysis",
         "get_selection",
         "capture_viewport",
@@ -1129,6 +1131,7 @@ def test_mcp_documentation_tools_forward_strict_options(
                 "page_label": "WALTER Drawing",
                 "projection_standard": "third_angle",
                 "scale": 0.5,
+                "deadline_ms": 30000,
             },
         ),
         (

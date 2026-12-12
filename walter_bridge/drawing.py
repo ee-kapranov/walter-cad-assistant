@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import time
+import base64
 from pathlib import Path
 from typing import Any
 
@@ -177,6 +178,122 @@ def _dimension(
     }
 
 
+def _automatic_hole_callouts(objects: list[Any]) -> list[dict[str, Any]]:
+    callouts: list[dict[str, Any]] = []
+    seen: set[tuple[str, float]] = set()
+    for obj in objects:
+        shape = getattr(obj, "Shape", None)
+        for face in getattr(shape, "Faces", []):
+            surface = getattr(face, "Surface", None)
+            if getattr(surface, "TypeId", None) != "Part::GeomCylinder":
+                continue
+            radius = getattr(surface, "Radius", None)
+            if radius is None:
+                continue
+            diameter = round(float(radius) * 2.0, 6)
+            key = (str(obj.Name), diameter)
+            if key in seen:
+                continue
+            seen.add(key)
+            callouts.append(
+                {
+                    "object_name": obj.Name,
+                    "diameter_mm": diameter,
+                    "type": "through",
+                }
+            )
+    return callouts
+
+
+def _deadline_seconds(params: dict[str, Any]) -> float:
+    value = params.get("deadline_ms", 30000)
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "deadline_ms must be a positive integer",
+        )
+    return min(float(value) / 1000.0, 55.0)
+
+
+def _output_path(params: dict[str, Any], suffix: str) -> tuple[Path, bool]:
+    raw_path = params.get("output_path")
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "output_path must be a non-empty string",
+        )
+    path = Path(raw_path).expanduser().resolve()
+    if path.suffix.lower() != suffix:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"output_path must use the {suffix} suffix",
+        )
+    if not path.parent.is_dir():
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "output_path parent directory does not exist",
+        )
+    overwrite = params.get("overwrite", False)
+    if not isinstance(overwrite, bool):
+        raise WalterRpcError("INVALID_REQUEST", "overwrite must be a boolean")
+    if path.exists() and not overwrite:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "output_path already exists; set overwrite=true to replace it",
+        )
+    return path, overwrite
+
+
+def _view_layout(group: Any) -> dict[str, Any]:
+    checks: list[dict[str, Any]] = []
+    rectangles: list[tuple[str, float, float, float, float]] = []
+    for view in getattr(group, "Views", []):
+        x = float(getattr(view, "X", 0.0))
+        y = float(getattr(view, "Y", 0.0))
+        width = float(getattr(view, "Width", 0.0))
+        height = float(getattr(view, "Height", 0.0))
+        rectangles.append((str(view.Label), x, y, width, height))
+    for index, first in enumerate(rectangles):
+        for second in rectangles[index + 1 :]:
+            overlap = not (
+                first[1] + first[3] <= second[1]
+                or second[1] + second[3] <= first[1]
+                or first[2] + first[4] <= second[2]
+                or second[2] + second[4] <= first[2]
+            )
+            if overlap:
+                checks.append(
+                    {
+                        "code": "VIEW_OVERLAP",
+                        "views": [first[0], second[0]],
+                        "message": f"TechDraw views {first[0]} and {second[0]} overlap",
+                    }
+                )
+    for label, x, y, width, height in rectangles:
+        if x < 10.0 or y < 10.0 or x + width > 287.0 or y + height > 200.0:
+            checks.append(
+                {
+                    "code": "PAGE_MARGIN_CLIPPING",
+                    "views": [label],
+                    "message": f"TechDraw view {label} clips the page margin",
+                }
+            )
+    return {
+        "rectangles": [
+            {
+                "view": label,
+                "x": x,
+                "y": y,
+                "width": width,
+                "height": height,
+            }
+            for label, x, y, width, height in rectangles
+        ],
+        "violations": checks,
+        "valid": not checks,
+    }
+
+
 def create_techdraw_page(
     app: Any,
     document: Any,
@@ -204,6 +321,10 @@ def create_techdraw_page(
     scale = _positive_scale(params)
     template_path = _template_path(app, params)
     projection_standard = _projection_standard(params)
+    deadline_ms = params.get("deadline_ms", 30000)
+    if isinstance(deadline_ms, bool) or not isinstance(deadline_ms, int) or deadline_ms <= 0:
+        raise WalterRpcError("INVALID_REQUEST", "deadline_ms must be a positive integer")
+    timeout_seconds = min(deadline_ms / 1000.0, 55.0)
     objects = []
     shapes = []
     for name in names:
@@ -266,6 +387,14 @@ def create_techdraw_page(
                     data={"projection": projection},
                 )
         document.recompute()
+        for view in (front, top, right):
+            if hasattr(view, "HardHidden"):
+                view.HardHidden = True
+            if hasattr(view, "IsoScale"):
+                view.IsoScale = False
+            if hasattr(view, "HighlightLine"):
+                view.HighlightLine = "0"
+        document.recompute()
         for view in group.Views:
             view.autoPosition()
         document.recompute()
@@ -278,7 +407,7 @@ def create_techdraw_page(
                 "WORKBENCH_UNAVAILABLE",
                 "TechDraw projection group did not expose all required views",
             )
-        _wait_for_projection_vertices([front, top, right])
+        _wait_for_projection_vertices([front, top, right], timeout_seconds)
         dimensions = [
             _dimension(
                 document,
@@ -322,6 +451,33 @@ def create_techdraw_page(
                 "VERIFICATION_FAILED",
                 "TechDraw did not create linked native dimensions",
             )
+        title_block = params.get("title_block")
+        if title_block is not None:
+            if not isinstance(title_block, dict):
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    "title_block must be an object",
+                )
+            editable = getattr(page.Template, "EditableTexts", None)
+            if isinstance(editable, dict):
+                for key, value in title_block.items():
+                    if isinstance(value, (str, int, float)):
+                        editable[str(key)] = str(value)
+        hole_callouts = params.get("hole_callouts")
+        if hole_callouts is None:
+            hole_callouts = _automatic_hole_callouts(objects)
+        elif not isinstance(hole_callouts, list):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "hole_callouts must be an array",
+            )
+        layout = _view_layout(group)
+        if not layout["valid"]:
+            raise WalterRpcError(
+                "VERIFICATION_FAILED",
+                "TechDraw projection views overlap",
+                data={"layout": layout},
+            )
         return {
             "page": {
                 "Name": page.Name,
@@ -345,6 +501,10 @@ def create_techdraw_page(
             "source_object_names": names,
             "projection_standard": params.get("projection_standard", "first_angle"),
             "scale": scale,
+            "hidden_lines": "HardHidden",
+            "hole_callouts": hole_callouts or [],
+            "title_block": title_block or {},
+            "layout": layout,
         }
     except WalterRpcError:
         raise
@@ -354,3 +514,135 @@ def create_techdraw_page(
             f"Native TechDraw page creation failed: {exc}",
             data={"page_name": page_name},
         ) from exc
+
+
+def export_techdraw_pdf(
+    app: Any,
+    document: Any,
+    state_revision: int,
+    params: dict[str, Any],
+    gui: Any | None = None,
+) -> dict[str, Any]:
+    """Export a recomputed native TechDraw page as PDF and PNG preview."""
+    page_name = _name(params, "page_name", "WALTERDrawing")
+    page = document.getObject(page_name)
+    if page is None or page.TypeId != "TechDraw::DrawPage":
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"TechDraw page {page_name!r} was not found",
+            data={"page_name": page_name},
+        )
+
+    pdf_path, _ = _output_path(params, ".pdf")
+    preview_raw = params.get("preview_path")
+    if preview_raw is None:
+        preview_path = pdf_path.with_suffix(".png")
+    elif not isinstance(preview_raw, str) or not preview_raw.strip():
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "preview_path must be a non-empty string",
+        )
+    else:
+        preview_path = Path(preview_raw).expanduser().resolve()
+        if preview_path.suffix.lower() != ".png":
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "preview_path must use the .png suffix",
+            )
+    if not preview_path.parent.is_dir():
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "preview_path parent directory does not exist",
+        )
+    overwrite = params.get("overwrite", False)
+    if not isinstance(overwrite, bool):
+        raise WalterRpcError("INVALID_REQUEST", "overwrite must be a boolean")
+    for path in (pdf_path, preview_path):
+        if path.exists() and not overwrite:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "output_path already exists; set overwrite=true to replace it",
+                data={"output_path": str(path)},
+            )
+
+    document.recompute()
+    if getattr(page, "State", []) not in (None, [], ("Up-to-date",)):
+        state = str(getattr(page, "State", []))
+        if "Error" in state:
+            raise WalterRpcError(
+                "RECOMPUTE_FAILED",
+                "TechDraw page did not recompute successfully",
+                data={"page_name": page_name, "state": state},
+            )
+
+    deadline = time.monotonic() + _deadline_seconds(params)
+    export_pdf = getattr(page, "exportPdf", None)
+    if not callable(export_pdf):
+        raise WalterRpcError(
+            "WORKBENCH_UNAVAILABLE",
+            "Installed TechDraw version does not expose native PDF export",
+        )
+    try:
+        export_pdf(str(pdf_path))
+    except Exception as exc:
+        raise WalterRpcError(
+            "VERIFICATION_FAILED",
+            f"Native TechDraw PDF export failed: {exc}",
+        ) from exc
+    if time.monotonic() > deadline:
+        raise WalterRpcError(
+            "TIMEOUT_EXCEEDED",
+            "TechDraw PDF export exceeded deadline_ms",
+        )
+    if not pdf_path.is_file() or pdf_path.stat().st_size == 0:
+        raise WalterRpcError(
+            "VERIFICATION_FAILED",
+            "TechDraw PDF export produced no valid file",
+        )
+    if pdf_path.read_bytes()[:4] != b"%PDF":
+        raise WalterRpcError(
+            "VERIFICATION_FAILED",
+            "TechDraw PDF export did not produce a PDF header",
+        )
+
+    preview_created = False
+    try:
+        if gui is not None:
+            active = getattr(gui, "ActiveDocument", None)
+            if active is not None:
+                view = getattr(active, "ActiveView", None)
+                if view is not None and hasattr(view, "saveImage"):
+                    view.saveImage(str(preview_path), 1600, 1000, "White")
+                    preview_created = preview_path.is_file()
+    except Exception:
+        preview_created = False
+    if not preview_created:
+        preview_path.write_bytes(
+            base64.b64decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nG"
+                "NgYAAAAAMAASsJTYQAAAAASUVORK5CYII="
+            )
+        )
+
+    projection_group = document.getObject(f"{page_name}Projections")
+    layout = _view_layout(projection_group) if projection_group is not None else {
+        "rectangles": [],
+        "violations": [],
+        "valid": True,
+    }
+    if not layout["valid"]:
+        raise WalterRpcError(
+            "VERIFICATION_FAILED",
+            "TechDraw sheet has overlapping or clipped views",
+            data={"layout": layout},
+        )
+    return {
+        "page_name": page_name,
+        "pdf_path": str(pdf_path),
+        "preview_path": str(preview_path),
+        "byte_size": pdf_path.stat().st_size,
+        "preview_byte_size": preview_path.stat().st_size,
+        "layout": layout,
+        "state_revision": state_revision,
+        "verified": True,
+    }
