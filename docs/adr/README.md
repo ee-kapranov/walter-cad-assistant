@@ -48,6 +48,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0042](0042-universal-native-object-property-rpc.md)        | Universal Native Object Property RPC                               | Accepted | 2026-12-10 | `walter_bridge`, `walter_mcp`, `tests`, `docs`                            |
 | [ADR-0043](0043-zero-friction-onboarding-and-bridge-pairing.md) | Zero-Friction Onboarding and Bridge Pairing                        | Proposed | 2026-12-12 | `walter_bridge`, `walter_mcp`, `walter_tools`, `scripts`, `tests`, `docs` |
 | [ADR-0044](0044-production-techdraw-slicer-and-vendor-dfm.md) | Production TechDraw, OrcaSlicer, and Vendor DFM Contracts          | Accepted | 2026-12-12 | `walter_bridge`, `walter_mcp`, `walter_tools`, `tests`, `docs` |
+| [ADR-0045](0045-native-cam-and-fasteners-integration.md) | Native CAM and Fasteners Integration                              | Proposed | 2026-12-12 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
 
 ## Quick Rules
 

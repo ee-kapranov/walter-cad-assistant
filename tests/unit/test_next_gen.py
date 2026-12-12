@@ -16,6 +16,14 @@ def test_default_and_all_toolsets() -> None:
     assert {"core", "modeling", "dfm", "fem", "cam", "export", "ecad", "robotics"}.issubset(
         toolset_membership()
     )
+    assert {
+        "get_cam_capabilities",
+        "create_cam_job",
+        "add_cam_toolbit",
+        "add_cam_operation",
+        "inspect_cam_job",
+        "export_gcode",
+    }.issubset(resolve_toolsets("cam"))
 
 
 def test_toolset_parser_rejects_unknown_profile() -> None:

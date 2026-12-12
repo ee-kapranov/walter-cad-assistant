@@ -50,12 +50,21 @@ MODELING = {
     "add_sheetmetal_base_wall",
     "add_sheetmetal_bend",
     "unfold_sheetmetal",
+    "add_fastener",
+    "add_fastener_to_holes",
     "execute_freecad_python",
 }
 
 DFM = {"audit_dfm"}
 FEM = {"run_fem_analysis"}
-CAM = set()
+CAM = {
+    "get_cam_capabilities",
+    "create_cam_job",
+    "add_cam_toolbit",
+    "add_cam_operation",
+    "inspect_cam_job",
+    "export_gcode",
+}
 EXPORT = {
     "export_manufacturing",
     "export_semantic_snapshot",

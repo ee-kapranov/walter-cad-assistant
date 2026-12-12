@@ -84,6 +84,36 @@ def test_unverified_sheetmetal_rejects_before_document_mutation(
     assert rejected.value.data["capability"] == capability
 
 
+def test_fasteners_capability_is_reported_and_missing_addon_is_structured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(workbenches, "_module_available", lambda name: False)
+    capability = workbenches._capability("fasteners")
+    assert capability["status"] == "unavailable"
+    assert capability["found_modules"] == []
+
+    with pytest.raises(WalterRpcError) as exc_info:
+        workbenches.add_fastener(
+            SimpleNamespace(),
+            {"fastener_type": "ISO4762", "thread": "M4"},
+        )
+    assert exc_info.value.error_code == "WORKBENCH_UNAVAILABLE"
+
+
+def test_add_fastener_rejects_unknown_type(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        workbenches,
+        "_require_fasteners",
+        lambda: {"status": "available"},
+    )
+    with pytest.raises(WalterRpcError) as exc_info:
+        workbenches.add_fastener(
+            SimpleNamespace(),
+            {"fastener_type": "UNKNOWN", "thread": "M4"},
+        )
+    assert exc_info.value.error_code == "INVALID_REQUEST"
+
+
 def test_assembly_joint_invokes_solver_and_reports_placement_delta(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

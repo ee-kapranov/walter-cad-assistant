@@ -511,6 +511,7 @@ def test_document_lifecycle_calls_are_not_retried_as_safe_reads(
 
 def test_client_rejects_protocol_version_mismatch(monkeypatch: pytest.MonkeyPatch) -> None:
     client = WalterClient(auth_token="t" * 32)
+
     class FakeSocket:
         def settimeout(self, _timeout: float) -> None:
             return None
@@ -600,6 +601,14 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "execute_freecad_python",
         "search_reusable_tools",
         "run_reusable_tool",
+        "get_cam_capabilities",
+        "create_cam_job",
+        "add_cam_toolbit",
+        "add_cam_operation",
+        "inspect_cam_job",
+        "export_gcode",
+        "add_fastener",
+        "add_fastener_to_holes",
     }
     assert tools["create_box"].input_schema["required"] == ["expected_revision"]
     assert tools["save_document_as"].input_schema["required"] == [
@@ -641,21 +650,13 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert tools["cleanup_model_tree"].annotations.destructive_hint is True
     assert tools["append_project_memory"].annotations.open_world_hint is True
     assert tools["audit_geometry"].input_schema["required"] == ["object_names"]
-    assert tools["audit_geometry"].input_schema["properties"]["object_names"][
-        "minItems"
-    ] == 1
-    assert tools["audit_geometry"].input_schema["properties"][
-        "interference_threshold"
-    ]["minimum"] == 0
+    assert tools["audit_geometry"].input_schema["properties"]["object_names"]["minItems"] == 1
+    assert (
+        tools["audit_geometry"].input_schema["properties"]["interference_threshold"]["minimum"] == 0
+    )
     assert tools["audit_dfm"].input_schema["required"] == ["object_names"]
-    assert (
-        tools["audit_dfm"].input_schema["properties"]["max_overhang_angle"]["maximum"]
-        == 90
-    )
-    assert (
-        tools["audit_dfm"].input_schema["properties"]["max_overhang_angle"]["minimum"]
-        == 0
-    )
+    assert tools["audit_dfm"].input_schema["properties"]["max_overhang_angle"]["maximum"] == 90
+    assert tools["audit_dfm"].input_schema["properties"]["max_overhang_angle"]["minimum"] == 0
     assert tools["export_manufacturing"].input_schema["required"] == [
         "format",
         "object_names",
@@ -667,9 +668,7 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "stl",
         "dxf",
     ]
-    assert tools["export_manufacturing"].input_schema["properties"]["object_names"][
-        "minItems"
-    ] == 1
+    assert tools["export_manufacturing"].input_schema["properties"]["object_names"]["minItems"] == 1
     assert tools["export_semantic_snapshot"].input_schema["properties"]["overwrite"] == {
         "default": False,
         "title": "Overwrite",
@@ -685,16 +684,13 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "object_names",
         "expected_revision",
     ]
+    assert tools["create_techdraw_page"].input_schema["properties"]["projection_standard"][
+        "enum"
+    ] == ["first_angle", "third_angle"]
     assert (
-        tools["create_techdraw_page"].input_schema["properties"]["projection_standard"][
-            "enum"
+        tools["export_manufacturing"].input_schema["properties"]["mesh_volume_relative_tolerance"][
+            "minimum"
         ]
-        == ["first_angle", "third_angle"]
-    )
-    assert (
-        tools["export_manufacturing"].input_schema["properties"][
-            "mesh_volume_relative_tolerance"
-        ]["minimum"]
         == 0
     )
     assert tools["resize_box"].input_schema["required"] == ["object_name", "expected_revision"]
@@ -749,18 +745,14 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert taper_schema["maximum"] == 89.999
     assert dfm["properties"]["tool_axis"]["anyOf"][0]["minItems"] == 3
     assert dfm["properties"]["tool_axis"]["anyOf"][0]["maxItems"] == 3
-    assert (
-        dfm["properties"]["lateral_toolpath_points"]["anyOf"][0]["minItems"] == 2
-    )
+    assert dfm["properties"]["lateral_toolpath_points"]["anyOf"][0]["minItems"] == 2
     assert tools["add_sheetmetal_base_wall"].input_schema["required"] == [
         "body_name",
         "sketch_name",
         "thickness",
         "expected_revision",
     ]
-    assert "thickness_expression" in tools["add_sheetmetal_base_wall"].input_schema[
-        "properties"
-    ]
+    assert "thickness_expression" in tools["add_sheetmetal_base_wall"].input_schema["properties"]
     assert tools["unfold_sheetmetal"].input_schema["required"] == [
         "object_name",
         "face_sub_element",

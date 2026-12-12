@@ -47,6 +47,17 @@ description: Run native FEM, FDM, SheetMetal, or CNC DFM checks, structural stre
     taper and bounded axis-aligned stock-envelope screening. Do not infer CAM
     toolpaths, stock geometry, undercuts, setup count, tapered-holder geometry,
     or complete curved-surface accessibility from these findings.
+13. Before creating or extending CAM toolpaths, call `get_cam_capabilities`;
+    create native CAM jobs and operations only after a positive capability check.
+14. Pre-flight native CAM operations against CNC DFM using the selected tool
+    diameter, holder dimensions, tool reach, and stock containment. Refuse or
+    warn on inaccessible radii, unreachable pockets, and stock-crash risk.
+15. Before `export_gcode`, validate stock bounds, safe-Z, spindle RPM, feed
+    rate, and the selected post-processor. Never report G-code as machine-ready
+    when static stock-bounds or missing-safe-retract checks fail.
+16. For Fasteners hardware, require the Fasteners addon capability. Align
+    repeated instances only to verified circular `EdgeN` hole axes and use
+    `audit_geometry` to verify zero interference except intentional thread fit.
 
 This skill does not define revision handling, geometry construction, visual QA
 framing, TechDraw, semantic snapshots, or tool-registry promotion.

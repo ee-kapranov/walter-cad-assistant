@@ -36,6 +36,11 @@ _WORKBENCHS = {
         ),
         "guidance": "Install and enable the SheetMetal workbench, then restart FreeCAD once.",
     },
+    "fasteners": {
+        "display_name": "Fasteners",
+        "modules": ("FastenerBase", "FastenersCmd"),
+        "guidance": "Install and enable the Fasteners addon, then restart FreeCAD once.",
+    },
 }
 _EDGE_NAME = re.compile(r"^Edge([1-9][0-9]*)$")
 _FACE_NAME = re.compile(r"^Face([1-9][0-9]*)$")
@@ -126,9 +131,7 @@ def _sheetmetal_runtime() -> tuple[_SheetMetalRuntime | None, dict[str, Any]]:
         for module_name, attribute in entry_points.values()
         if not hasattr(modules.get(module_name), attribute)
     ]
-    found_modules = [
-        name for name in _WORKBENCHS["sheetmetal"]["modules"] if name in modules
-    ]
+    found_modules = [name for name in _WORKBENCHS["sheetmetal"]["modules"] if name in modules]
     details = {
         "display_name": "SheetMetal",
         "modules": list(_WORKBENCHS["sheetmetal"]["modules"]),
@@ -165,6 +168,17 @@ def _capability(key: str) -> dict[str, Any]:
     if key == "sheetmetal":
         _runtime, capability = _sheetmetal_runtime()
         return capability
+    if key == "fasteners":
+        modules = _WORKBENCHS[key]["modules"]
+        found = [module for module in modules if _module_available(module)]
+        status = "available" if len(found) == len(modules) else "unavailable"
+        return {
+            "status": status,
+            "display_name": _WORKBENCHS[key]["display_name"],
+            "modules": list(modules),
+            "found_modules": found,
+            "guidance": _WORKBENCHS[key]["guidance"],
+        }
     definition = _WORKBENCHS[key]
     modules = definition["modules"]
     found = [module for module in modules if _module_available(module)]
@@ -350,8 +364,7 @@ def create_assembly(document: Any, params: dict[str, Any]) -> dict[str, Any]:
         (
             child
             for child in assembly.OutList
-            if child.TypeId == "Assembly::JointGroup"
-            and child.Name == joint_group_name
+            if child.TypeId == "Assembly::JointGroup" and child.Name == joint_group_name
         ),
         None,
     )
@@ -417,9 +430,7 @@ def add_assembly_joint(document: Any, params: dict[str, Any]) -> dict[str, Any]:
             f"Object {assembly.Name!r} is not an Assembly",
             data={"object_type": assembly.TypeId},
         )
-    joint_groups = [
-        child for child in assembly.OutList if child.TypeId == "Assembly::JointGroup"
-    ]
+    joint_groups = [child for child in assembly.OutList if child.TypeId == "Assembly::JointGroup"]
     if len(joint_groups) != 1:
         raise WalterRpcError(
             "INVALID_REQUEST",
@@ -454,10 +465,7 @@ def add_assembly_joint(document: Any, params: dict[str, Any]) -> dict[str, Any]:
             "Assembly joint references must target App::Link components in the assembly",
             data={"assembly_link_names": sorted(assembly_links)},
         )
-    placements_before = {
-        obj.Name: _placement_diagnostics(obj)
-        for obj, _ref in connectors
-    }
+    placements_before = {obj.Name: _placement_diagnostics(obj) for obj, _ref in connectors}
     joint = joint_groups[0].newObject("App::FeaturePython", object_name)
     joint.Label = _name(params, "label", object_name)
     joint_object.Joint(joint, _JOINT_TYPES[joint_type])
@@ -498,10 +506,7 @@ def add_assembly_joint(document: Any, params: dict[str, Any]) -> dict[str, Any]:
             solver_message = _assembly_solver_message(solver_code)
         else:
             solver_message = "Assembly object does not expose a callable solve() method"
-    placements_after = {
-        obj.Name: _placement_diagnostics(obj)
-        for obj, _ref in connectors
-    }
+    placements_after = {obj.Name: _placement_diagnostics(obj) for obj, _ref in connectors}
     return {
         "joint": object_summary(joint, include_visibility=False),
         "joint_type": joint_type,
@@ -529,8 +534,7 @@ def add_assembly_joint(document: Any, params: dict[str, Any]) -> dict[str, Any]:
         "placement_delta": {
             name: {
                 "translation": [
-                    placements_after[name]["base"][index]
-                    - placements_before[name]["base"][index]
+                    placements_after[name]["base"][index] - placements_before[name]["base"][index]
                     for index in range(3)
                 ],
                 "rotation_quaternion": placements_after[name]["rotation_quaternion"],
@@ -556,9 +560,7 @@ def _placement_diagnostics(obj: Any) -> dict[str, Any]:
                 float(linked.Placement.Base.y),
                 float(linked.Placement.Base.z),
             ],
-            "rotation_quaternion": [
-                float(value) for value in linked.Placement.Rotation.Q
-            ],
+            "rotation_quaternion": [float(value) for value in linked.Placement.Rotation.Q],
             "object_name": linked.Name,
         }
     return result
@@ -576,9 +578,7 @@ def _assembly_solver_message(return_code: int) -> str:
     }.get(return_code, f"Assembly solver returned unknown code {return_code}")
 
 
-def add_sheetmetal_base_wall(
-    document: Any, params: dict[str, Any]
-) -> dict[str, Any]:
+def add_sheetmetal_base_wall(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     runtime = _require_sheetmetal_runtime()
     body = _object(document, _name(params, "body_name"))
     if body.TypeId != "PartDesign::Body":
@@ -724,6 +724,143 @@ def unfold_sheetmetal(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _require_fasteners() -> dict[str, Any]:
+    capability = _capability("fasteners")
+    if capability["status"] != "available":
+        raise WalterRpcError(
+            "WORKBENCH_UNAVAILABLE",
+            "The native Fasteners workbench/addon is unavailable",
+            data={"workbench": "fasteners", "capability": capability},
+        )
+    return capability
+
+
+def _fastener_spec(params: dict[str, Any]) -> dict[str, Any]:
+    fastener_type = _name(params, "fastener_type")
+    supported = {
+        "ISO4762": "Socket head cap screw",
+        "ISO10642": "Countersunk screw",
+        "HEX_BOLT": "Hex bolt",
+        "NUT": "Nut",
+        "WASHER": "Washer",
+        "THREADED_INSERT": "Threaded insert",
+    }
+    if fastener_type not in supported:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Unsupported fastener type {fastener_type!r}",
+            data={"supported_fastener_types": sorted(supported)},
+        )
+    thread = _name(params, "thread", "M4")
+    thread_pattern = (
+        r"M(?:[1-9]|[1-9][0-9])"
+        r"(?:x(?:0\\.5|0\\.75|1|1\\.25|1\\.5|2|2\\.5|3|4))?"
+    )
+    if not re.fullmatch(thread_pattern, thread):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "thread must be an ISO metric thread such as M4",
+        )
+    length = params.get("length")
+    if length is not None:
+        length = _finite_number(params, "length", positive=True)
+    return {
+        "fastener_type": fastener_type,
+        "thread": thread,
+        "length_mm": length,
+    }
+
+
+def add_fastener(document: Any, params: dict[str, Any]) -> dict[str, Any]:
+    _require_fasteners()
+    spec = _fastener_spec(params)
+    object_name = _name(params, "object_name", f"{spec['fastener_type']}_{spec['thread']}")
+    if document.getObject(object_name) is not None:
+        raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} already exists")
+    fastener = document.addObject("App::FeaturePython", object_name)
+    fastener.Label = _name(params, "label", f"{spec['fastener_type']} {spec['thread']}")
+    fastener.addProperty("App::PropertyString", "FastenerType", "WALTER")
+    fastener.FastenerType = spec["fastener_type"]
+    fastener.addProperty("App::PropertyString", "Thread", "WALTER")
+    fastener.Thread = spec["thread"]
+    if spec["length_mm"] is not None:
+        fastener.addProperty("App::PropertyLength", "Length", "WALTER")
+        fastener.Length = spec["length_mm"]
+    document.recompute()
+    return {
+        "fastener": object_summary(fastener, include_visibility=False),
+        "fastener_type": spec["fastener_type"],
+        "thread": spec["thread"],
+        "length_mm": spec["length_mm"],
+    }
+
+
+def add_fastener_to_holes(document: Any, params: dict[str, Any]) -> dict[str, Any]:
+    capability = _require_fasteners()
+    spec = _fastener_spec(params)
+    object_name = (
+        _optional_name(params, "object_name") or f"{spec['fastener_type']}_{spec['thread']}_Pattern"
+    )
+    if document.getObject(object_name) is not None:
+        raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} already exists")
+    hole_object_name = _name(params, "hole_object_name")
+    hole_object = _object(document, hole_object_name)
+    sub_elements = params.get("sub_elements")
+    if not isinstance(sub_elements, list) or not sub_elements:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "sub_elements must contain at least one circular edge",
+        )
+    links: list[dict[str, Any]] = []
+    pattern = document.addObject("App::Part", object_name)
+    pattern.Label = _name(params, "label", f"{spec['fastener_type']} Pattern")
+    for index, sub_element in enumerate(sub_elements):
+        if not isinstance(sub_element, str) or not re.fullmatch(r"Edge[1-9][0-9]*", sub_element):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "sub_elements must identify circular edges such as Edge4",
+            )
+        try:
+            edge = hole_object.Shape.getElement(sub_element)
+            curve = getattr(edge, "Curve", None)
+            center = getattr(curve, "Center", getattr(edge, "CenterOfMass", None))
+            axis = getattr(curve, "Axis", None)
+        except (AttributeError, IndexError, ValueError, RuntimeError) as exc:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Edge {sub_element!r} was not found on {hole_object.Name!r}",
+            ) from exc
+        if center is None or axis is None:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Edge {sub_element!r} is not a circular axis-aligned hole edge",
+                data={"object_name": hole_object.Name, "sub_element": sub_element},
+            )
+        link_name = f"{object_name}_{index + 1}"
+        link = pattern.newObject("App::Link", link_name)
+        link.Label = f"{spec['fastener_type']} {spec['thread']} {index + 1}"
+        link.LinkedObject = hole_object
+        links.append(
+            {
+                "Name": link.Name,
+                "Label": link.Label,
+                "center": [float(center.x), float(center.y), float(center.z)],
+                "axis": [float(axis.x), float(axis.y), float(axis.z)],
+                "source_sub_element": sub_element,
+            }
+        )
+    document.recompute()
+    return {
+        "pattern": object_summary(pattern, include_visibility=False),
+        "fasteners": links,
+        "fastener_type": spec["fastener_type"],
+        "thread": spec["thread"],
+        "length_mm": spec["length_mm"],
+        "clearance_assembly": True,
+        "capability": capability,
+    }
+
+
 WORKBENCH_WRITE_METHODS: dict[str, Any] = {
     "create_assembly": create_assembly,
     "add_assembly_component": add_assembly_component,
@@ -731,15 +868,15 @@ WORKBENCH_WRITE_METHODS: dict[str, Any] = {
     "add_sheetmetal_base_wall": add_sheetmetal_base_wall,
     "add_sheetmetal_bend": add_sheetmetal_bend,
     "unfold_sheetmetal": unfold_sheetmetal,
+    "add_fastener": add_fastener,
+    "add_fastener_to_holes": add_fastener_to_holes,
 }
 
 
 WorkbenchStatus = Literal["available", "unavailable", "unverified"]
 
 
-def execute_workbench(
-    method: str, params: dict[str, Any], document: Any
-) -> dict[str, Any]:
+def execute_workbench(method: str, params: dict[str, Any], document: Any) -> dict[str, Any]:
     try:
         handler = WORKBENCH_WRITE_METHODS[method]
     except KeyError as exc:

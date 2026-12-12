@@ -76,6 +76,15 @@ MCP_CATEGORY_MAP: dict[str, str] = {
     "add_sheetmetal_base_wall": "Assembly & SheetMetal",
     "add_sheetmetal_bend": "Assembly & SheetMetal",
     "unfold_sheetmetal": "Assembly & SheetMetal",
+    "add_fastener": "Assembly & SheetMetal",
+    "add_fastener_to_holes": "Assembly & SheetMetal",
+    # CAM
+    "get_cam_capabilities": "CAM",
+    "create_cam_job": "CAM",
+    "add_cam_toolbit": "CAM",
+    "add_cam_operation": "CAM",
+    "inspect_cam_job": "CAM",
+    "export_gcode": "CAM",
     # Export & Docs
     "export_manufacturing": "Export & Docs",
     "export_semantic_snapshot": "Export & Docs",
@@ -111,9 +120,7 @@ def extract_mcp_tools(path: Path = MCP_SERVER_PATH) -> list[dict[str, Any]]:
             continue
         name = node.name
         if name not in MCP_CATEGORY_MAP:
-            raise ValueError(
-                f"Unmapped MCP tool {name!r} in {path}. Add it to MCP_CATEGORY_MAP."
-            )
+            raise ValueError(f"Unmapped MCP tool {name!r} in {path}. Add it to MCP_CATEGORY_MAP.")
         docstring = ast.get_docstring(node) or ""
         summary = " ".join(docstring.splitlines()[0].split()) if docstring else ""
 

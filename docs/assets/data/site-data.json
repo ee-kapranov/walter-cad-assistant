@@ -8,21 +8,22 @@
     "freecad_version": "1.1.1"
   },
   "counts": {
-    "mcp_tools": 53,
+    "mcp_tools": 61,
     "reusable_tools": 7,
-    "adrs": 44,
-    "unit_tests": 287,
+    "adrs": 45,
+    "unit_tests": 293,
     "headless_tests": 49,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
   "mcp_categories": {
     "Inspection & Lifecycle": 20,
+    "Assembly & SheetMetal": 8,
+    "CAM": 6,
     "FEM": 1,
     "Audit & DFM": 2,
     "Export & Docs": 5,
     "Modeling": 16,
-    "Assembly & SheetMetal": 6,
     "Tools & Python": 3
   },
   "mcp_tools": [
@@ -157,11 +158,133 @@
       "optional_params": []
     },
     {
+      "name": "add_fastener",
+      "category": "Assembly & SheetMetal",
+      "description": "Insert an ISO/DIN Fasteners-addon hardware object as a native parametric feature.",
+      "required_params": [
+        "fastener_type",
+        "thread",
+        "expected_revision"
+      ],
+      "optional_params": [
+        "length",
+        "object_name",
+        "label",
+        "doc_name"
+      ]
+    },
+    {
+      "name": "add_fastener_to_holes",
+      "category": "Assembly & SheetMetal",
+      "description": "Align repeated Fasteners-addon hardware instances to circular hole axes via App::Link.",
+      "required_params": [
+        "hole_object_name",
+        "sub_elements",
+        "fastener_type",
+        "thread",
+        "expected_revision"
+      ],
+      "optional_params": [
+        "length",
+        "object_name",
+        "label",
+        "doc_name"
+      ]
+    },
+    {
       "name": "get_fem_capabilities",
       "category": "Inspection & Lifecycle",
       "description": "Report native FEM modules and Gmsh/CalculiX availability without mutation.",
       "required_params": [],
       "optional_params": []
+    },
+    {
+      "name": "get_cam_capabilities",
+      "category": "CAM",
+      "description": "Report native CAM/Path workbench capability without mutating FreeCAD.",
+      "required_params": [],
+      "optional_params": []
+    },
+    {
+      "name": "create_cam_job",
+      "category": "CAM",
+      "description": "Create a native CAM job with explicit stock and WCS setup.",
+      "required_params": [
+        "model_name",
+        "expected_revision"
+      ],
+      "optional_params": [
+        "object_name",
+        "label",
+        "stock_type",
+        "stock",
+        "wcs_origin",
+        "doc_name"
+      ]
+    },
+    {
+      "name": "add_cam_toolbit",
+      "category": "CAM",
+      "description": "Add a native CAM toolbit/controller to an existing CAM job.",
+      "required_params": [
+        "job_name",
+        "tool_type",
+        "diameter",
+        "spindle_rpm",
+        "feed_rate",
+        "expected_revision"
+      ],
+      "optional_params": [
+        "object_name",
+        "label",
+        "doc_name"
+      ]
+    },
+    {
+      "name": "add_cam_operation",
+      "category": "CAM",
+      "description": "Add a native CAM operation after DFM and tool reachability pre-flight.",
+      "required_params": [
+        "job_name",
+        "operation",
+        "expected_revision"
+      ],
+      "optional_params": [
+        "tool_name",
+        "object_name",
+        "label",
+        "doc_name"
+      ]
+    },
+    {
+      "name": "inspect_cam_job",
+      "category": "CAM",
+      "description": "Inspect native CAM job operations and bounded cycle-time/Z-clearance estimates.",
+      "required_params": [
+        "job_name"
+      ],
+      "optional_params": [
+        "doc_name"
+      ]
+    },
+    {
+      "name": "export_gcode",
+      "category": "CAM",
+      "description": "Post-process and statically validate machine-safe G-code for an existing CAM job.",
+      "required_params": [
+        "job_name",
+        "post_processor",
+        "output_path",
+        "expected_revision"
+      ],
+      "optional_params": [
+        "stock_bounds",
+        "safe_z",
+        "spindle_rpm",
+        "feed_rate",
+        "overwrite",
+        "doc_name"
+      ]
     },
     {
       "name": "inspect_document",
@@ -1553,14 +1676,28 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0045",
+      "href": "adr/0045-native-cam-and-fasteners-integration.md",
+      "title": "Native CAM and Fasteners Integration",
+      "status": "Proposed",
+      "date": "2026-12-12",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 287,
-    "unit_test_functions": 193,
-    "unit_test_files": 19,
+    "unit_tests": 293,
+    "unit_test_functions": 199,
+    "unit_test_files": 20,
     "headless_tests": 49,
     "headless_test_files": 11,
     "gui_scripts": [

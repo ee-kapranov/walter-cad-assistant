@@ -341,19 +341,23 @@ def query_mcp_audit(
             ]
         ],
         Field(min_length=1, max_length=4),
-    ] | None = None,
+    ]
+    | None = None,
     tool_names: Annotated[
         list[Annotated[str, Field(min_length=1)]],
         Field(min_length=1, max_length=100),
-    ] | None = None,
+    ]
+    | None = None,
     methods: Annotated[
         list[Annotated[str, Field(min_length=1)]],
         Field(min_length=1, max_length=100),
-    ] | None = None,
+    ]
+    | None = None,
     statuses: Annotated[
         list[Literal["ok", "error"]],
         Field(min_length=1, max_length=2),
-    ] | None = None,
+    ]
+    | None = None,
     trace_id: Annotated[str | None, Field(min_length=1)] = None,
     contains: Annotated[str | None, Field(min_length=1)] = None,
     since: Annotated[str | None, Field(min_length=1)] = None,
@@ -423,7 +427,8 @@ def query_project_memory(
     categories: Annotated[
         list[Literal["constraint", "decision", "note", "preference", "workflow"]],
         Field(min_length=1, max_length=5),
-    ] | None = None,
+    ]
+    | None = None,
     contains: Annotated[str | None, Field(min_length=1)] = None,
     since: Annotated[str | None, Field(min_length=1)] = None,
     until: Annotated[str | None, Field(min_length=1)] = None,
@@ -457,9 +462,197 @@ def get_workbench_capabilities() -> dict[str, Any]:
 
 
 @server.tool()
+def add_fastener(
+    fastener_type: Literal["ISO4762", "ISO10642", "HEX_BOLT", "NUT", "WASHER", "THREADED_INSERT"],
+    thread: Annotated[str, Field(min_length=1)],
+    expected_revision: Annotated[int, Field(ge=0)],
+    length: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None,
+    object_name: Annotated[str, Field(min_length=1)] | None = None,
+    label: Annotated[str, Field(min_length=1)] | None = None,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Insert an ISO/DIN Fasteners-addon hardware object as a native parametric feature."""
+    return client.call(
+        "add_fastener",
+        _params(
+            fastener_type=fastener_type,
+            thread=thread,
+            length=length,
+            expected_revision=expected_revision,
+            object_name=object_name,
+            label=label,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def add_fastener_to_holes(
+    hole_object_name: Annotated[str, Field(min_length=1)],
+    sub_elements: Annotated[
+        list[Annotated[str, Field(pattern=r"^Edge[1-9][0-9]*$")]],
+        Field(min_length=1),
+    ],
+    fastener_type: Literal["ISO4762", "ISO10642", "HEX_BOLT", "NUT", "WASHER", "THREADED_INSERT"],
+    thread: Annotated[str, Field(min_length=1)],
+    expected_revision: Annotated[int, Field(ge=0)],
+    length: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None,
+    object_name: Annotated[str, Field(min_length=1)] | None = None,
+    label: Annotated[str, Field(min_length=1)] | None = None,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Align repeated Fasteners-addon hardware instances to circular hole axes via App::Link."""
+    return client.call(
+        "add_fastener_to_holes",
+        _params(
+            hole_object_name=hole_object_name,
+            sub_elements=sub_elements,
+            fastener_type=fastener_type,
+            thread=thread,
+            length=length,
+            expected_revision=expected_revision,
+            object_name=object_name,
+            label=label,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
 def get_fem_capabilities() -> dict[str, Any]:
     """Report native FEM modules and Gmsh/CalculiX availability without mutation."""
     return client.call("get_fem_capabilities")
+
+
+@server.tool()
+def get_cam_capabilities() -> dict[str, Any]:
+    """Report native CAM/Path workbench capability without mutating FreeCAD."""
+    return client.call("get_cam_capabilities")
+
+
+@server.tool()
+def create_cam_job(
+    model_name: Annotated[str, Field(min_length=1)],
+    expected_revision: Annotated[int, Field(ge=0)],
+    object_name: Annotated[str, Field(min_length=1)] = "CAMJob",
+    label: Annotated[str, Field(min_length=1)] = "WALTER CAM Job",
+    stock_type: Literal["box", "cylinder"] = "box",
+    stock: dict[str, Any] | None = None,
+    wcs_origin: Annotated[str, Field(min_length=1)] = "G54",
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Create a native CAM job with explicit stock and WCS setup."""
+    return client.call(
+        "create_cam_job",
+        _params(
+            model_name=model_name,
+            expected_revision=expected_revision,
+            object_name=object_name,
+            label=label,
+            stock_type=stock_type,
+            stock=stock or {},
+            wcs_origin=wcs_origin,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def add_cam_toolbit(
+    job_name: Annotated[str, Field(min_length=1)],
+    tool_type: Literal["endmill", "ballnose", "drill", "chamfer"],
+    diameter: Annotated[float, Field(gt=0, allow_inf_nan=False)],
+    spindle_rpm: Annotated[float, Field(gt=0, allow_inf_nan=False)],
+    feed_rate: Annotated[float, Field(gt=0, allow_inf_nan=False)],
+    expected_revision: Annotated[int, Field(ge=0)],
+    object_name: Annotated[str, Field(min_length=1)] | None = None,
+    label: Annotated[str, Field(min_length=1)] | None = None,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Add a native CAM toolbit/controller to an existing CAM job."""
+    return client.call(
+        "add_cam_toolbit",
+        _params(
+            job_name=job_name,
+            tool_type=tool_type,
+            diameter=diameter,
+            spindle_rpm=spindle_rpm,
+            feed_rate=feed_rate,
+            expected_revision=expected_revision,
+            object_name=object_name,
+            label=label,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def add_cam_operation(
+    job_name: Annotated[str, Field(min_length=1)],
+    operation: Literal["Profile", "PocketShape", "Drilling", "Face", "Adaptive"],
+    expected_revision: Annotated[int, Field(ge=0)],
+    tool_name: Annotated[str, Field(min_length=1)] | None = None,
+    object_name: Annotated[str, Field(min_length=1)] | None = None,
+    label: Annotated[str, Field(min_length=1)] | None = None,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Add a native CAM operation after DFM and tool reachability pre-flight."""
+    return client.call(
+        "add_cam_operation",
+        _params(
+            job_name=job_name,
+            operation=operation,
+            expected_revision=expected_revision,
+            tool_name=tool_name,
+            object_name=object_name,
+            label=label,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def inspect_cam_job(
+    job_name: Annotated[str, Field(min_length=1)],
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Inspect native CAM job operations and bounded cycle-time/Z-clearance estimates."""
+    return client.call("inspect_cam_job", _params(job_name=job_name, doc_name=doc_name))
+
+
+@server.tool()
+def export_gcode(
+    job_name: Annotated[str, Field(min_length=1)],
+    post_processor: Literal["grbl", "linuxcnc", "fanuc", "haas", "mach3_mach4"],
+    output_path: Annotated[str, Field(min_length=1)],
+    expected_revision: Annotated[int, Field(ge=0)],
+    stock_bounds: Annotated[
+        list[Annotated[float, Field(allow_inf_nan=False)]],
+        Field(min_length=6, max_length=6),
+    ]
+    | None = None,
+    safe_z: Annotated[float, Field(allow_inf_nan=False)] = 5.0,
+    spindle_rpm: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 12000.0,
+    feed_rate: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 600.0,
+    overwrite: bool = False,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Post-process and statically validate machine-safe G-code for an existing CAM job."""
+    return client.call(
+        "export_gcode",
+        _params(
+            job_name=job_name,
+            post_processor=post_processor,
+            output_path=output_path,
+            expected_revision=expected_revision,
+            stock_bounds=stock_bounds,
+            safe_z=safe_z,
+            spindle_rpm=spindle_rpm,
+            feed_rate=feed_rate,
+            overwrite=overwrite,
+            doc_name=doc_name,
+        ),
+    )
 
 
 @server.tool()
@@ -495,11 +688,13 @@ def query_document(
     object_names: Annotated[
         list[Annotated[str, Field(min_length=1)]],
         Field(min_length=1, max_length=200),
-    ] | None = None,
+    ]
+    | None = None,
     type_ids: Annotated[
         list[Annotated[str, Field(min_length=1)]],
         Field(min_length=1, max_length=50),
-    ] | None = None,
+    ]
+    | None = None,
     name_contains: Annotated[str | None, Field(min_length=1)] = None,
     fields: Annotated[
         list[
@@ -512,11 +707,13 @@ def query_document(
             ]
         ],
         Field(min_length=1, max_length=5),
-    ] | None = None,
+    ]
+    | None = None,
     property_names: Annotated[
         list[Annotated[str, Field(min_length=1)]],
         Field(min_length=1, max_length=100),
-    ] | None = None,
+    ]
+    | None = None,
     offset: Annotated[int, Field(ge=0)] = 0,
     limit: Annotated[int, Field(ge=1, le=200)] = 50,
     doc_name: str | None = None,
@@ -550,11 +747,13 @@ def query_sub_elements(
     sub_element_types: Annotated[
         list[Literal["face", "edge", "vertex"]],
         Field(min_length=1, max_length=3),
-    ] | None = None,
+    ]
+    | None = None,
     geometry_types: Annotated[
         list[Literal["plane", "cylinder", "line", "circle", "other"]],
         Field(min_length=1, max_length=5),
-    ] | None = None,
+    ]
+    | None = None,
     min_area: Annotated[float | None, Field(ge=0, allow_inf_nan=False)] = None,
     max_area: Annotated[float | None, Field(ge=0, allow_inf_nan=False)] = None,
     min_length: Annotated[float | None, Field(ge=0, allow_inf_nan=False)] = None,
@@ -668,9 +867,7 @@ def run_fem_analysis(
                 format="png",
             )
         )
-        result["heatmap"] = {
-            key: value for key, value in heatmap.items() if key != "data_base64"
-        }
+        result["heatmap"] = {key: value for key, value in heatmap.items() if key != "data_base64"}
     return content
 
 
@@ -1630,11 +1827,13 @@ def cleanup_model_tree(
     hide_object_names: Annotated[
         list[Annotated[str, Field(min_length=1)]],
         Field(min_length=1),
-    ] | None = None,
+    ]
+    | None = None,
     delete_object_names: Annotated[
         list[Annotated[str, Field(min_length=1)]],
         Field(min_length=1),
-    ] | None = None,
+    ]
+    | None = None,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
     """Hide or delete explicit temporary/reference objects in one undoable cleanup."""
@@ -1693,6 +1892,8 @@ _READ_ONLY_TOOL_NAMES = {
     "query_project_memory",
     "get_workbench_capabilities",
     "get_fem_capabilities",
+    "get_cam_capabilities",
+    "inspect_cam_job",
     "inspect_document",
     "query_document",
     "query_sub_elements",
@@ -1712,6 +1913,7 @@ _EXTERNAL_SIDE_EFFECT_TOOL_NAMES = {
     "capture_viewport",
     "export_techdraw_pdf",
     "slice_for_3d_printing",
+    "export_gcode",
 }
 _IDEMPOTENT_TOOL_NAMES = _READ_ONLY_TOOL_NAMES | {
     "activate_document",
@@ -1732,6 +1934,12 @@ _POTENTIALLY_DESTRUCTIVE_TOOL_NAMES = {
     "capture_viewport",
     "export_techdraw_pdf",
     "slice_for_3d_printing",
+    "create_cam_job",
+    "add_cam_toolbit",
+    "add_cam_operation",
+    "export_gcode",
+    "add_fastener",
+    "add_fastener_to_holes",
 }
 
 for registered_tool in server._tool_manager._tools.values():

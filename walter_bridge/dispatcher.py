@@ -13,13 +13,20 @@ from uuid import uuid4
 
 from walter_bridge import __version__
 from walter_bridge.analysis import audit_geometry
+from walter_bridge.cam import (
+    add_cam_operation,
+    add_cam_toolbit,
+    create_cam_job,
+    export_gcode,
+    get_cam_capabilities,
+    inspect_cam_job,
+)
 from walter_bridge.cleanup import cleanup_model_tree
 from walter_bridge.dfm import audit_dfm
 from walter_bridge.documents import activate_document, open_document, save_document_as
 from walter_bridge.drawing import create_techdraw_page, export_techdraw_pdf
 from walter_bridge.execution import execute_python
 from walter_bridge.exporter import export_manufacturing
-from walter_bridge.slicer import slice_for_3d_printing
 from walter_bridge.fem import (
     _restore_visual_state,
     _snapshot_visual_state,
@@ -37,6 +44,7 @@ from walter_bridge.modeling import execute_modeling
 from walter_bridge.observer import RevisionObserver, capture_console
 from walter_bridge.protocol import PROTOCOL_VERSION, WalterRpcError
 from walter_bridge.reference import attach_reference_image
+from walter_bridge.slicer import slice_for_3d_printing
 from walter_bridge.snapshot import export_semantic_snapshot
 from walter_bridge.viewport import capture_viewport
 from walter_bridge.workbenches import (
@@ -59,7 +67,14 @@ _READ_METHODS = {
     "audit_dfm",
     "get_workbench_capabilities",
     "get_fem_capabilities",
+    "get_cam_capabilities",
+    "inspect_cam_job",
     "search_reusable_tools",
+}
+_CAM_WRITE_METHODS = {
+    "create_cam_job",
+    "add_cam_toolbit",
+    "add_cam_operation",
 }
 _MODELING_WRITE_METHODS = {
     "create_body",
@@ -77,16 +92,21 @@ _MODELING_WRITE_METHODS = {
     "add_dressup",
     "add_countersunk_hole_pattern",
 }
-_WRITE_METHODS = {
-    "create_box",
-    "resize_box",
-    "cleanup_model_tree",
-    "execute_freecad_python",
-    "run_fem_analysis",
-    "create_techdraw_page",
-    "run_reusable_tool",
-    "save_document_as",
-} | _MODELING_WRITE_METHODS | set(WORKBENCH_WRITE_METHODS)
+_WRITE_METHODS = (
+    {
+        "create_box",
+        "resize_box",
+        "cleanup_model_tree",
+        "execute_freecad_python",
+        "run_fem_analysis",
+        "create_techdraw_page",
+        "run_reusable_tool",
+        "save_document_as",
+    }
+    | _MODELING_WRITE_METHODS
+    | set(WORKBENCH_WRITE_METHODS)
+    | _CAM_WRITE_METHODS
+)
 _LIFECYCLE_METHODS = {"open_document", "activate_document"}
 _EXTERNAL_SIDE_EFFECT_METHODS = {
     "export_manufacturing",
@@ -94,10 +114,9 @@ _EXTERNAL_SIDE_EFFECT_METHODS = {
     "capture_viewport_asset",
     "export_techdraw_pdf",
     "slice_for_3d_printing",
+    "export_gcode",
 }
-_JOURNALED_METHODS = (
-    _WRITE_METHODS | _LIFECYCLE_METHODS | _EXTERNAL_SIDE_EFFECT_METHODS
-)
+_JOURNALED_METHODS = _WRITE_METHODS | _LIFECYCLE_METHODS | _EXTERNAL_SIDE_EFFECT_METHODS
 
 
 @dataclass(slots=True)
@@ -335,6 +354,11 @@ class BridgeDispatcher:
             return get_workbench_capabilities()
         if method == "get_fem_capabilities":
             return get_fem_capabilities()
+        if method == "get_cam_capabilities":
+            return get_cam_capabilities()
+        if method == "inspect_cam_job":
+            document = resolve_document(self.app, params.get("doc_name"))
+            return inspect_cam_job(document, params)
         if method == "search_reusable_tools":
             return self.tool_loader.search(
                 query=params.get("query", ""),
@@ -450,8 +474,7 @@ class BridgeDispatcher:
                 "method": call.method,
                 "status": status,
                 "queued_at": (
-                    self._active_requests.get(id(call), {}).get("queued_at")
-                    or time.monotonic()
+                    self._active_requests.get(id(call), {}).get("queued_at") or time.monotonic()
                 ),
             }
 
@@ -527,6 +550,11 @@ class BridgeDispatcher:
             "add_sheetmetal_base_wall": "Create native SheetMetal base wall",
             "add_sheetmetal_bend": "Create native SheetMetal bend",
             "unfold_sheetmetal": "Unfold native SheetMetal model",
+            "add_fastener": "Add native Fasteners hardware",
+            "add_fastener_to_holes": "Add Fasteners hardware to hole pattern",
+            "create_cam_job": "Create native CAM job",
+            "add_cam_toolbit": "Add native CAM toolbit",
+            "add_cam_operation": "Add native CAM operation",
             "execute_freecad_python": "Execute controlled Python",
             "run_fem_analysis": "Run native FEM analysis",
             "create_techdraw_page": "Create native TechDraw page",
@@ -553,9 +581,7 @@ class BridgeDispatcher:
             and obj.Base[0] is not None
         }
         fem_visual_state = (
-            _snapshot_visual_state(self.gui, document)
-            if method == "run_fem_analysis"
-            else None
+            _snapshot_visual_state(self.gui, document) if method == "run_fem_analysis" else None
         )
         cleanup_visibility_before = (
             {
@@ -645,10 +671,7 @@ class BridgeDispatcher:
                 if cleanup_visibility_before is not None:
                     for obj in document.Objects:
                         object_view = getattr(obj, "ViewObject", None)
-                        if (
-                            obj.Name in cleanup_visibility_before
-                            and object_view is not None
-                        ):
+                        if obj.Name in cleanup_visibility_before and object_view is not None:
                             object_view.Visibility = cleanup_visibility_before[obj.Name]
                 _restore_visual_state(self.gui, document, fem_visual_state)
                 if usage_token is not None:
@@ -704,6 +727,8 @@ class BridgeDispatcher:
         params: dict[str, Any],
     ) -> dict[str, Any]:
         document = resolve_document(self.app, params.get("doc_name"))
+        if method == "export_gcode":
+            return export_gcode(document, params)
         if method == "slice_for_3d_printing":
             return slice_for_3d_printing(
                 self.app,
@@ -752,6 +777,12 @@ class BridgeDispatcher:
             if method == "attach_reference_image":
                 return attach_reference_image(document, self.app, params)
             return execute_modeling(method, params, document)
+        if method == "create_cam_job":
+            return create_cam_job(document, params)
+        if method == "add_cam_toolbit":
+            return add_cam_toolbit(document, params)
+        if method == "add_cam_operation":
+            return add_cam_operation(document, params)
         if method in WORKBENCH_WRITE_METHODS:
             return execute_workbench(method, params, document)
         if method == "execute_freecad_python":
