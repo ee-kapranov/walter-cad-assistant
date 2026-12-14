@@ -380,6 +380,21 @@ def format_active_ai_activity(requests: list[dict[str, Any]]) -> tuple[str, str]
     )
 
 
+def format_selected_ai_agent(command: str) -> tuple[str, str]:
+    """Render the configured AI CLI as the Workbench's selected agent."""
+    tokens = _split_command(command)
+    if not tokens:
+        return "Selected AI agent: Unknown", "No AI CLI command is configured."
+    executable = tokens[0]
+    name = Path(executable).name
+    if name.lower().endswith(".exe"):
+        name = name[:-4]
+    return (
+        f"Selected AI agent: {name}",
+        f"Configured AI CLI: {command}",
+    )
+
+
 def read_preferences(app: Any) -> dict[str, Any]:
     group = app.ParamGet(BRIDGE_PREFERENCES)
     port = group.GetInt("port", DEFAULT_BRIDGE_PORT)

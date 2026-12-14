@@ -69,6 +69,7 @@ if getattr(App, "GuiUp", False):
     from walter_bridge.runtime import (
         available_ai_clis,
         format_active_ai_activity,
+        format_selected_ai_agent,
         launch_spec,
         load_config,
         mcp_command,
@@ -99,6 +100,13 @@ if getattr(App, "GuiUp", False):
 
             self.status_label = QtWidgets.QLabel("Bridge: Stopped")
             layout.addWidget(self.status_label)
+            selected_preferences = read_preferences(App)
+            selected_text, selected_tooltip = format_selected_ai_agent(
+                str(selected_preferences["ai_cli_command"])
+            )
+            self.selected_ai_label = QtWidgets.QLabel(selected_text)
+            self.selected_ai_label.setToolTip(selected_tooltip)
+            layout.addWidget(self.selected_ai_label)
             self.ai_status_label = QtWidgets.QLabel("AI agent: Disconnected")
             layout.addWidget(self.ai_status_label)
 
@@ -308,6 +316,16 @@ if getattr(App, "GuiUp", False):
                 )
 
         def refresh(self) -> None:
+            try:
+                preferences = read_preferences(App)
+                selected_text, selected_tooltip = format_selected_ai_agent(
+                    str(preferences["ai_cli_command"])
+                )
+                self.selected_ai_label.setText(selected_text)
+                self.selected_ai_label.setToolTip(selected_tooltip)
+            except Exception as exc:
+                self.selected_ai_label.setText("Selected AI agent: Unknown")
+                self.selected_ai_label.setToolTip(str(exc))
             bridge = active_bridge()
             if bridge is None:
                 self.status_label.setText("Bridge: Stopped")

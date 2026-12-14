@@ -13,6 +13,7 @@ from walter_bridge.runtime import (
     ensure_bridge_token,
     format_active_ai_activity,
     format_ai_activity,
+    format_selected_ai_agent,
     launch_spec,
     load_config,
     mcp_command,
@@ -506,6 +507,13 @@ def test_format_active_ai_activity_reports_running_and_ready_states() -> None:
         "AI agent: Ready",
         "Waiting for the next W.A.L.T.E.R. request.",
     )
+
+
+def test_format_selected_ai_agent_uses_cli_basename() -> None:
+    text, tooltip = format_selected_ai_agent("/usr/bin/copilot --agent freecad")
+
+    assert text == "Selected AI agent: copilot"
+    assert tooltip == "Configured AI CLI: /usr/bin/copilot --agent freecad"
 
 
 @pytest.mark.parametrize(
