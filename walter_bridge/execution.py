@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ast
 import json
+import os
+from pathlib import Path
 from typing import Any
 
 from walter_bridge.protocol import WalterRpcError
@@ -30,7 +32,7 @@ _SAFE_BUILTINS: dict[str, Any] = {
     "tuple": tuple,
     "zip": zip,
 }
-_NAMESPACE_NAMES = {"document", "make_constraint", "result"}
+_NAMESPACE_NAMES = {"document", "make_constraint", "read_json_file", "result"}
 _FORBIDDEN_ATTRIBUTES = {
     "abortTransaction",
     "ActiveView",
@@ -204,6 +206,10 @@ def _unwrap(value: Any) -> Any:
     return value
 
 
+def _reject_json_constant(value: str) -> Any:
+    raise ValueError(f"non-standard JSON constant {value}")
+
+
 class _ScopeProxy:
     __slots__ = ("_document", "_value")
 
@@ -287,6 +293,79 @@ def _make_sketch_constraint(
     return type(sketch.Constraints[0])(*args)
 
 
+def _read_json_file(path_value: Any) -> Any:
+    if not isinstance(path_value, str) or not path_value.strip():
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "read_json_file requires a non-empty string path",
+            data={"policy": "restricted_json_file"},
+        )
+
+    from walter_bridge.runtime import workspace_path
+
+    try:
+        workspace = workspace_path()
+    except (OSError, ValueError) as exc:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Cannot determine the configured workspace: {exc}",
+            data={"policy": "restricted_json_file"},
+        ) from exc
+
+    copilot_home = Path(
+        os.environ.get("COPILOT_HOME", str(Path.home() / ".copilot"))
+    ).expanduser()
+    allowed_roots = (
+        workspace.resolve(),
+        (copilot_home / "session-state").resolve(),
+    )
+    candidate = Path(path_value).expanduser()
+    if not candidate.is_absolute():
+        candidate = workspace / candidate
+
+    try:
+        resolved = candidate.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Cannot resolve JSON file {path_value!r}: {exc}",
+            data={"policy": "restricted_json_file", "path": path_value},
+        ) from exc
+
+    if not resolved.is_file() or not any(
+        resolved == root or resolved.is_relative_to(root)
+        for root in allowed_roots
+    ):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"JSON file {path_value!r} is outside allowed workspace or session roots",
+            data={"policy": "restricted_json_file", "path": path_value},
+        )
+
+    try:
+        text = resolved.read_text(encoding="utf-8")
+        return json.loads(
+            text,
+            parse_constant=_reject_json_constant,
+        )
+    except json.JSONDecodeError as exc:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"JSON file {path_value!r} is invalid: {exc.msg}",
+            data={
+                "policy": "restricted_json_file",
+                "line": exc.lineno,
+                "column": exc.colno,
+            },
+        ) from exc
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Cannot read JSON file {path_value!r}: {exc}",
+            data={"policy": "restricted_json_file", "path": path_value},
+        ) from exc
+
+
 def execute_python(
     *,
     document: Any,
@@ -317,6 +396,7 @@ def execute_python(
         "__builtins__": _SAFE_BUILTINS,
         "document": _DocumentProxy(document),
         "make_constraint": _make_sketch_constraint,
+        "read_json_file": _read_json_file,
         "result": result,
     }
     try:

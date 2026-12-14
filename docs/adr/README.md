@@ -53,6 +53,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0047](0047-robotics-urdf-mjcf-export.md) | Robotics URDF, SRDF, and MJCF Export                              | Accepted | 2026-12-12 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
 | [ADR-0048](0048-bidirectional-kicad-ecad-bridge.md) | Bidirectional KiCad MCAD and ECAD Bridge                         | Accepted | 2026-12-12 | `walter_bridge`, `walter_mcp`, `walter_tools`, `skills`, `tests`, `docs` |
 | [ADR-0049](0049-glb-and-blender-presentation-renders.md) | GLB Manufacturing Export and Blender Presentation Renders        | Accepted | 2026-12-12 | `walter_bridge`, `walter_mcp`, `walter_tools`, `tests`, `docs` |
+| [ADR-0050](0050-safe-json-reading-in-controlled-python.md) | Safe JSON Reading in Controlled Python | Accepted | 2026-12-13 | `walter_bridge`, `tests` |
 
 ## Quick Rules
 
