@@ -300,7 +300,7 @@
         }
       },
       "native_objects_created": [],
-      "usage_count": 3,
+      "usage_count": 4,
       "test_status": "passing",
       "source_sha256": "67d95a11b31dec3690f9dd0919fea846222683c38af9a702045e660d35748a82",
       "verified_at": "2026-12-05T13:00:00+00:00",
@@ -373,7 +373,7 @@
         }
       },
       "native_objects_created": [],
-      "usage_count": 0,
+      "usage_count": 1,
       "test_status": "passing",
       "source_sha256": "d062802fc69ce6739666e90b12198dedc31e6def67d2c395e3f942bfe7ffa2b3",
       "verified_at": "2026-12-05T13:00:00+00:00",
@@ -582,29 +582,68 @@
       "version": "1.0.0",
       "category": "export",
       "description": "Export verified 3MF and run OrcaSlicer with structured print-time and filament estimates.",
-      "tags": ["3mf", "orca", "slicer", "gcode", "printability", "verified"],
+      "tags": [
+        "3mf",
+        "orca",
+        "slicer",
+        "gcode",
+        "printability",
+        "verified"
+      ],
       "min_freecad_version": "1.0",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["object_names", "output_3mf"],
+        "required": [
+          "object_names",
+          "output_3mf"
+        ],
         "properties": {
           "object_names": {
             "type": "array",
             "minItems": 1,
-            "items": {"type": "string", "minLength": 1}
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
           },
-          "output_3mf": {"type": "string", "minLength": 1},
+          "output_3mf": {
+            "type": "string",
+            "minLength": 1
+          },
           "printer_profile": {
             "type": "string",
-            "enum": ["bambu_p1s", "bambu_x1c", "prusa_mk4", "klipper_generic"]
+            "enum": [
+              "bambu_p1s",
+              "bambu_x1c",
+              "prusa_mk4",
+              "klipper_generic"
+            ]
           },
-          "filament_profile": {"type": "string", "minLength": 1},
-          "process_profile": {"type": "string", "minLength": 1},
-          "gcode_output": {"type": "string", "minLength": 1},
-          "orca_slicer_binary": {"type": "string", "minLength": 1},
-          "timeout_ms": {"type": "integer", "minimum": 1, "maximum": 55000},
-          "overwrite": {"type": "boolean"}
+          "filament_profile": {
+            "type": "string",
+            "minLength": 1
+          },
+          "process_profile": {
+            "type": "string",
+            "minLength": 1
+          },
+          "gcode_output": {
+            "type": "string",
+            "minLength": 1
+          },
+          "orca_slicer_binary": {
+            "type": "string",
+            "minLength": 1
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 55000
+          },
+          "overwrite": {
+            "type": "boolean"
+          }
         }
       },
       "returns": {
@@ -620,13 +659,44 @@
           "verified_3mf"
         ],
         "properties": {
-          "print_time_seconds": {"type": ["number", "null"]},
-          "filament_grams": {"type": ["number", "null"]},
-          "filament_length_mm": {"type": ["number", "null"]},
-          "support_volume_ratio": {"type": ["number", "null"]},
-          "warnings": {"type": "array", "items": {"type": "string"}},
-          "gcode_output": {"type": "string", "minLength": 1},
-          "verified_3mf": {"type": "string", "minLength": 1}
+          "print_time_seconds": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "filament_grams": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "filament_length_mm": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "support_volume_ratio": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "gcode_output": {
+            "type": "string",
+            "minLength": 1
+          },
+          "verified_3mf": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       },
       "native_objects_created": [],
@@ -659,12 +729,35 @@
           "output_path"
         ],
         "properties": {
-          "input_path": {"type": "string", "minLength": 1},
-          "output_path": {"type": "string", "minLength": 1},
-          "mode": {"type": "string", "enum": ["still", "turntable"]},
-          "samples": {"type": "integer", "minimum": 1, "maximum": 4096},
-          "blender_binary": {"type": "string", "minLength": 1},
-          "timeout_seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 55}
+          "input_path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "output_path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "still",
+              "turntable"
+            ]
+          },
+          "samples": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4096
+          },
+          "blender_binary": {
+            "type": "string",
+            "minLength": 1
+          },
+          "timeout_seconds": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 55
+          }
         }
       },
       "returns": {
@@ -676,11 +769,26 @@
           "rendered"
         ],
         "properties": {
-          "input_path": {"type": "string", "minLength": 1},
-          "output_path": {"type": "string", "minLength": 1},
-          "rendered": {"type": "boolean"},
-          "status": {"type": "string"},
-          "exit_code": {"type": ["integer", "null"]}
+          "input_path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "output_path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "rendered": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string"
+          },
+          "exit_code": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
         }
       },
       "native_objects_created": [],
