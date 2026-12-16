@@ -8,8 +8,10 @@ import os
 import secrets
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
@@ -28,7 +30,7 @@ else:
         os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))
     )
     CONFIG_PATH = config_home / "walter-cad" / "config.json"
-BRIDGE_TOKEN_PATH = CONFIG_PATH.with_name("bridge-token")
+BRIDGE_TOKEN_PATH = CONFIG_PATH.with_name("bridge.token")
 PACKAGE_DIR = Path(__file__).resolve().parent
 REPOSITORY_ROOT = PACKAGE_DIR.parent
 FORBIDDEN_LAUNCH_ENVIRONMENT = {
@@ -104,7 +106,9 @@ def bridge_token_path(config: dict[str, Any] | None = None) -> Path:
 def ensure_bridge_token(config: dict[str, Any] | None = None) -> str:
     """Create or validate the per-user bridge credential with private permissions."""
     path = bridge_token_path(config)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name != "nt":
+        path.parent.chmod(0o700)
     if path.is_symlink():
         raise ValueError(f"W.A.L.T.E.R. bridge token path must not be a symlink: {path}")
     if not path.exists():
@@ -127,7 +131,7 @@ def ensure_bridge_token(config: dict[str, Any] | None = None) -> str:
             if descriptor is not None:
                 os.close(descriptor)
     try:
-        os.chmod(path, 0o600)
+        _secure_bridge_token_path(path)
         token = path.read_text(encoding="utf-8").strip()
     except OSError as exc:
         raise ValueError(f"Cannot read W.A.L.T.E.R. bridge token {path}: {exc}") from exc
@@ -141,26 +145,68 @@ def ensure_bridge_token(config: dict[str, Any] | None = None) -> str:
 def rotate_bridge_token(config: dict[str, Any] | None = None) -> str:
     """Atomically replace the per-user bridge credential."""
     path = bridge_token_path(config)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if os.name != "nt":
+        path.parent.chmod(0o700)
     if path.is_symlink():
         raise ValueError(f"W.A.L.T.E.R. bridge token path must not be a symlink: {path}")
     token = secrets.token_urlsafe(32)
     descriptor: int | None = None
+    temporary_path: Path | None = None
     try:
-        descriptor = os.open(
-            path,
-            os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
-            0o600,
+        descriptor, raw_path = tempfile.mkstemp(
+            prefix=f".{path.name}.",
+            dir=path.parent,
         )
+        temporary_path = Path(raw_path)
+        if os.name != "nt":
+            os.fchmod(descriptor, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             descriptor = None
             stream.write(token + "\n")
-        if os.name != "nt":
-            os.chmod(path, 0o600)
+            stream.flush()
+            os.fsync(stream.fileno())
+        _secure_bridge_token_path(temporary_path)
+        os.replace(temporary_path, path)
+        temporary_path = None
+        _secure_bridge_token_path(path)
     finally:
         if descriptor is not None:
             os.close(descriptor)
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
     return token
+
+
+def _secure_bridge_token_path(path: Path) -> None:
+    if os.name != "nt":
+        os.chmod(path, 0o600)
+        return
+    try:
+        import getpass
+
+        completed = subprocess.run(
+            [
+                "icacls",
+                str(path),
+                "/inheritance:r",
+                "/grant:r",
+                f"{getpass.getuser()}:F",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(
+            f"Cannot restrict W.A.L.T.E.R. bridge token ACL {path}: {exc}"
+        ) from exc
+    if completed.returncode != 0:
+        raise ValueError(
+            f"Cannot restrict W.A.L.T.E.R. bridge token ACL {path}: "
+            f"{completed.stderr.strip() or completed.stdout.strip()}"
+        )
 
 
 def read_bridge_token() -> str | None:
@@ -174,20 +220,35 @@ def read_bridge_token() -> str | None:
         return direct
     configured = os.environ.get("WALTER_BRIDGE_TOKEN_FILE")
     path = Path(configured).expanduser() if configured else bridge_token_path()
+    descriptor: int | None = None
     try:
-        if path.is_symlink():
+        flags = os.O_RDONLY
+        if os.name != "nt" and hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        descriptor = os.open(path, flags)
+        token_stat = os.fstat(descriptor)
+        if not stat.S_ISREG(token_stat.st_mode):
             raise ValueError(
-                f"W.A.L.T.E.R. bridge token path must not be a symlink: {path}"
+                f"W.A.L.T.E.R. bridge token {path} must be a regular file"
             )
-        if os.name != "nt" and path.stat().st_mode & 0o077:
+        if os.name != "nt" and token_stat.st_mode & 0o077:
             raise ValueError(
                 f"W.A.L.T.E.R. bridge token {path} must have mode 0600"
             )
-        token = path.read_text(encoding="utf-8").strip()
+        with os.fdopen(descriptor, "r", encoding="utf-8") as stream:
+            descriptor = None
+            token = stream.read().strip()
     except FileNotFoundError:
         return None
     except OSError as exc:
+        if path.is_symlink():
+            raise ValueError(
+                f"W.A.L.T.E.R. bridge token path must not be a symlink: {path}"
+            ) from exc
         raise ValueError(f"Cannot read W.A.L.T.E.R. bridge token {path}: {exc}") from exc
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
     if token and len(token) < 32:
         raise ValueError(
             f"W.A.L.T.E.R. bridge token {path} must contain at least 32 characters"

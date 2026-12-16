@@ -1,0 +1,187 @@
+[
+  {
+    "id": "fdm-iso-m2-fastener-baseline",
+    "process": "fdm",
+    "vendor_or_printer": "generic_fdm",
+    "category": "fasteners",
+    "title": "ISO M2 FDM hole and heat-set baseline",
+    "values": {
+      "clearance_hole_diameter_mm": 2.4,
+      "tap_drill_diameter_mm": 1.6,
+      "heat_set_insert_hole_diameter_mm": 3.2
+    },
+    "notes": "Starting values for calibrated FDM printers; print a coupon and follow the insert manufacturer's dimensions before production.",
+    "version": 1
+  },
+  {
+    "id": "fdm-iso-m3-fastener-baseline",
+    "process": "fdm",
+    "vendor_or_printer": "generic_fdm",
+    "category": "fasteners",
+    "title": "ISO M3 FDM hole and heat-set baseline",
+    "values": {
+      "clearance_hole_diameter_mm": 3.4,
+      "tap_drill_diameter_mm": 2.5,
+      "heat_set_insert_hole_diameter_mm": 4.0
+    },
+    "notes": "Starting values for calibrated FDM printers; print a coupon and follow the insert manufacturer's dimensions before production.",
+    "version": 1
+  },
+  {
+    "id": "fdm-iso-m4-fastener-baseline",
+    "process": "fdm",
+    "vendor_or_printer": "generic_fdm",
+    "category": "fasteners",
+    "title": "ISO M4 FDM hole and heat-set baseline",
+    "values": {
+      "clearance_hole_diameter_mm": 4.5,
+      "tap_drill_diameter_mm": 3.3,
+      "heat_set_insert_hole_diameter_mm": 5.6
+    },
+    "notes": "Starting values for calibrated FDM printers; print a coupon and follow the insert manufacturer's dimensions before production.",
+    "version": 1
+  },
+  {
+    "id": "fdm-iso-m5-fastener-baseline",
+    "process": "fdm",
+    "vendor_or_printer": "generic_fdm",
+    "category": "fasteners",
+    "title": "ISO M5 FDM hole and heat-set baseline",
+    "values": {
+      "clearance_hole_diameter_mm": 5.5,
+      "tap_drill_diameter_mm": 4.2,
+      "heat_set_insert_hole_diameter_mm": 6.3
+    },
+    "notes": "Starting values for calibrated FDM printers; print a coupon and follow the insert manufacturer's dimensions before production.",
+    "version": 1
+  },
+  {
+    "id": "fdm-iso-m6-fastener-baseline",
+    "process": "fdm",
+    "vendor_or_printer": "generic_fdm",
+    "category": "fasteners",
+    "title": "ISO M6 FDM hole and heat-set baseline",
+    "values": {
+      "clearance_hole_diameter_mm": 6.6,
+      "tap_drill_diameter_mm": 5.0,
+      "heat_set_insert_hole_diameter_mm": 7.8
+    },
+    "notes": "Starting values for calibrated FDM printers; print a coupon and follow the insert manufacturer's dimensions before production.",
+    "version": 1
+  },
+  {
+    "id": "fdm-moving-fit-clearance",
+    "process": "fdm",
+    "vendor_or_printer": "generic_fdm",
+    "category": "clearance",
+    "title": "FDM moving-fit clearance baseline",
+    "values": {
+      "minimum_diametral_clearance_mm": 0.3,
+      "coarse_feature_diametral_clearance_mm": 0.5,
+      "maximum_elephant_foot_test_tolerance_mm": 0.2
+    },
+    "notes": "Begin with 0.30 mm diametral clearance for well-calibrated parts and 0.50 mm for coarse or large features.",
+    "version": 1
+  },
+  {
+    "id": "fdm-press-fit-interference",
+    "process": "fdm",
+    "vendor_or_printer": "generic_fdm",
+    "category": "clearance",
+    "title": "FDM press-fit interference baseline",
+    "values": {
+      "minimum_diametral_interference_mm": 0.05,
+      "nominal_diametral_interference_mm": 0.15,
+      "maximum_diametral_interference_mm": 0.25
+    },
+    "notes": "Use only with a same-material, same-orientation fit coupon; excessive interference can split printed layer bonds.",
+    "version": 1
+  },
+  {
+    "id": "fdm-general-wall-thickness",
+    "process": "fdm",
+    "vendor_or_printer": "generic_fdm",
+    "category": "wall_thickness",
+    "title": "FDM structural wall baseline",
+    "values": {
+      "minimum_wall_thickness_mm": 1.2,
+      "recommended_structural_wall_thickness_mm": 2.0,
+      "minimum_boss_ligament_mm": 2.0
+    },
+    "notes": "Treat values as a starting point for three or more perimeter paths; increase walls for impact, insert, or creep loads.",
+    "version": 1
+  },
+  {
+    "id": "sendcutsend-sheetmetal-bend-baseline",
+    "process": "sheetmetal",
+    "vendor_or_printer": "SendCutSend",
+    "category": "bend_rules",
+    "title": "SendCutSend sheet-metal bend baseline",
+    "values": {
+      "minimum_inside_bend_radius_mm": 0.5,
+      "minimum_hole_to_bend_edge_mm": 2.0,
+      "minimum_bend_feature_clearance_mm": 1.0,
+      "maximum_practical_thickness_mm": 6.0
+    },
+    "notes": "Conservative preflight baseline only. Material, thickness, tooling, and the vendor's current bend calculator control the final design.",
+    "version": 1
+  },
+  {
+    "id": "sendcutsend-cnc-machining-baseline",
+    "process": "cnc",
+    "vendor_or_printer": "SendCutSend",
+    "category": "wall_thickness",
+    "title": "SendCutSend CNC machining baseline",
+    "values": {
+      "minimum_wall_thickness_mm": 1.5,
+      "minimum_internal_corner_radius_mm": 1.5,
+      "minimum_hole_diameter_mm": 3.0,
+      "maximum_depth_to_diameter_ratio": 4.0
+    },
+    "notes": "Conservative design default; confirm the currently offered material, tool set, stock thickness, and service limits during quoting.",
+    "version": 1
+  },
+  {
+    "id": "jlcpcb-sheetmetal-bend-baseline",
+    "process": "sheetmetal",
+    "vendor_or_printer": "JLCPCB",
+    "category": "bend_rules",
+    "title": "JLCPCB sheet-metal bend baseline",
+    "values": {
+      "minimum_inside_bend_radius_mm": 0.5,
+      "minimum_hole_to_bend_edge_mm": 2.0,
+      "minimum_bend_feature_clearance_mm": 1.0,
+      "minimum_sheet_thickness_mm": 0.5
+    },
+    "notes": "Conservative initial values for quotation planning; verify the selected material and JLCPCB's current process limits before release.",
+    "version": 1
+  },
+  {
+    "id": "jlcpcb-cnc-surface-baseline",
+    "process": "cnc",
+    "vendor_or_printer": "JLCPCB",
+    "category": "surface",
+    "title": "JLCPCB CNC surface and feature baseline",
+    "values": {
+      "minimum_wall_thickness_mm": 0.8,
+      "minimum_hole_diameter_mm": 1.0,
+      "minimum_internal_corner_radius_mm": 0.5,
+      "default_finishing_allowance_mm": 0.1
+    },
+    "notes": "Conservative prequote defaults. Final tolerances, surface finish, and machinable features depend on material and current vendor capabilities.",
+    "version": 1
+  },
+  {
+    "id": "general-surface-finish-baseline",
+    "process": "general",
+    "vendor_or_printer": "generic",
+    "category": "surface",
+    "title": "Manufacturing surface datum baseline",
+    "values": {
+      "minimum_general_machined_allowance_mm": 0.2,
+      "minimum_general_clearance_from_cosmetic_edge_mm": 1.0
+    },
+    "notes": "Use explicit datums, tolerances, and finish requirements in the drawing rather than relying on this planning baseline.",
+    "version": 1
+  }
+]

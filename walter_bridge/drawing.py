@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import math
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,8 @@ from walter_bridge.analysis import world_shape_copy
 from walter_bridge.protocol import WalterRpcError
 
 _PROJECTIONS = ("Front", "Top", "Right")
+_PAGE_BOUNDS = (10.0, 10.0, 287.0, 200.0)
+_VIEW_GAP = 10.0
 
 
 def _object_names(params: dict[str, Any]) -> list[str]:
@@ -71,17 +74,45 @@ def _resolve_projection_views(group: Any) -> tuple[Any, Any, Any]:
     return front, top, right
 
 
+def _view_size(view: Any) -> tuple[float, float]:
+    width = float(getattr(view, "Width", 0.0))
+    height = float(getattr(view, "Height", 0.0))
+    if width > 0 and height > 0:
+        return width, height
+    vertices = _projected_vertices(view)
+    x_values = [float(point.x) for _name, point in vertices]
+    y_values = [float(point.y) for _name, point in vertices]
+    return (
+        width if width > 0 else max(x_values) - min(x_values),
+        height if height > 0 else max(y_values) - min(y_values),
+    )
+
+
 def _position_projection_views(
     front: Any,
     top: Any,
     right: Any,
+    projection_standard: str,
 ) -> None:
-    positions = (
-        (front, 95.0, 70.0),
-        (top, 95.0, 155.0),
-        (right, 200.0, 70.0),
-    )
-    for view, x, y in positions:
+    front_width, front_height = _view_size(front)
+    top_width, top_height = _view_size(top)
+    right_width, _right_height = _view_size(right)
+    left = _PAGE_BOUNDS[0]
+    bottom = _PAGE_BOUNDS[1]
+    primary_width = max(front_width, top_width)
+    front_x = left + primary_width / 2.0
+    right_x = left + primary_width + _VIEW_GAP + right_width / 2.0
+    if projection_standard == "Third angle":
+        top_y = bottom + top_height / 2.0
+        front_y = bottom + top_height + _VIEW_GAP + front_height / 2.0
+    else:
+        front_y = bottom + front_height / 2.0
+        top_y = bottom + front_height + _VIEW_GAP + top_height / 2.0
+    for view, x, y in (
+        (front, front_x, front_y),
+        (top, front_x, top_y),
+        (right, right_x, front_y),
+    ):
         if hasattr(view, "LockPosition"):
             view.LockPosition = True
         if hasattr(view, "X"):
@@ -209,9 +240,64 @@ def _dimension(
     }
 
 
-def _automatic_hole_callouts(objects: list[Any]) -> list[dict[str, Any]]:
+def _scalar_value(value: Any) -> Any:
+    if hasattr(value, "Value"):
+        return float(value.Value)
+    if isinstance(value, (str, int, float, bool)):
+        return value
+    return None
+
+
+def _metadata_sources(document: Any, objects: list[Any]) -> list[Any]:
+    candidates = [
+        obj
+        for obj in document.Objects
+        if getattr(obj, "TypeId", None) == "App::VarSet"
+    ]
+    candidates.extend(obj for obj in objects if obj not in candidates)
+    return candidates
+
+
+def _diameter_metadata(
+    document: Any,
+    objects: list[Any],
+) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = []
+    for source in _metadata_sources(document, objects):
+        for property_name in getattr(source, "PropertiesList", []):
+            normalized = str(property_name).replace("_", "").casefold()
+            if "diameter" not in normalized:
+                continue
+            try:
+                value = _scalar_value(getattr(source, property_name))
+            except (AttributeError, RuntimeError):
+                continue
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            result.append(
+                {
+                    "container": source.Name,
+                    "property": str(property_name),
+                    "diameter_mm": float(value),
+                    "type": (
+                        "countersunk"
+                        if "countersink" in normalized
+                        else "threaded"
+                        if "thread" in normalized
+                        else "through"
+                    ),
+                }
+            )
+    return result
+
+
+def _automatic_hole_callouts(
+    document: Any,
+    objects: list[Any],
+) -> list[dict[str, Any]]:
     callouts: list[dict[str, Any]] = []
     seen: set[tuple[str, float]] = set()
+    metadata = _diameter_metadata(document, objects)
     for obj in objects:
         shape = getattr(obj, "Shape", None)
         for face in getattr(shape, "Faces", []):
@@ -226,14 +312,181 @@ def _automatic_hole_callouts(objects: list[Any]) -> list[dict[str, Any]]:
             if key in seen:
                 continue
             seen.add(key)
+            matching = next(
+                (
+                    item
+                    for item in metadata
+                    if abs(float(item["diameter_mm"]) - diameter) <= 1.0e-6
+                ),
+                None,
+            )
             callouts.append(
                 {
                     "object_name": obj.Name,
                     "diameter_mm": diameter,
-                    "type": "through",
+                    "type": matching["type"] if matching else "through",
+                    **(
+                        {
+                            "metadata_source": {
+                                "container": matching["container"],
+                                "property": matching["property"],
+                            }
+                        }
+                        if matching
+                        else {}
+                    ),
                 }
             )
     return callouts
+
+
+def _resolve_metadata_value(
+    document: Any,
+    objects: list[Any],
+    property_names: tuple[str, ...],
+) -> Any:
+    normalized_names = {name.replace("_", "").casefold() for name in property_names}
+    for source in _metadata_sources(document, objects):
+        for property_name in getattr(source, "PropertiesList", []):
+            if str(property_name).replace("_", "").casefold() not in normalized_names:
+                continue
+            try:
+                value = _scalar_value(getattr(source, property_name))
+            except (AttributeError, RuntimeError):
+                continue
+            if value not in (None, ""):
+                return value
+    return None
+
+
+def _display_scale(scale: float) -> str:
+    if scale >= 1.0:
+        return f"{scale:g}:1"
+    return f"1:{1.0 / scale:g}"
+
+
+def _title_block(
+    document: Any,
+    objects: list[Any],
+    page_label: str,
+    scale: float,
+    explicit: Any,
+) -> dict[str, Any]:
+    if explicit is not None and not isinstance(explicit, dict):
+        raise WalterRpcError("INVALID_REQUEST", "title_block must be an object")
+    part_name = _resolve_metadata_value(
+        document,
+        objects,
+        ("PartName", "DrawingTitle", "Title"),
+    )
+    material = _resolve_metadata_value(document, objects, ("Material",))
+    revision = _resolve_metadata_value(
+        document,
+        objects,
+        ("Revision", "DrawingRevision"),
+    )
+    resolved = {
+        "part_name": str(part_name or (objects[0].Label if len(objects) == 1 else page_label)),
+        "material": str(material or ""),
+        "scale": _display_scale(scale),
+        "revision": str(revision or ""),
+    }
+    if explicit:
+        for key, value in explicit.items():
+            if not isinstance(value, (str, int, float)):
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    f"title_block value for {key!r} must be a string or number",
+                )
+            resolved[str(key)] = value
+    return resolved
+
+
+def _populate_title_block(template: Any, values: dict[str, Any]) -> None:
+    editable = getattr(template, "EditableTexts", None)
+    if not isinstance(editable, dict):
+        return
+    aliases = {
+        "part_name": {"partname", "drawingtitle", "title"},
+        "material": {"material"},
+        "scale": {"scale"},
+        "revision": {"revision", "rev"},
+    }
+    updated = dict(editable)
+    for key in editable:
+        normalized = str(key).replace("_", "").replace(" ", "").casefold()
+        for canonical, names in aliases.items():
+            if normalized in names and values.get(canonical) not in (None, ""):
+                updated[key] = str(values[canonical])
+                break
+    for key, value in values.items():
+        if key in editable and isinstance(value, (str, int, float)):
+            updated[key] = str(value)
+    template.EditableTexts = updated
+
+
+def _centerlines(
+    params: dict[str, Any],
+    views: tuple[Any, Any, Any],
+) -> list[dict[str, Any]]:
+    specs = params.get("centerlines", [])
+    if specs is None:
+        return []
+    if not isinstance(specs, list):
+        raise WalterRpcError("INVALID_REQUEST", "centerlines must be an array")
+    by_label = {str(view.Label): view for view in views}
+    result = []
+    for index, spec in enumerate(specs):
+        if not isinstance(spec, dict):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"centerlines[{index}] must be an object",
+            )
+        view_label = spec.get("view")
+        sub_elements = spec.get("sub_elements")
+        mode = spec.get("mode", 0)
+        if view_label not in by_label:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"centerlines[{index}].view must be Front, Top, or Right",
+            )
+        if (
+            not isinstance(sub_elements, list)
+            or not sub_elements
+            or any(not isinstance(item, str) or not item.strip() for item in sub_elements)
+        ):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"centerlines[{index}].sub_elements must be non-empty strings",
+            )
+        if isinstance(mode, bool) or not isinstance(mode, int):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"centerlines[{index}].mode must be an integer",
+            )
+        view = by_label[view_label]
+        make_center_line = getattr(view, "makeCenterLine", None)
+        if not callable(make_center_line):
+            raise WalterRpcError(
+                "WORKBENCH_UNAVAILABLE",
+                "Installed TechDraw does not support native centerlines",
+            )
+        tag = make_center_line([item.strip() for item in sub_elements], mode)
+        if tag is None:
+            raise WalterRpcError(
+                "VERIFICATION_FAILED",
+                f"TechDraw did not create centerline {index}",
+                data={"view": view_label, "sub_elements": sub_elements, "mode": mode},
+            )
+        result.append(
+            {
+                "view": view_label,
+                "sub_elements": sub_elements,
+                "mode": mode,
+                "tag": str(tag),
+            }
+        )
+    return result
 
 
 def _deadline_seconds(params: dict[str, Any]) -> float:
@@ -279,23 +532,22 @@ def _view_layout(group: Any) -> dict[str, Any]:
     checks: list[dict[str, Any]] = []
     rectangles: list[tuple[str, float, float, float, float]] = []
     for view in getattr(group, "Views", []):
-        x = float(getattr(view, "X", 0.0))
-        y = float(getattr(view, "Y", 0.0))
-        width = float(getattr(view, "Width", 0.0))
-        height = float(getattr(view, "Height", 0.0))
-        if width <= 0 or height <= 0:
-            try:
-                vertices = _projected_vertices(view)
-                if width <= 0:
-                    x_values = [float(point.x) for _name, point in vertices]
-                    width = max(x_values) - min(x_values)
-                if height <= 0:
-                    y_values = [float(point.y) for _name, point in vertices]
-                    height = max(y_values) - min(y_values)
-            except (WalterRpcError, AttributeError, TypeError, ValueError):
-                width = 0.0
-                height = 0.0
-        rectangles.append((str(view.Label), x, y, width, height))
+        center_x = float(getattr(view, "X", 0.0))
+        center_y = float(getattr(view, "Y", 0.0))
+        try:
+            width, height = _view_size(view)
+        except (WalterRpcError, AttributeError, TypeError, ValueError):
+            width = 0.0
+            height = 0.0
+        rectangles.append(
+            (
+                str(view.Label),
+                center_x - width / 2.0,
+                center_y - height / 2.0,
+                width,
+                height,
+            )
+        )
     for index, first in enumerate(rectangles):
         for second in rectangles[index + 1 :]:
             overlap = not (
@@ -313,7 +565,14 @@ def _view_layout(group: Any) -> dict[str, Any]:
                     }
                 )
     for label, x, y, width, height in rectangles:
-        if x < 10.0 or y < 10.0 or x + width > 287.0 or y + height > 200.0:
+        if (
+            width <= 0
+            or height <= 0
+            or x < _PAGE_BOUNDS[0]
+            or y < _PAGE_BOUNDS[1]
+            or x + width > _PAGE_BOUNDS[2]
+            or y + height > _PAGE_BOUNDS[3]
+        ):
             checks.append(
                 {
                     "code": "PAGE_MARGIN_CLIPPING",
@@ -335,6 +594,133 @@ def _view_layout(group: Any) -> dict[str, Any]:
         "violations": checks,
         "valid": not checks,
     }
+
+
+def _fit_projection_views(
+    page: Any,
+    group: Any,
+    front: Any,
+    top: Any,
+    right: Any,
+    projection_standard: str,
+    requested_scale: float,
+) -> tuple[float, dict[str, Any]]:
+    scale = requested_scale
+    group.Scale = scale
+    page.Scale = scale
+    group.Document.recompute()
+    _position_projection_views(front, top, right, projection_standard)
+    group.Document.recompute()
+    layout = _view_layout(group)
+    if layout["valid"]:
+        return scale, layout
+
+    rectangles = {
+        item["view"]: item
+        for item in layout["rectangles"]
+        if item["width"] > 0 and item["height"] > 0
+    }
+    if len(rectangles) != 3:
+        return scale, layout
+    front_rect = rectangles["Front"]
+    top_rect = rectangles["Top"]
+    right_rect = rectangles["Right"]
+    used_width = max(front_rect["width"], top_rect["width"]) + right_rect["width"] + _VIEW_GAP
+    used_height = (
+        front_rect["height"]
+        + top_rect["height"]
+        + _VIEW_GAP
+    )
+    available_width = _PAGE_BOUNDS[2] - _PAGE_BOUNDS[0]
+    available_height = _PAGE_BOUNDS[3] - _PAGE_BOUNDS[1]
+    factor = min(
+        available_width / used_width,
+        available_height / used_height,
+        1.0,
+    )
+    if factor < 1.0:
+        scale *= max(factor * 0.98, 1.0e-6)
+        page.Scale = scale
+        group.Scale = scale
+        group.Document.recompute()
+    _position_projection_views(front, top, right, projection_standard)
+    group.Document.recompute()
+    return scale, _view_layout(group)
+
+
+def _export_svg_as_pdf(svg_path: Path, pdf_path: Path) -> None:
+    try:
+        from PySide6 import QtCore, QtGui, QtPrintSupport, QtSvg
+    except ImportError:
+        try:
+            from PySide2 import QtCore, QtGui, QtPrintSupport, QtSvg
+        except ImportError as exc:
+            raise WalterRpcError(
+                "WORKBENCH_UNAVAILABLE",
+                "Qt SVG/PDF modules are unavailable for TechDraw export",
+            ) from exc
+
+    renderer = QtSvg.QSvgRenderer(str(svg_path))
+    if not renderer.isValid():
+        raise WalterRpcError(
+            "VERIFICATION_FAILED",
+            "TechDraw SVG export could not be parsed for PDF conversion",
+        )
+    size = renderer.defaultSize()
+    page_size_unit = getattr(QtGui.QPageSize, "Unit", QtGui.QPageSize)
+    pdf_format_enum = getattr(
+        QtPrintSupport.QPrinter,
+        "OutputFormat",
+        QtPrintSupport.QPrinter,
+    )
+    page_size = QtGui.QPageSize(
+        QtCore.QSizeF(size.width() * 25.4 / 96.0, size.height() * 25.4 / 96.0),
+        page_size_unit.Millimeter,
+        "TechDraw",
+    )
+    printer = QtPrintSupport.QPrinter()
+    printer.setOutputFormat(pdf_format_enum.PdfFormat)
+    printer.setOutputFileName(str(pdf_path))
+    printer.setPageSize(page_size)
+    printer.setFullPage(True)
+    painter = QtGui.QPainter(printer)
+    try:
+        renderer.render(painter)
+    finally:
+        painter.end()
+
+
+def _export_techdraw_pdf(page: Any, pdf_path: Path) -> None:
+    try:
+        import TechDrawGui
+    except ImportError as exc:
+        raise WalterRpcError(
+            "WORKBENCH_UNAVAILABLE",
+            "Native TechDraw PDF export requires the FreeCAD GUI",
+        ) from exc
+    export_svg = getattr(TechDrawGui, "exportPageAsSvg", None)
+    if not callable(export_svg):
+        raise WalterRpcError(
+            "WORKBENCH_UNAVAILABLE",
+            "Installed TechDraw does not expose native SVG page export",
+        )
+    with tempfile.NamedTemporaryFile(
+        prefix="walter-techdraw-",
+        suffix=".svg",
+        dir=pdf_path.parent,
+        delete=False,
+    ) as handle:
+        svg_path = Path(handle.name)
+    try:
+        export_svg(page, str(svg_path))
+        if not svg_path.is_file() or svg_path.stat().st_size == 0:
+            raise WalterRpcError(
+                "VERIFICATION_FAILED",
+                "Native TechDraw SVG export produced no valid file",
+            )
+        _export_svg_as_pdf(svg_path, pdf_path)
+    finally:
+        svg_path.unlink(missing_ok=True)
 
 
 def create_techdraw_page(
@@ -450,7 +836,22 @@ def create_techdraw_page(
             view.autoPosition()
         document.recompute()
         _wait_for_projection_vertices([front, top, right], timeout_seconds)
-        _position_projection_views(front, top, right)
+        scale, layout = _fit_projection_views(
+            page,
+            group,
+            front,
+            top,
+            right,
+            projection_standard,
+            scale,
+        )
+        if not layout["valid"]:
+            raise WalterRpcError(
+                "VERIFICATION_FAILED",
+                "TechDraw projection views cannot fit within the page margins",
+                data={"layout": layout, "scale": scale},
+            )
+        centerlines = _centerlines(params, (front, top, right))
         document.recompute()
         dimensions = [
             _dimension(
@@ -495,21 +896,17 @@ def create_techdraw_page(
                 "VERIFICATION_FAILED",
                 "TechDraw did not create linked native dimensions",
             )
-        title_block = params.get("title_block")
-        if title_block is not None:
-            if not isinstance(title_block, dict):
-                raise WalterRpcError(
-                    "INVALID_REQUEST",
-                    "title_block must be an object",
-                )
-            editable = getattr(page.Template, "EditableTexts", None)
-            if isinstance(editable, dict):
-                for key, value in title_block.items():
-                    if isinstance(value, (str, int, float)):
-                        editable[str(key)] = str(value)
+        title_block = _title_block(
+            document,
+            objects,
+            page_label,
+            scale,
+            params.get("title_block"),
+        )
+        _populate_title_block(template, title_block)
         hole_callouts = params.get("hole_callouts")
         if hole_callouts is None:
-            hole_callouts = _automatic_hole_callouts(objects)
+            hole_callouts = _automatic_hole_callouts(document, objects)
         elif not isinstance(hole_callouts, list):
             raise WalterRpcError(
                 "INVALID_REQUEST",
@@ -519,7 +916,7 @@ def create_techdraw_page(
         if not layout["valid"]:
             raise WalterRpcError(
                 "VERIFICATION_FAILED",
-                "TechDraw projection views overlap",
+                "TechDraw projection views overlap or cross the page margins",
                 data={"layout": layout},
             )
         return {
@@ -547,7 +944,8 @@ def create_techdraw_page(
             "scale": scale,
             "hidden_lines": "HardHidden",
             "hole_callouts": hole_callouts or [],
-            "title_block": title_block or {},
+            "title_block": title_block,
+            "centerlines": centerlines,
             "layout": layout,
         }
     except WalterRpcError:
@@ -619,15 +1017,33 @@ def export_techdraw_pdf(
                 data={"page_name": page_name, "state": state},
             )
 
+    projection_group = document.getObject(f"{page_name}Projections")
+    if projection_group is None:
+        raise WalterRpcError(
+            "VERIFICATION_FAILED",
+            "TechDraw projection group was not found before export",
+            data={"page_name": page_name},
+        )
+    layout = _view_layout(projection_group)
+    if not layout["valid"]:
+        raise WalterRpcError(
+            "VERIFICATION_FAILED",
+            "TechDraw sheet has overlapping or clipped views",
+            data={"layout": layout},
+        )
+
     deadline = time.monotonic() + _deadline_seconds(params)
     export_pdf = getattr(page, "exportPdf", None)
-    if not callable(export_pdf):
+    if not callable(export_pdf) and not bool(getattr(app, "GuiUp", False)):
         raise WalterRpcError(
             "WORKBENCH_UNAVAILABLE",
-            "Installed TechDraw version does not expose native PDF export",
+            "Native TechDraw PDF export requires the FreeCAD GUI",
         )
     try:
-        export_pdf(str(pdf_path))
+        if callable(export_pdf):
+            export_pdf(str(pdf_path))
+        else:
+            _export_techdraw_pdf(page, pdf_path)
     except Exception as exc:
         raise WalterRpcError(
             "VERIFICATION_FAILED",
@@ -668,18 +1084,6 @@ def export_techdraw_pdf(
             )
         )
 
-    projection_group = document.getObject(f"{page_name}Projections")
-    layout = _view_layout(projection_group) if projection_group is not None else {
-        "rectangles": [],
-        "violations": [],
-        "valid": True,
-    }
-    if not layout["valid"]:
-        raise WalterRpcError(
-            "VERIFICATION_FAILED",
-            "TechDraw sheet has overlapping or clipped views",
-            data={"layout": layout},
-        )
     return {
         "page_name": page_name,
         "pdf_path": str(pdf_path),

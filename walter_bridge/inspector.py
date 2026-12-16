@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import unicodedata
 from typing import Any
 
 from walter_bridge.protocol import WalterRpcError
@@ -16,6 +17,15 @@ _COMMON_PROPERTIES = {
     "Shape",
     "Visibility",
 }
+MAX_METADATA_LENGTH = 512
+def sanitize_model_string(value: Any, *, limit: int = MAX_METADATA_LENGTH) -> str:
+    """Bound and strip control and invisible formatting from CAD metadata."""
+    text = str(value)
+    return "".join(
+        character
+        for character in text
+        if unicodedata.category(character) not in {"Cc", "Cf", "Cs"}
+    )[:limit]
 
 
 def resolve_document(app: Any, doc_name: Any = None) -> Any:
@@ -38,18 +48,20 @@ def resolve_document(app: Any, doc_name: Any = None) -> Any:
 
 def compact_value(value: Any) -> Any:
     """Return JSON-safe FreeCAD property values."""
-    if value is None or isinstance(value, (str, int, float, bool)):
+    if isinstance(value, str):
+        return sanitize_model_string(value)
+    if value is None or isinstance(value, (int, float, bool)):
         return value
     if hasattr(value, "Value") and hasattr(value, "Unit"):
         return {
             "value": float(value.Value),
-            "unit": str(value.Unit),
+            "unit": sanitize_model_string(value.Unit),
         }
     if hasattr(value, "x") and hasattr(value, "y") and hasattr(value, "z"):
         return [float(value.x), float(value.y), float(value.z)]
     if isinstance(value, (list, tuple)):
         return [compact_value(item) for item in value]
-    return str(value)
+    return sanitize_model_string(value)
 
 
 def object_summary(obj: Any, *, include_visibility: bool = True) -> dict[str, Any]:
@@ -62,14 +74,18 @@ def object_summary(obj: Any, *, include_visibility: bool = True) -> dict[str, An
     if isinstance(status, str):
         status = [status] if status else []
     return {
-        "Name": obj.Name,
-        "Label": obj.Label,
-        "TypeId": obj.TypeId,
-        "State": [str(state) for state in obj.State],
-        "Parents": list(dict.fromkeys(parent.Name for parent in obj.InList)),
-        "Children": list(dict.fromkeys(child.Name for child in obj.OutList)),
+        "Name": sanitize_model_string(obj.Name),
+        "Label": sanitize_model_string(obj.Label),
+        "TypeId": sanitize_model_string(obj.TypeId),
+        "State": [sanitize_model_string(state) for state in obj.State],
+        "Parents": list(
+            dict.fromkeys(sanitize_model_string(parent.Name) for parent in obj.InList)
+        ),
+        "Children": list(
+            dict.fromkeys(sanitize_model_string(child.Name) for child in obj.OutList)
+        ),
         "Visibility": visibility,
-        "Status": [str(item) for item in status],
+        "Status": [sanitize_model_string(item) for item in status],
     }
 
 
@@ -83,7 +99,7 @@ def relationship_names(obj: Any, attribute: str, depth: int) -> list[str]:
         if related.Name in seen:
             continue
         seen.add(related.Name)
-        names.append(related.Name)
+        names.append(sanitize_model_string(related.Name))
         if level < depth:
             pending.extend(
                 (child, level + 1)
@@ -109,10 +125,12 @@ def parameter_sets(
                 try:
                     properties[name] = {
                         "value": compact_value(getattr(obj, name)),
-                        "expression": obj.getExpression(name) or None,
+                        "expression": compact_value(obj.getExpression(name) or None),
                     }
                 except (AttributeError, RuntimeError) as exc:
-                    properties[name] = {"read_error": str(exc)}
+                    properties[name] = {
+                        "read_error": sanitize_model_string(exc)
+                    }
             result.append(
                 {
                     **object_summary(obj, include_visibility=False),
@@ -128,7 +146,7 @@ def parameter_sets(
                 {
                     **object_summary(obj, include_visibility=False),
                     "LegacySpreadsheet": True,
-                    "Aliases": sorted(cells),
+                    "Aliases": sorted(sanitize_model_string(cell) for cell in cells),
                 }
             )
     return result
@@ -178,18 +196,27 @@ def inspect_document(
         objects.append(summary)
     bodies = [obj for obj in document.Objects if obj.TypeId == "PartDesign::Body"]
     return {
-        "Name": document.Name,
-        "Label": document.Label,
-        "FileName": str(document.FileName or ""),
+        "Name": sanitize_model_string(document.Name),
+        "Label": sanitize_model_string(document.Label),
+        "FileName": sanitize_model_string(document.FileName or ""),
+        "untrusted_model_metadata": True,
         "DocumentModified": bool(document.isSaved() is False),
         "state_revision": state_revision,
-        "active_body": bodies[-1].Name if bodies else None,
+        "active_body": (
+            sanitize_model_string(bodies[-1].Name) if bodies else None
+        ),
         "total_count": len(matched),
         "returned_count": len(objects),
         "offset": offset,
         "limit": limit,
-        "objects": objects,
-        "parameter_sets": parameter_sets(document, {obj.Name for obj in page}),
+        "objects": [
+            {**item, "untrusted_model_metadata": True}
+            for item in objects
+        ],
+        "parameter_sets": [
+            {**item, "untrusted_model_metadata": True}
+            for item in parameter_sets(document, {obj.Name for obj in page})
+        ],
     }
 
 
@@ -320,12 +347,13 @@ def query_document(
     return {
         "schema_version": 1,
         "document": {
-            "Name": document.Name,
-            "Label": document.Label,
-            "FileName": str(document.FileName or ""),
+            "Name": sanitize_model_string(document.Name),
+            "Label": sanitize_model_string(document.Label),
+            "FileName": sanitize_model_string(document.FileName or ""),
             "saved": bool(document.isSaved()),
             "state_revision": int(state_revision),
         },
+        "untrusted_model_metadata": True,
         "filters": {
             "object_names": exact_names,
             "type_ids": selected_type_ids,
@@ -337,7 +365,10 @@ def query_document(
         "returned_count": len(page),
         "offset": offset,
         "limit": limit,
-        "objects": page,
+        "objects": [
+            {**item, "untrusted_model_metadata": True}
+            for item in page
+        ],
     }
 
 
@@ -559,7 +590,8 @@ def query_sub_elements(
     page = matches[offset : offset + limit]
     return {
         "schema_version": 1,
-        "doc_name": document.Name,
+        "doc_name": sanitize_model_string(document.Name),
+        "untrusted_model_metadata": True,
         "state_revision": int(state_revision),
         "object": object_summary(obj, include_visibility=False),
         "coordinate_space": "object_shape",
@@ -630,7 +662,13 @@ def _provenance(obj: Any) -> list[dict[str, str]]:
         if parent.Name in seen:
             continue
         seen.add(parent.Name)
-        result.append({"Name": parent.Name, "Label": parent.Label, "TypeId": parent.TypeId})
+        result.append(
+            {
+                "Name": sanitize_model_string(parent.Name),
+                "Label": sanitize_model_string(parent.Label),
+                "TypeId": sanitize_model_string(parent.TypeId),
+            }
+        )
         pending.extend(parent.InList)
     return result
 
@@ -652,13 +690,18 @@ def get_selection(gui: Any, *, doc_name: Any = None) -> dict[str, Any]:
             shape = obj.getSubObject(subname) if subname else getattr(obj, "Shape", None)
             items.append(
                 {
-                    "Name": obj.Name,
-                    "Label": obj.Label,
-                    "TypeId": obj.TypeId,
-                    "SubElement": subname or None,
+                    "Name": sanitize_model_string(obj.Name),
+                    "Label": sanitize_model_string(obj.Label),
+                    "TypeId": sanitize_model_string(obj.TypeId),
+                    "untrusted_model_metadata": True,
+                    "SubElement": sanitize_model_string(subname) if subname else None,
                     "bounding_box": _bounding_box(shape),
                     "geometry": _geometry(shape),
                     "provenance": _provenance(obj),
                 }
             )
-    return {"doc_name": target_name, "selection": items}
+    return {
+        "doc_name": sanitize_model_string(target_name),
+        "selection": items,
+        "untrusted_model_metadata": True,
+    }

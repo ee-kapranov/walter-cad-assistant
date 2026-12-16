@@ -164,11 +164,17 @@ def run_smoke() -> None:
             )
         if joint["placement_delta"]["SecondLink"]["translation"] == [0.0, 0.0, 0.0]:
             raise AssertionError("Placement delta did not report the solver movement")
+        if joint["solver"]["placement_converged"] is not True:
+            raise AssertionError(
+                f"Native Assembly solver did not report constrained convergence: "
+                f"{joint['solver']}"
+            )
         document.recompute()
         report["checks"] = {
             "solver_invoked": True,
             "solver_succeeded": True,
             "component_moved": True,
+            "placement_converged": True,
             "placement_delta_reported": True,
             "native_single_solids": (
                 len(document.FirstBody.Shape.Solids)

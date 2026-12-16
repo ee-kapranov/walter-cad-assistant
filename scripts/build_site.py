@@ -53,6 +53,10 @@ MCP_CATEGORY_MAP: dict[str, str] = {
     "get_workbench_capabilities": "Inspection & Lifecycle",
     "get_fem_capabilities": "Inspection & Lifecycle",
     "get_request_status": "Inspection & Lifecycle",
+    "set_agent_status": "Inspection & Lifecycle",
+    "get_agent_status": "Inspection & Lifecycle",
+    "get_background_job_status": "Inspection & Lifecycle",
+    "cancel_background_job": "Inspection & Lifecycle",
     "get_mcp_audit_summary": "Inspection & Lifecycle",
     "get_mcp_result": "Inspection & Lifecycle",
     "query_mcp_audit": "Inspection & Lifecycle",
@@ -101,6 +105,8 @@ MCP_CATEGORY_MAP: dict[str, str] = {
     "search_reusable_tools": "Tools & Python",
     "run_reusable_tool": "Tools & Python",
     "execute_freecad_python": "Tools & Python",
+    "search_engineering_knowledge": "Tools & Python",
+    "record_engineering_lesson": "Tools & Python",
 }
 
 

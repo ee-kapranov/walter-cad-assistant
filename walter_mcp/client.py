@@ -33,6 +33,7 @@ _RETRY_SAFE_METHODS = {
     "audit_dfm",
     "get_fem_capabilities",
     "search_reusable_tools",
+    "get_background_job_status",
 }
 _MUTATING_METHODS = {
     "create_box",
@@ -65,6 +66,7 @@ _MUTATING_METHODS = {
     "save_document_as",
     "export_manufacturing",
     "export_semantic_snapshot",
+    "export_techdraw_pdf",
     "open_document",
     "activate_document",
     "capture_viewport_asset",
@@ -72,6 +74,7 @@ _MUTATING_METHODS = {
 _EXTERNAL_SIDE_EFFECT_METHODS = {
     "export_manufacturing",
     "export_semantic_snapshot",
+    "export_techdraw_pdf",
     "capture_viewport_asset",
 }
 
@@ -113,6 +116,7 @@ class WalterClient:
         self.port = raw_port
         self.timeout = timeout
         self.auth_token = auth_token
+        self._auth_token_explicit = auth_token is not None
         self._socket: socket.socket | None = None
         self._ids = itertools.count(1)
         self._lock = threading.Lock()
@@ -134,13 +138,7 @@ class WalterClient:
 
     def _connect_unlocked(self) -> None:
         if self.auth_token is None:
-            try:
-                self.auth_token = read_bridge_token()
-            except ValueError as exc:
-                raise WalterClientError(
-                    str(exc),
-                    error_code="AUTHENTICATION_FAILED",
-                ) from exc
+            self.auth_token = self._discover_auth_token()
         if self.auth_token is None:
             raise WalterClientError(
                 "W.A.L.T.E.R. bridge token is unavailable. Restart the bridge "
@@ -151,7 +149,17 @@ class WalterClient:
         sock.settimeout(self.timeout)
         self._socket = sock
         self._buffer = b""
-        hello = self._exchange_unlocked("walter.hello", {})
+        try:
+            hello = self._exchange_unlocked("walter.hello", {})
+        except WalterClientError as exc:
+            if (
+                exc.error_code == "UNAUTHORIZED_BRIDGE_CLIENT"
+                and not self._auth_token_explicit
+            ):
+                self.auth_token = self._discover_auth_token()
+                hello = self._exchange_unlocked("walter.hello", {})
+            else:
+                raise
         actual = hello.get("protocol_version")
         if actual != PROTOCOL_VERSION:
             self._close_unlocked()
@@ -164,6 +172,16 @@ class WalterClient:
                 },
             )
         self.bridge_instance_id = str(hello.get("bridge_instance_id") or "")
+
+    @staticmethod
+    def _discover_auth_token() -> str | None:
+        try:
+            return read_bridge_token()
+        except ValueError as exc:
+            raise WalterClientError(
+                str(exc),
+                error_code="AUTHENTICATION_FAILED",
+            ) from exc
 
     def call(
         self,
@@ -271,9 +289,17 @@ class WalterClient:
             error = response.get("error")
             if isinstance(error, dict):
                 data = error.get("data") if isinstance(error.get("data"), dict) else {}
+                error_code = str(data.get("error_code") or "INVALID_REQUEST")
+                message = str(error.get("message") or "Walter bridge request failed")
+                if error_code == "UNAUTHORIZED_BRIDGE_CLIENT":
+                    message = (
+                        f"{message}. Re-run 'walter-mcp --pair-bridge' from the "
+                        "same user profile, then restart or rotate the FreeCAD "
+                        "bridge pairing token."
+                    )
                 raise WalterClientError(
-                    str(error.get("message") or "Walter bridge request failed"),
-                    error_code=str(data.get("error_code") or "INVALID_REQUEST"),
+                    message,
+                    error_code=error_code,
                     data=data,
                 )
             result = response.get("result")

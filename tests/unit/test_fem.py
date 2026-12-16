@@ -8,6 +8,8 @@ import pytest
 
 import walter_bridge.fem as fem_module
 from walter_bridge.fem import (
+    _convergence_metrics,
+    _disjoint_assembly_pairs,
     _load_values,
     _owned_working_directory,
     _result_metrics,
@@ -106,6 +108,67 @@ def test_frequency_result_metrics_are_ordered() -> None:
 
     assert metrics["frequencies_hz"] == [110.0, 220.0]
     assert [mode["eigenmode"] for mode in metrics["modes"]] == [1, 2]
+
+
+def test_fem_convergence_and_singularity_metrics() -> None:
+    converged = _convergence_metrics(
+        {
+            "max_displacement_mm": 1.0,
+            "max_von_mises_mpa": 100.0,
+        },
+        {
+            "max_displacement_mm": 1.04,
+            "max_von_mises_mpa": 104.0,
+        },
+    )
+    singular = _convergence_metrics(
+        {
+            "max_displacement_mm": 1.0,
+            "max_von_mises_mpa": 100.0,
+        },
+        {
+            "max_displacement_mm": 1.02,
+            "max_von_mises_mpa": 125.0,
+        },
+    )
+
+    assert converged["converged"] is True
+    assert converged["singularity_warning"] is False
+    assert converged["peak_von_mises_stress_delta_percent"] == 4.0
+    assert singular["converged"] is False
+    assert singular["singularity_warning"] is True
+
+
+def test_disjoint_assembly_pairs_report_only_gaps_over_tie_tolerance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Shape:
+        def __init__(self, distance: float) -> None:
+            self.distance = distance
+
+        def common(self, _other: Any) -> SimpleNamespace:
+            return SimpleNamespace(Volume=0.0)
+
+        def distToShape(self, _other: Any) -> tuple[float]:
+            return (self.distance,)
+
+    sources = [
+        SimpleNamespace(Name="First", Shape=Shape(0.2)),
+        SimpleNamespace(Name="Second", Shape=Shape(0.2)),
+    ]
+    monkeypatch.setattr(fem_module, "world_shape_copy", lambda obj: obj.Shape)
+
+    disjoint = _disjoint_assembly_pairs(sources, 0.05)
+    assert disjoint == [
+        {
+            "first": "First",
+            "second": "Second",
+            "common_volume": 0.0,
+            "distance": 0.2,
+            "tie_tolerance": 0.05,
+        }
+    ]
+    assert _disjoint_assembly_pairs(sources, 0.3) == []
 
 
 def test_fem_rejects_non_owned_cleanup_directory(

@@ -49,6 +49,7 @@ class FakeDrawingDocument:
 
     def __init__(self) -> None:
         self.page = FakePage()
+        self.projection_group = SimpleNamespace(Views=[])
 
     def recompute(self) -> None:
         return None
@@ -56,6 +57,8 @@ class FakeDrawingDocument:
     def getObject(self, name: str) -> FakePage | None:
         if name == "WALTERDrawing":
             return self.page
+        if name == "WALTERDrawingProjections":
+            return self.projection_group
         return None
 
 
@@ -78,6 +81,35 @@ def test_export_techdraw_pdf_writes_pdf_and_preview(tmp_path: Path) -> None:
     assert result["state_revision"] == 7
     assert pdf_path.read_bytes().startswith(b"%PDF")
     assert preview_path.is_file()
+
+
+def test_export_techdraw_pdf_rejects_layout_before_writing(tmp_path: Path) -> None:
+    document = FakeDrawingDocument()
+    document.projection_group.Views = [
+        SimpleNamespace(
+            Label="Front",
+            X=5.0,
+            Y=50.0,
+            Width=20.0,
+            Height=20.0,
+        )
+    ]
+    pdf_path = tmp_path / "sheet.pdf"
+
+    with pytest.raises(WalterRpcError) as exc_info:
+        export_techdraw_pdf(
+            SimpleNamespace(),
+            document,
+            7,
+            {
+                "page_name": "WALTERDrawing",
+                "output_path": str(pdf_path),
+                "overwrite": False,
+            },
+        )
+
+    assert exc_info.value.error_code == "VERIFICATION_FAILED"
+    assert not pdf_path.exists()
 
 
 class FakeSliceObject:

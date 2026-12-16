@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 import threading
 from pathlib import Path
@@ -110,6 +111,54 @@ def test_promotion_audit_policy_rejects_escape_events(
 ) -> None:
     with pytest.raises(PermissionError, match="Promotion verifier blocked"):
         loader_module._promotion_audit_event(event, args)
+
+
+def test_promotion_audit_policy_allows_null_device_write() -> None:
+    loader_module._promotion_audit_event("open", (os.devnull, "w", 577))
+
+
+def test_promotion_audit_policy_limits_deletions_to_sandbox(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sandbox = tmp_path / "sandbox"
+    sandbox.mkdir()
+    monkeypatch.setenv("WALTER_PROMOTION_SANDBOX_DIR", str(sandbox))
+
+    loader_module._promotion_audit_event("os.remove", (sandbox / "temporary.txt",))
+    loader_module._promotion_audit_event("shutil.rmtree", (sandbox / "temporary",))
+    loader_module._promotion_audit_event(
+        "os.rename",
+        (sandbox / "registry.tmp", sandbox / "registry.json"),
+    )
+    with pytest.raises(PermissionError, match="outside sandbox"):
+        loader_module._promotion_audit_event("os.remove", (tmp_path / "host.txt",))
+    with pytest.raises(PermissionError, match="outside sandbox"):
+        loader_module._promotion_audit_event(
+            "os.rename",
+            (sandbox / "registry.tmp", tmp_path / "registry.json"),
+        )
+
+
+def test_promotion_audit_policy_resolves_sandbox_descriptors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sandbox = tmp_path / "sandbox"
+    sandbox.mkdir()
+    path = sandbox / "temporary.txt"
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+    directory_descriptor = os.open(sandbox, os.O_RDONLY)
+    try:
+        monkeypatch.setenv("WALTER_PROMOTION_SANDBOX_DIR", str(sandbox))
+        loader_module._promotion_audit_event("open", (descriptor, "w", os.O_WRONLY))
+        loader_module._promotion_audit_event(
+            "os.remove",
+            (path.name, directory_descriptor),
+        )
+    finally:
+        os.close(descriptor)
+        os.close(directory_descriptor)
 
 
 def test_registry_search_exposes_only_stable_matching_tools(tmp_path: Path) -> None:
@@ -419,6 +468,31 @@ def test_flatpak_freecad_verifier_resolution(
     ]
     assert command[5] == "-c"
     assert "import json" in command[6]
+
+
+def test_appimage_freecad_verifier_avoids_fuse_mount(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loader = _write_fixture(tmp_path, "def run(document, params):\n    return {}\n")
+    appimage = tmp_path / "FreeCAD.AppImage"
+    appimage.write_text("", encoding="utf-8")
+    test_path = tmp_path / "tests" / "test_candidate.py"
+    test_path.parent.mkdir()
+
+    monkeypatch.delenv("WALTER_FREECAD_VERIFIER", raising=False)
+    monkeypatch.setenv("APPIMAGE", str(appimage))
+    monkeypatch.delenv("FREECAD_APPIMAGE", raising=False)
+
+    command = loader._freecad_verifier_command(test_path, "dynamic_tool")
+
+    assert command is not None
+    assert command[:3] == [
+        str(appimage),
+        "--appimage-extract-and-run",
+        "-c",
+    ]
+    assert "import json" in command[3]
 
 
 def test_promotion_without_verifier_keeps_candidate_unstable(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 import time
@@ -32,6 +33,22 @@ if not hasattr(Gui, "updateGui"):
 
 DOCUMENT_NAME = "WalterPhase1LiveSmoke"
 ACTIVE_DISPATCHER = None
+
+
+def wait_for_gui_document(document: Any, timeout: float = 5.0) -> Any:
+    deadline = time.monotonic() + timeout
+    application = QtCore.QCoreApplication.instance()
+    while time.monotonic() < deadline:
+        gui_document = Gui.getDocument(document.Name)
+        if gui_document is not None and getattr(gui_document, "ActiveView", None) is not None:
+            return gui_document
+        if application is not None:
+            application.processEvents()
+        Gui.updateGui()
+        time.sleep(0.01)
+    raise AssertionError(
+        f"FreeCADGui document for {document.Name!r} did not become active"
+    )
 
 
 def pump_until(thread: threading.Thread, timeout: float = 30.0) -> None:
@@ -145,7 +162,7 @@ def run_smoke() -> None:
         if DOCUMENT_NAME in App.listDocuments():
             App.closeDocument(DOCUMENT_NAME)
         document = App.newDocument(DOCUMENT_NAME)
-        Gui.updateGui()
+        wait_for_gui_document(document)
         bridge.start()
         client = WalterClient(
             port=bridge.bound_port,
@@ -228,7 +245,10 @@ def run_smoke() -> None:
         Gui.updateGui()
         application = QtCore.QCoreApplication.instance()
         if application is not None:
-            application.processEvents()
+            for _index in range(3):
+                view.redraw()
+                application.processEvents()
+                time.sleep(0.01)
         camera_before = view.getCamera()
         revision_before_capture = current_revision(client, document.Name)
         object_names_before_capture = sorted(obj.Name for obj in document.Objects)
@@ -258,8 +278,12 @@ def run_smoke() -> None:
         )
         if view.hasClippingPlane():
             raise AssertionError("capture_viewport left its temporary clipping plane active")
-        if view.getCamera() != camera_before:
-            raise AssertionError("section capture did not restore the exact camera")
+        camera_after_section = view.getCamera()
+        if camera_after_section != camera_before:
+            raise AssertionError(
+                "section capture did not restore the exact camera\n"
+                f"before={camera_before!r}\nafter={camera_after_section!r}"
+            )
         if (
             unclipped["images"][0]["sha256"]
             == sectioned["images"][0]["sha256"]
@@ -280,6 +304,7 @@ def run_smoke() -> None:
         try:
             if not view.hasClippingPlane():
                 raise AssertionError("Failed to establish the engineer's active clip plane")
+            camera_with_engineer_clip = view.getCamera()
             try:
                 rpc(
                     client,
@@ -303,7 +328,7 @@ def run_smoke() -> None:
                 )
             if not view.hasClippingPlane():
                 raise AssertionError("capture_viewport disabled the engineer's active clip plane")
-            if view.getCamera() != camera_before:
+            if view.getCamera() != camera_with_engineer_clip:
                 raise AssertionError("active-plane rejection changed the camera")
         finally:
             view.toggleClippingPlane(0, False, True)
@@ -355,7 +380,10 @@ def run_smoke() -> None:
     application = QtWidgets.QApplication.instance()
     if application is not None:
         application.exit(exit_code)
-    raise SystemExit(exit_code)
+    main_window = Gui.getMainWindow()
+    if main_window is not None:
+        main_window.close()
+    QtCore.QTimer.singleShot(100, lambda: os._exit(exit_code))
 
 
-run_smoke()
+QtCore.QTimer.singleShot(0, run_smoke)

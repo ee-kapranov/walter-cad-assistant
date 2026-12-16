@@ -529,6 +529,7 @@ def test_query_document_filters_fields_and_paginates(
             "Name": "RoverParams",
             "Label": "Rover Params",
             "TypeId": "App::VarSet",
+            "untrusted_model_metadata": True,
             "Parents": [],
             "Children": ["MainPivotHousing"],
             "properties": {"wheelbase": 420.0},

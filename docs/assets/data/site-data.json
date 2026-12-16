@@ -8,16 +8,16 @@
     "freecad_version": "1.1.1"
   },
   "counts": {
-    "mcp_tools": 66,
+    "mcp_tools": 72,
     "reusable_tools": 8,
-    "adrs": 49,
-    "unit_tests": 313,
-    "headless_tests": 49,
+    "adrs": 56,
+    "unit_tests": 386,
+    "headless_tests": 52,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
   "mcp_categories": {
-    "Inspection & Lifecycle": 20,
+    "Inspection & Lifecycle": 24,
     "Assembly & SheetMetal": 8,
     "CAM": 6,
     "FEM": 1,
@@ -25,7 +25,7 @@
     "Export & Docs": 7,
     "Robotics & KiCad": 3,
     "Modeling": 16,
-    "Tools & Python": 3
+    "Tools & Python": 5
   },
   "mcp_tools": [
     {
@@ -72,6 +72,43 @@
       "description": "Return the authoritative bridge journal state for one mutating request.",
       "required_params": [
         "request_id"
+      ],
+      "optional_params": []
+    },
+    {
+      "name": "set_agent_status",
+      "category": "Inspection & Lifecycle",
+      "description": "Set the live, non-persistent agent activity indicator.",
+      "required_params": [
+        "state"
+      ],
+      "optional_params": [
+        "stage_label",
+        "ttl_seconds"
+      ]
+    },
+    {
+      "name": "get_agent_status",
+      "category": "Inspection & Lifecycle",
+      "description": "Return the live activity indicator without changing document state.",
+      "required_params": [],
+      "optional_params": []
+    },
+    {
+      "name": "get_background_job_status",
+      "category": "Inspection & Lifecycle",
+      "description": "Return the bounded status of one isolated background job.",
+      "required_params": [
+        "job_id"
+      ],
+      "optional_params": []
+    },
+    {
+      "name": "cancel_background_job",
+      "category": "Inspection & Lifecycle",
+      "description": "Request hard cancellation of one isolated background job.",
+      "required_params": [
+        "job_id"
       ],
       "optional_params": []
     },
@@ -357,6 +394,7 @@
         "density_kg_m3",
         "yield_strength_mpa",
         "mesh_size_mm",
+        "check_convergence",
         "eigenmodes_count",
         "eigenmode_low_hz",
         "eigenmode_high_hz",
@@ -530,6 +568,7 @@
         "deadline_ms",
         "title_block",
         "hole_callouts",
+        "centerlines",
         "doc_name"
       ]
     },
@@ -1007,6 +1046,33 @@
       "optional_params": [
         "query",
         "category"
+      ]
+    },
+    {
+      "name": "search_engineering_knowledge",
+      "category": "Tools & Python",
+      "description": "Search local manufacturing profiles, anti-patterns, and lessons with provenance.",
+      "required_params": [
+        "query"
+      ],
+      "optional_params": [
+        "process",
+        "category",
+        "limit"
+      ]
+    },
+    {
+      "name": "record_engineering_lesson",
+      "category": "Tools & Python",
+      "description": "Persist one validated user-local engineering lesson and refresh the index.",
+      "required_params": [
+        "title",
+        "process",
+        "material",
+        "lesson"
+      ],
+      "optional_params": [
+        "tags"
       ]
     },
     {
@@ -1842,16 +1908,110 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0050",
+      "href": "adr/0050-safe-json-reading-in-controlled-python.md",
+      "title": "Safe JSON Reading in Controlled Python",
+      "status": "Accepted",
+      "date": "2026-12-13",
+      "affected_modules": [
+        "walter_bridge",
+        "tests"
+      ]
+    },
+    {
+      "id": "ADR-0051",
+      "href": "adr/0051-qt-isolation-and-local-bridge-security.md",
+      "title": "Qt Isolation, Agent Activity, and Local Bridge Security",
+      "status": "Accepted",
+      "date": "2026-12-14",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "tests",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0052",
+      "href": "adr/0052-compact-toolsets-and-sketch-circuit-breaker.md",
+      "title": "Compact Toolsets and Sketch Circuit Breaker",
+      "status": "Accepted",
+      "date": "2026-12-16",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0053",
+      "href": "adr/0053-engineering-pushback-and-antipattern-catalog.md",
+      "title": "Engineering Pushback and Anti-Pattern Catalog",
+      "status": "Accepted",
+      "date": "2026-12-16",
+      "affected_modules": [
+        "knowledge",
+        "skills",
+        "walter_bridge",
+        "tests",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0054",
+      "href": "adr/0054-techdraw-layout-guard-and-dressup-rebase.md",
+      "title": "TechDraw Layout Guard and Clean Dress-Up Rebase",
+      "status": "Accepted",
+      "date": "2026-12-16",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "tests",
+        "scripts",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0055",
+      "href": "adr/0055-assembly-solver-and-fem-convergence-guard.md",
+      "title": "Assembly Solver and FEM Convergence Guard",
+      "status": "Accepted",
+      "date": "2026-12-16",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "tests",
+        "scripts",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0056",
+      "href": "adr/0056-local-engineering-knowledge-fts5-rag.md",
+      "title": "Local Engineering Knowledge and SQLite FTS5 Retrieval",
+      "status": "Accepted",
+      "date": "2026-12-16",
+      "affected_modules": [
+        "knowledge",
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 313,
-    "unit_test_functions": 219,
-    "unit_test_files": 24,
-    "headless_tests": 49,
-    "headless_test_files": 11,
+    "unit_tests": 386,
+    "unit_test_functions": 282,
+    "unit_test_files": 29,
+    "headless_tests": 52,
+    "headless_test_files": 12,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",
       "tests/gui/run_phase5_launch_smoke.py",

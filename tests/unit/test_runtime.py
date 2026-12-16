@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 from pathlib import Path
 
@@ -44,8 +45,10 @@ def test_bridge_token_is_created_privately_and_reused(tmp_path: Path) -> None:
 
     path = bridge_token_path(config)
     assert first == second
-    assert len(first) >= 32
+    padded = first + "=" * (-len(first) % 4)
+    assert len(base64.urlsafe_b64decode(padded)) == 32
     assert path.stat().st_mode & 0o777 == 0o600
+    assert path.parent.stat().st_mode & 0o777 == 0o700
 
 
 def test_bridge_token_rejects_symlink(tmp_path: Path) -> None:

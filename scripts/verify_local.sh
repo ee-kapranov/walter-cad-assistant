@@ -11,6 +11,10 @@ if [ -z "$freecad_appimage" ]; then
     freecad_appimage=$(
         command -v FreeCAD 2>/dev/null ||
         command -v freecad 2>/dev/null ||
+        find "$HOME/Apps/FreeCAD" -maxdepth 1 -type f \
+            -perm -u+x -name 'FreeCAD*.AppImage' 2>/dev/null |
+            sort -V |
+            tail -n 1 ||
         true
     )
 fi
@@ -56,10 +60,12 @@ run_gui() {
             rm -f "$log_file"
             return 1
         fi
-    elif ! timeout "$timeout_seconds" xvfb-run -a \
-        flatpak run --filesystem=host --command=FreeCAD "$freecad_flatpak_id" \
-        -c "exec(compile(open('$repo_root/$test_script', encoding='utf-8').read(), '$repo_root/$test_script', 'exec'), {'__file__': '$repo_root/$test_script', '__name__': '__main__'})" \
-        >"$log_file" 2>&1; then
+    else
+        cat >"$log_file" <<'EOF'
+GUI smoke tests require a native FreeCAD/AppImage. Set FREECAD_APPIMAGE to a
+FreeCAD 1.0+ executable; Flatpak `FreeCAD -c` runs in console mode without
+FreeCADGui.ActiveDocument and is not a valid GUI test runner.
+EOF
         cat "$log_file"
         rm -f "$log_file"
         return 1

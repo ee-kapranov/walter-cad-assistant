@@ -161,6 +161,11 @@ def test_bridge_start_failure_stops_dispatcher() -> None:
     assert server.running is False
 
 
+def test_bridge_rejects_explicit_empty_auth_token() -> None:
+    with pytest.raises(ValueError, match="at least 32"):
+        WalterBridgeServer(EchoDispatcher(), auth_token="")  # type: ignore[arg-type]
+
+
 def _socket_response(response: dict[str, Any] | bytes) -> WalterClient:
     client_socket, server_socket = socket.socketpair()
     client = WalterClient(auth_token="t" * 32)
@@ -554,6 +559,10 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "activate_document",
         "save_document_as",
         "get_request_status",
+        "set_agent_status",
+        "get_agent_status",
+        "get_background_job_status",
+        "cancel_background_job",
         "get_mcp_audit_summary",
         "query_mcp_audit",
         "get_mcp_result",
@@ -600,6 +609,8 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "unfold_sheetmetal",
         "execute_freecad_python",
         "search_reusable_tools",
+        "search_engineering_knowledge",
+        "record_engineering_lesson",
         "run_reusable_tool",
         "get_cam_capabilities",
         "create_cam_job",
@@ -654,6 +665,19 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert tools["cleanup_model_tree"].annotations.read_only_hint is False
     assert tools["cleanup_model_tree"].annotations.destructive_hint is True
     assert tools["append_project_memory"].annotations.open_world_hint is True
+    assert tools["search_engineering_knowledge"].annotations.read_only_hint is True
+    assert tools["search_engineering_knowledge"].input_schema["required"] == ["query"]
+    assert tools["search_engineering_knowledge"].input_schema["properties"]["limit"][
+        "maximum"
+    ] == 50
+    assert tools["record_engineering_lesson"].annotations.read_only_hint is False
+    assert tools["record_engineering_lesson"].annotations.open_world_hint is True
+    assert tools["record_engineering_lesson"].input_schema["required"] == [
+        "title",
+        "process",
+        "material",
+        "lesson",
+    ]
     assert tools["audit_geometry"].input_schema["required"] == ["object_names"]
     assert tools["audit_geometry"].input_schema["properties"]["object_names"]["minItems"] == 1
     assert (
@@ -1280,6 +1304,7 @@ def test_mcp_fem_forwards_deadline_and_streams_heatmap(
             }
         ],
         yield_strength_mpa=250.0,
+        check_convergence=True,
         timeout_seconds=30.0,
         capture_heatmap=True,
         doc_name="Document",
@@ -1292,6 +1317,7 @@ def test_mcp_fem_forwards_deadline_and_streams_heatmap(
     assert calls[0][2] == 35.0
     assert calls[0][1]["expected_revision"] == 7
     assert calls[0][1]["loads"][0]["force_n"] == 100.0
+    assert calls[0][1]["check_convergence"] is True
 
 
 def test_client_applies_and_restores_per_call_timeout(

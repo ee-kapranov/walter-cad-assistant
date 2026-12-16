@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
+
+import pytest
 
 from walter_bridge.runtime import ensure_bridge_token, rotate_bridge_token
 from walter_mcp.cli import configure_client, parse_args
@@ -24,6 +27,89 @@ def test_default_and_all_toolsets() -> None:
         "inspect_cam_job",
         "export_gcode",
     }.issubset(resolve_toolsets("cam"))
+
+
+def test_toolset_profiles_have_exact_membership_and_cover_every_mcp_tool() -> None:
+    membership = toolset_membership()
+    expected_local = {
+        "bridge_hello",
+        "set_agent_status",
+        "get_agent_status",
+        "search_engineering_knowledge",
+        "record_engineering_lesson",
+        "inspect_document",
+        "query_document",
+        "query_sub_elements",
+        "get_selection",
+        "create_body",
+        "create_varset",
+        "set_parameter",
+        "create_sketch",
+        "add_sketch_geometry_and_constraints",
+        "add_pad",
+        "add_pocket",
+    }
+    expected_split_profiles = {
+        "partdesign": {
+            "save_document_as",
+            "open_document",
+            "activate_document",
+            "create_box",
+            "resize_box",
+            "create_body",
+            "attach_reference_image",
+            "create_varset",
+            "set_parameter",
+            "set_object_property",
+            "create_sketch",
+            "add_sketch_geometry_and_constraints",
+            "add_datum_plane",
+            "add_pad",
+            "add_pocket",
+            "add_revolution",
+            "add_pattern",
+            "add_dressup",
+            "add_countersunk_hole_pattern",
+            "cleanup_model_tree",
+            "run_reusable_tool",
+            "execute_freecad_python",
+        },
+        "assembly": {
+            "create_assembly",
+            "add_assembly_component",
+            "add_assembly_joint",
+        },
+        "sheetmetal": {
+            "add_sheetmetal_base_wall",
+            "add_sheetmetal_bend",
+            "unfold_sheetmetal",
+        },
+        "fasteners": {
+            "add_fastener",
+            "add_fastener_to_holes",
+        },
+    }
+
+    assert set(membership["local"]) == expected_local
+    assert len(expected_local) == 16
+    assert len(membership["core"]) == 23
+    assert len(membership["partdesign"]) == 22
+    assert len(membership["assembly"]) == 3
+    assert len(membership["sheetmetal"]) == 3
+    assert len(membership["fasteners"]) == 2
+    assert len(membership["modeling"]) == 30
+    for name, expected in expected_split_profiles.items():
+        assert set(membership[name]) == expected
+    assert set(membership["modeling"]) == set().union(
+        *(set(membership[name]) for name in expected_split_profiles)
+    )
+    assert sum(len(membership[name]) for name in expected_split_profiles) == 30
+
+    from walter_mcp.server import server
+
+    registered = {tool.name for tool in asyncio.run(server.list_tools())}
+    assert resolve_toolsets("all") == registered
+    assert len(registered) == 72
 
 
 def test_toolset_parser_rejects_unknown_profile() -> None:
@@ -88,3 +174,21 @@ def test_rotate_bridge_token_replaces_value(tmp_path: Path) -> None:
     second = rotate_bridge_token(config)
     assert first != second
     assert len(second) >= 32
+    assert (tmp_path / "bridge-token").stat().st_mode & 0o777 == 0o600
+    assert list(tmp_path.glob(".bridge-token.*")) == []
+
+
+def test_pair_bridge_cli_does_not_start_stdio(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("walter_mcp.cli.ensure_bridge_token", lambda: "t" * 43)
+    monkeypatch.setattr(
+        "walter_mcp.server.main",
+        lambda: pytest.fail("pairing must terminate before stdio startup"),
+    )
+
+    from walter_mcp.cli import main
+
+    assert main(["--pair-bridge"]) == 0
+    assert "Bridge pairing token ready" in capsys.readouterr().out

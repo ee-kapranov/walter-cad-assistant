@@ -142,8 +142,10 @@ class WalterBridgeServer:
         self.dispatcher = dispatcher
         self.host = host
         self.port = port
-        self.auth_token = auth_token or secrets.token_urlsafe(32)
-        if len(self.auth_token) < 32:
+        self.auth_token = (
+            secrets.token_urlsafe(32) if auth_token is None else auth_token
+        )
+        if not isinstance(self.auth_token, str) or len(self.auth_token) < 32:
             raise ValueError("W.A.L.T.E.R. bridge auth token must be at least 32 characters")
         self._tcp_server: WalterTCPServer | None = None
         self._thread: threading.Thread | None = None
@@ -197,6 +199,16 @@ class WalterBridgeServer:
             "port": self.bound_port,
             "recent_transactions": self.dispatcher.recent_transactions,
             "active_ai_requests": self.dispatcher.active_requests,
+            "agent_status": (
+                self.dispatcher.agent_status.snapshot()
+                if getattr(self.dispatcher, "agent_status", None) is not None
+                else None
+            ),
+            "background_jobs": [
+                request.get("method")
+                for request in self.dispatcher.active_requests
+                if request.get("method") == "run_fem_analysis"
+            ],
         }
 
 

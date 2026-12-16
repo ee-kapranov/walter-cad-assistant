@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from walter_bridge.inspector import sanitize_model_string
 from walter_bridge.protocol import WalterRpcError
 
 SNAPSHOT_SUFFIX = ".fcstd.snapshot.json"
@@ -36,7 +37,9 @@ def _json_number(value: Any) -> float:
 
 
 def _compact_value(value: Any) -> Any:
-    if value is None or isinstance(value, (str, int, bool)):
+    if isinstance(value, str):
+        return sanitize_model_string(value)
+    if value is None or isinstance(value, (int, bool)):
         return value
     if isinstance(value, float):
         return _json_number(value)
@@ -50,9 +53,12 @@ def _compact_value(value: Any) -> Any:
             factor = float(preferred[1])
             return {
                 "value": _json_number(float(value.Value) * factor),
-                "unit": str(preferred[2]),
+                "unit": sanitize_model_string(preferred[2]),
             }
-        return {"value": _json_number(value.Value), "unit": str(value.Unit)}
+        return {
+            "value": _json_number(value.Value),
+            "unit": sanitize_model_string(value.Unit),
+        }
     if (
         hasattr(value, "x")
         and hasattr(value, "y")
@@ -70,20 +76,22 @@ def _compact_value(value: Any) -> Any:
 
 def _reference_names(value: Any) -> list[str] | str | None:
     if isinstance(value, str):
-        return value
+        return sanitize_model_string(value)
     if not isinstance(value, (list, tuple)):
         name = getattr(value, "Name", None)
-        return str(name) if name is not None else None
+        return sanitize_model_string(name) if name is not None else None
     references: list[str] = []
     for item in value:
         if isinstance(item, tuple) and item and hasattr(item[0], "Name"):
             references.append(
-                "::".join(
-                    [str(item[0].Name), *[str(part) for part in item[1:] if part]]
+                sanitize_model_string(
+                    "::".join(
+                        [str(item[0].Name), *[str(part) for part in item[1:] if part]]
+                    )
                 )
             )
         elif hasattr(item, "Name"):
-            references.append(str(item.Name))
+            references.append(sanitize_model_string(item.Name))
         else:
             return None
     return references
@@ -133,7 +141,10 @@ def _expressions(
         if property_names is not None and str(item[0]) not in property_names:
             continue
         expressions.append(
-            {"property": str(item[0]), "expression": str(item[1])}
+            {
+                "property": sanitize_model_string(item[0]),
+                "expression": sanitize_model_string(item[1]),
+            }
         )
     return sorted(expressions, key=lambda item: item["property"])
 
@@ -195,7 +206,8 @@ def _sketch_metrics(sketch: Any) -> dict[str, Any] | None:
     for index, constraint in enumerate(sketch.Constraints):
         item = _constraint_value(constraint)
         try:
-            item["name"] = sketch.getConstraintName(index) or None
+            raw_name = sketch.getConstraintName(index)
+            item["name"] = sanitize_model_string(raw_name) if raw_name else None
         except (AttributeError, RuntimeError):
             item["name"] = None
         item["index"] = index
@@ -242,15 +254,19 @@ def semantic_object(
         "sketch",
     }
     payload: dict[str, Any] = {
-        "Name": obj.Name,
-        "Label": obj.Label,
-        "TypeId": obj.TypeId,
+        "Name": sanitize_model_string(obj.Name),
+        "Label": sanitize_model_string(obj.Label),
+        "TypeId": sanitize_model_string(obj.TypeId),
     }
     if "identity" in selected_fields:
         payload.update(
             {
-                "Parents": sorted(parent.Name for parent in obj.InList),
-                "Children": sorted(child.Name for child in obj.OutList),
+                "Parents": sorted(
+                    sanitize_model_string(parent.Name) for parent in obj.InList
+                ),
+                "Children": sorted(
+                    sanitize_model_string(child.Name) for child in obj.OutList
+                ),
             }
         )
     if "expressions" in selected_fields:
@@ -273,9 +289,9 @@ def semantic_snapshot(document: Any, state_revision: int) -> dict[str, Any]:
     return {
         "schema_version": 1,
         "document": {
-            "Name": document.Name,
-            "Label": document.Label,
-            "FileName": str(document.FileName or ""),
+            "Name": sanitize_model_string(document.Name),
+            "Label": sanitize_model_string(document.Label),
+            "FileName": sanitize_model_string(document.FileName or ""),
             "saved": bool(document.isSaved()),
             "state_revision": int(state_revision),
         },

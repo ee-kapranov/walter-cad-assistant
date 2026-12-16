@@ -163,6 +163,7 @@ def test_assembly_joint_invokes_solver_and_reports_placement_delta(
         TypeId="Assembly::AssemblyObject",
         OutList=[group, first_link, second_link],
         solve=solve,
+        getDegreesOfFreedom=lambda: 0,
         isDerivedFrom=lambda type_id: type_id == "Assembly::AssemblyObject",
     )
     document = SimpleNamespace(
@@ -198,6 +199,10 @@ def test_assembly_joint_invokes_solver_and_reports_placement_delta(
 
     assert result["solver_invoked"] is True
     assert result["solver"]["solved"] is True
+    assert result["solver"]["degrees_of_freedom"] == 0
+    assert result["solver"]["degrees_of_freedom_available"] is True
+    assert result["solver"]["placement_converged"] is True
+    assert result["solver"]["placement_changed"] is True
     assert result["placement_delta"]["FirstLink"]["translation"] == [-10.0, 0.0, 0.0]
     assert result["placement_delta"]["SecondLink"]["translation"] == [-25.0, 0.0, 0.0]
 

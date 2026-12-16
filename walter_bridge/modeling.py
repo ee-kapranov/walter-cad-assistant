@@ -24,6 +24,7 @@ _PARAMETER_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _FACE_NAME = re.compile(r"^Face([1-9][0-9]*)$")
 _EDGE_NAME = re.compile(r"^Edge([1-9][0-9]*)$")
 _SUB_ELEMENT_NAMES = {"Edge": _EDGE_NAME, "Face": _FACE_NAME}
+_SKETCH_FAILURES: dict[tuple[str, str], int] = {}
 
 
 @dataclass
@@ -159,15 +160,56 @@ def _assert_feature_single_solid(feature: Any) -> None:
 
 
 def _sketch_diagnostics(sketch: Any) -> dict[str, Any]:
+    solver_messages = getattr(sketch, "SolverMessages", None)
+    dof = -1
+    if isinstance(solver_messages, dict):
+        dof = int(solver_messages.get("dof", -1))
     return {
         "solver_ok": int(sketch.solve()) == 0,
         "fully_constrained": bool(sketch.FullyConstrained),
+        "dof": dof,
         "conflicting_constraints": [int(item) for item in sketch.ConflictingConstraints],
         "redundant_constraints": [int(item) for item in sketch.RedundantConstraints],
         "partially_redundant_constraints": [
             int(item) for item in sketch.PartiallyRedundantConstraints
         ],
     }
+
+
+def _sketch_failure_key(document: Any, sketch_name: str) -> tuple[str, str]:
+    return str(document.Name), sketch_name
+
+
+def _reset_sketch_failures(document: Any, sketch_name: str) -> None:
+    _SKETCH_FAILURES.pop(_sketch_failure_key(document, sketch_name), None)
+
+
+def _assert_sketch_fully_constrained(
+    document: Any,
+    sketch: Any,
+    diagnostics: dict[str, Any],
+) -> None:
+    key = _sketch_failure_key(document, sketch.Name)
+    if diagnostics["solver_ok"] and diagnostics["fully_constrained"]:
+        _SKETCH_FAILURES.pop(key, None)
+        return
+    consecutive_failures = _SKETCH_FAILURES.get(key, 0) + 1
+    _SKETCH_FAILURES[key] = consecutive_failures
+    data = {
+        "sketch_name": sketch.Name,
+        "dof": int(diagnostics["dof"]),
+        "conflicting_constraints": diagnostics["conflicting_constraints"],
+        "redundant_constraints": diagnostics["redundant_constraints"],
+        "consecutive_failures": consecutive_failures,
+        "circuit_breaker_tripped": consecutive_failures >= 2,
+    }
+    if consecutive_failures >= 2:
+        data["recommended_action"] = "handoff_to_engineer_or_simplify"
+    raise WalterRpcError(
+        "SKETCH_CONFLICT",
+        f"Sketch {sketch.Name!r} is not fully constrained",
+        data=data,
+    )
 
 
 def _result(obj: Any, **extra: Any) -> dict[str, Any]:
@@ -342,7 +384,8 @@ def _dressup_insertion(document: Any, body: Any) -> _DressupInsertion | None:
             f"Body {body.Name!r} has an invalid dress-up tail",
             data={"body_name": body.Name},
         )
-    dressups[-1].Base = (first_base, [])
+    for dressup in dressups:
+        body.removeObject(dressup)
     body.Tip = first_base
     return _DressupInsertion(
         structural_base=first_base,
@@ -487,19 +530,16 @@ def _finish_dressup_insertion(
     if insertion is None:
         return None
     old_shape = insertion.structural_base.Shape
-    new_shape = inserted_feature.Shape
+    body.Tip = inserted_feature
+    document.recompute()
     mapped, mappings = _map_sub_elements(
         old_shape,
-        new_shape,
+        inserted_feature.Shape,
         insertion.sub_elements,
     )
     insertion.first_dressup.Base = (inserted_feature, mapped)
-    current_group = list(body.Group)
-    inserted_ids = {obj.Name for obj in insertion.inserted_objects}
-    reordered = [obj for obj in current_group if obj.Name not in inserted_ids]
-    target_index = reordered.index(insertion.structural_base) + 1
-    reordered[target_index:target_index] = insertion.inserted_objects
-    body.setObjects(reordered)
+    for dressup in insertion.dressups:
+        body.addObject(dressup)
     body.Tip = insertion.final_tip
     document.recompute()
     _assert_single_solid(document, body)
@@ -869,6 +909,7 @@ def create_sketch(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     sketch.Label = _label(params, sketch_name)
     sketch.AttachmentSupport = (support, sub_elements)
     sketch.MapMode = "FlatFace"
+    _reset_sketch_failures(document, sketch_name)
     return _result(
         sketch,
         support=_support_result(support, support_sub_element, generated_face),
@@ -1016,12 +1057,7 @@ def add_sketch_geometry_and_constraints(
     except (TypeError, ValueError, RuntimeError) as exc:
         raise WalterRpcError("INVALID_REQUEST", "FreeCAD rejected a sketch constraint") from exc
     diagnostics = _sketch_diagnostics(sketch)
-    if not diagnostics["solver_ok"] or not diagnostics["fully_constrained"]:
-        raise WalterRpcError(
-            "RECOMPUTE_FAILED",
-            f"Sketch {sketch.Name!r} is not fully constrained",
-            data={"sketch": diagnostics},
-        )
+    _assert_sketch_fully_constrained(document, sketch, diagnostics)
     return _result(
         sketch,
         geometry_indices=geometry_indices,
@@ -1397,12 +1433,7 @@ def _create_circle_sketch(
     else:
         sketch.recompute()
     diagnostics = _sketch_diagnostics(sketch)
-    if not diagnostics["solver_ok"] or not diagnostics["fully_constrained"]:
-        raise WalterRpcError(
-            "RECOMPUTE_FAILED",
-            f"Sketch {sketch.Name!r} is not fully constrained",
-            data={"sketch": diagnostics},
-        )
+    _assert_sketch_fully_constrained(document, sketch, diagnostics)
     return sketch
 
 

@@ -8,6 +8,7 @@ import FreeCAD as App
 import pytest
 
 from walter_bridge.dispatcher import BridgeDispatcher
+from walter_bridge.observer import capture_console
 from walter_bridge.protocol import WalterRpcError
 
 
@@ -641,8 +642,10 @@ def test_native_pattern_and_dressup_preserve_one_solid(
     assert document.Body.Shape.isValid()
 
 
+@pytest.mark.parametrize("dressup_type", ["fillet", "chamfer"])
 def test_structural_feature_inserts_before_existing_dressup(
     modeling_session: tuple[BridgeDispatcher, Any],
+    dressup_type: str,
 ) -> None:
     bridge, document = modeling_session
     model = Model(bridge)
@@ -659,8 +662,8 @@ def test_structural_feature_inserts_before_existing_dressup(
         {
             "body_name": "Body",
             "base_name": "BasePad",
-            "object_name": "CornerFillet",
-            "dressup_type": "fillet",
+            "object_name": "EdgeDressup",
+            "dressup_type": dressup_type,
             "sub_elements": [vertical_edge],
             "size": 0.5,
         },
@@ -691,26 +694,34 @@ def test_structural_feature_inserts_before_existing_dressup(
         },
     )
 
-    result = model.call(
-        "add_pad",
-        {
-            "body_name": "Body",
-            "sketch_name": "BossSketch",
-            "object_name": "BossPad",
-            "length": 2.0,
-        },
-    )
+    with capture_console(App) as console:
+        result = model.call(
+            "add_pad",
+            {
+                "body_name": "Body",
+                "sketch_name": "BossSketch",
+                "object_name": "BossPad",
+                "length": 2.0,
+            },
+        )
 
-    assert document.Body.Tip is document.CornerFillet
-    assert document.CornerFillet.Base[0] is document.BossPad
-    assert len(document.CornerFillet.Base[1]) == 1
+    invalid_link_messages = [
+        entry["message"]
+        for entry in console.entries
+        if "invalid edge link" in entry["message"].casefold()
+        or "missing element reference" in entry["message"].casefold()
+    ]
+    assert invalid_link_messages == []
+    assert document.Body.Tip is document.EdgeDressup
+    assert document.EdgeDressup.Base[0] is document.BossPad
+    assert len(document.EdgeDressup.Base[1]) == 1
     assert document.Body.Group.index(document.BossPad) < document.Body.Group.index(
-        document.CornerFillet
+        document.EdgeDressup
     )
     assert len(document.Body.Shape.Solids) == 1
     assert document.Body.Shape.isValid()
-    assert result["dressup_insertion"]["restored_tip"] == "CornerFillet"
-    assert result["dressup_insertion"]["inserted_before"] == ["CornerFillet"]
+    assert result["dressup_insertion"]["restored_tip"] == "EdgeDressup"
+    assert result["dressup_insertion"]["inserted_before"] == ["EdgeDressup"]
 
 
 def test_ambiguous_dressup_rebase_aborts_structural_insertion(

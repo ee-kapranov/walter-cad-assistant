@@ -28,7 +28,7 @@ SUPPORTED_CLIENTS = (
     "goose",
     "lmstudio",
 )
-DEFAULT_LMSTUDIO_TOOLSETS = "core,modeling,dfm,export"
+DEFAULT_LMSTUDIO_TOOLSETS = "local"
 DEFAULT_BRIDGE_PORT = 43871
 
 
@@ -269,6 +269,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.pair_bridge:
         token = ensure_bridge_token()
         print(f"Bridge pairing token ready ({len(token)} characters)")
+        return 0
     if args.toolsets:
         parse_toolsets(args.toolsets)
         os.environ["WALTER_TOOLSETS"] = args.toolsets

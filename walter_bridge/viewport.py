@@ -112,11 +112,13 @@ def _snapshot_camera(view: Any) -> dict[str, Any]:
     if not camera.isOfType(coin.SoCamera.getClassTypeId()):
         raise WalterRpcError("INVALID_REQUEST", "FreeCAD view does not expose a Coin3D camera")
 
+    camera_definition = view.getCamera()
     state: dict[str, Any] = {
+        "cameraDefinition": camera_definition,
         "viewportMapping": camera.viewportMapping.getValue(),
         "orientationQuaternion": camera.orientation.getValue().getValue(),
     }
-    lines = view.getCamera().splitlines()
+    lines = camera_definition.splitlines()
     field_names = set(_CAMERA_FIELDS)
     for raw_line in lines:
         tokens = raw_line.strip().split()
@@ -140,19 +142,37 @@ def _snapshot_camera(view: Any) -> dict[str, Any]:
 
 def _restore_camera(view: Any, state: dict[str, Any]) -> None:
     camera = view.getCameraNode()
-    for name, value in state.items():
-        if name == "orientationQuaternion":
-            continue
-        field = getattr(camera, name)
-        if name == "position":
-            field.setValue(*value)
-        elif name == "orientation":
-            continue
-        else:
-            field.setValue(value)
+    for _pass in range(2):
+        for name, value in state.items():
+            if name in {"cameraDefinition", "orientationQuaternion"}:
+                continue
+            field = getattr(camera, name)
+            if name == "position":
+                field.setValue(*value)
+            elif name == "orientation":
+                continue
+            else:
+                field.setValue(value)
+        camera.orientation.setValue(*state["orientationQuaternion"])
+        camera.touch()
+        view.redraw()
+    from PySide import QtCore
+
+    application = QtCore.QCoreApplication.instance()
+    if application is not None:
+        application.processEvents()
+    set_camera = getattr(view, "setCamera", None)
+    if callable(set_camera):
+        set_camera(state["cameraDefinition"])
+    else:
+        for name in ("nearDistance", "farDistance"):
+            if name in state:
+                getattr(camera, name).setValue(state[name])
+        return
     camera.orientation.setValue(*state["orientationQuaternion"])
-    camera.touch()
-    view.redraw()
+    for name in ("nearDistance", "farDistance"):
+        if name in state:
+            getattr(camera, name).setValue(state[name])
 
 
 def _frame_calibrated_plane(

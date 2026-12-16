@@ -63,7 +63,7 @@ def test_routing_contract_matches_the_six_skill_files() -> None:
 
 
 def test_skill_trigger_phrases_are_unambiguous_and_complete() -> None:
-    assert len(CONTRACT["cases"]) == 22
+    assert len(CONTRACT["cases"]) == 23
     prompts = [case["prompt"] for case in CONTRACT["cases"]]
     assert len(prompts) == len(set(prompts))
     owners: dict[str, str] = {}
@@ -125,6 +125,23 @@ def test_design_alignment_has_an_isolated_pre_mutation_boundary() -> None:
     assert "get_selection" in alignment
     assert "search_reusable_tools" in alignment
     assert "explicit `Go`" in alignment
+
+
+def test_design_alignment_owns_engineering_pushback_boundary() -> None:
+    alignment = (
+        SKILLS / "walter-design-alignment" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+    definition = CONTRACT["skills"]["walter-design-alignment"]
+
+    assert "engineering pushback gate" in definition["owns"]
+    assert "anti-pattern preflight" in definition["owns"]
+    assert (
+        "2b. **Step 2b — Design Sanity Check (Engineering Pushback).**"
+        in alignment
+    )
+    assert alignment.index("2b. **Step 2b") < alignment.index(
+        "3. **Compact plan and sign-off.**"
+    )
 
 
 def test_hybrid_multi_file_architecture_is_complete_and_isolated() -> None:

@@ -54,6 +54,12 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0048](0048-bidirectional-kicad-ecad-bridge.md) | Bidirectional KiCad MCAD and ECAD Bridge                         | Accepted | 2026-12-12 | `walter_bridge`, `walter_mcp`, `walter_tools`, `skills`, `tests`, `docs` |
 | [ADR-0049](0049-glb-and-blender-presentation-renders.md) | GLB Manufacturing Export and Blender Presentation Renders        | Accepted | 2026-12-12 | `walter_bridge`, `walter_mcp`, `walter_tools`, `tests`, `docs` |
 | [ADR-0050](0050-safe-json-reading-in-controlled-python.md) | Safe JSON Reading in Controlled Python | Accepted | 2026-12-13 | `walter_bridge`, `tests` |
+| [ADR-0051](0051-qt-isolation-and-local-bridge-security.md) | Qt Isolation, Agent Activity, and Local Bridge Security | Accepted | 2026-12-14 | `walter_bridge`, `walter_mcp`, `tests`, `docs` |
+| [ADR-0052](0052-compact-toolsets-and-sketch-circuit-breaker.md) | Compact Toolsets and Sketch Circuit Breaker | Accepted | 2026-12-16 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
+| [ADR-0053](0053-engineering-pushback-and-antipattern-catalog.md) | Engineering Pushback and Anti-Pattern Catalog | Accepted | 2026-12-16 | `knowledge`, `skills`, `walter_bridge`, `tests`, `docs` |
+| [ADR-0054](0054-techdraw-layout-guard-and-dressup-rebase.md) | TechDraw Layout Guard and Clean Dress-Up Rebase | Accepted | 2026-12-16 | `walter_bridge`, `walter_mcp`, `tests`, `scripts`, `docs` |
+| [ADR-0055](0055-assembly-solver-and-fem-convergence-guard.md) | Assembly Solver and FEM Convergence Guard | Accepted | 2026-12-16 | `walter_bridge`, `walter_mcp`, `tests`, `scripts`, `docs` |
+| [ADR-0056](0056-local-engineering-knowledge-fts5-rag.md) | Local Engineering Knowledge and SQLite FTS5 Retrieval | Accepted | 2026-12-16 | `knowledge`, `walter_mcp`, `skills`, `tests`, `docs` |
 
 ## Quick Rules
 

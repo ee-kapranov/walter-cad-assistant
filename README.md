@@ -135,9 +135,8 @@ Do not run `walter-mcp` separately during normal use; the AI client launches it.
 #### LM Studio (100% Offline / Local LLM)
 
 LM Studio 0.4+ can launch W.A.L.T.E.R. entirely on-device. Use the
-[one-click LM Studio MCP link](lmstudio://add_mcp?name=walter&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyJ3YWx0ZXItbWNwIiwiLS10b29sc2V0cyIsImNvcmUsbW9kZWxpbmcsZGZtLGV4cG9ydCJdLCJlbnYiOnsiV0FMVEVSX0JSSURHRV9QT1JUIjoiNDM4NzEifX0%3D)
-to register `uvx walter-mcp --toolsets core,modeling,dfm,export`, or configure
-it from the terminal:
+[one-click LM Studio MCP link](lmstudio://add_mcp?name=walter&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyJ3YWx0ZXItbWNwIiwiLS10b29sc2V0cyIsImxvY2FsIl0sImVudiI6eyJXQUxURVJfQlJJREdFX1BPUlQiOiI0Mzg3MSJ9fQ%3D%3D)
+to register `uvx walter-mcp --toolsets local`, or configure it from the terminal:
 
 ```bash
 walter-mcp configure lmstudio

@@ -23,7 +23,7 @@ _JOINT_TYPES = {
 _WORKBENCHS = {
     "assembly": {
         "display_name": "Assembly",
-        "modules": ("JointObject", "AssemblyGui"),
+        "modules": ("JointObject",),
         "guidance": "Use a FreeCAD 1.0+ build with the Assembly workbench enabled.",
     },
     "sheetmetal": {
@@ -497,6 +497,8 @@ def add_assembly_joint(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     solver_invoked = False
     solver_code = None
     solver_message = "Solver invocation was not requested"
+    degrees_of_freedom: int | float | None = None
+    degrees_of_freedom_available = False
     if solve_assembly:
         solver = getattr(assembly, "solve", None)
         if callable(solver):
@@ -504,9 +506,19 @@ def add_assembly_joint(document: Any, params: dict[str, Any]) -> dict[str, Any]:
             solver_code = int(solver(False))
             solver_invoked = True
             solver_message = _assembly_solver_message(solver_code)
+            degrees_of_freedom, degrees_of_freedom_available = (
+                _assembly_degrees_of_freedom(assembly, joint)
+            )
         else:
             solver_message = "Assembly object does not expose a callable solve() method"
     placements_after = {obj.Name: _placement_diagnostics(obj) for obj, _ref in connectors}
+    connector_alignment_mm = _connector_alignment_mm(connectors)
+    placement_changed = any(
+        placement_before["base"] != placements_after[name]["base"]
+        or placement_before["rotation_quaternion"]
+        != placements_after[name]["rotation_quaternion"]
+        for name, placement_before in placements_before.items()
+    )
     return {
         "joint": object_summary(joint, include_visibility=False),
         "joint_type": joint_type,
@@ -526,8 +538,15 @@ def add_assembly_joint(document: Any, params: dict[str, Any]) -> dict[str, Any]:
             "solved": solver_code == 0,
             "status": "solved" if solver_code == 0 else "not_solved",
             "message": solver_message,
-            "degrees_of_freedom": None,
-            "degrees_of_freedom_available": False,
+            "degrees_of_freedom": degrees_of_freedom,
+            "degrees_of_freedom_available": degrees_of_freedom_available,
+            "placement_changed": placement_changed,
+            "connector_alignment_mm": connector_alignment_mm,
+            "placement_converged": solver_code == 0
+            and (
+                connector_alignment_mm is None
+                or connector_alignment_mm <= 1.0e-5
+            ),
         },
         "placement_before": placements_before,
         "placement_after": placements_after,
@@ -542,6 +561,58 @@ def add_assembly_joint(document: Any, params: dict[str, Any]) -> dict[str, Any]:
             for name in placements_after
         },
     }
+
+
+def _assembly_degrees_of_freedom(
+    assembly: Any,
+    joint: Any,
+) -> tuple[int | float | None, bool]:
+    for target in (assembly, joint):
+        for method_name in (
+            "getDegreesOfFreedom",
+            "getSolverDoF",
+            "getDOF",
+        ):
+            method = getattr(target, method_name, None)
+            if callable(method):
+                try:
+                    value = method()
+                except (RuntimeError, TypeError, ValueError):
+                    continue
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    return value, True
+        for property_name in getattr(target, "PropertiesList", []):
+            if (
+                "dof" not in property_name.casefold()
+                and "degree" not in property_name.casefold()
+            ):
+                continue
+            value = getattr(target, property_name, None)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return value, True
+    return None, False
+
+
+def _connector_alignment_mm(connectors: list[tuple[Any, tuple[str, str]]]) -> float | None:
+    points = []
+    for obj, reference in connectors:
+        sub_element = reference[0]
+        if not sub_element:
+            continue
+        shape = getattr(obj, "Shape", None)
+        if shape is None:
+            continue
+        try:
+            element = shape.getElement(sub_element)
+            point = getattr(element, "Point", None)
+            if point is None:
+                point = element.CenterOfMass
+            points.append(point)
+        except (AttributeError, IndexError, RuntimeError):
+            return None
+    if len(points) != 2:
+        return None
+    return float(points[0].distanceToPoint(points[1]))
 
 
 def _placement_diagnostics(obj: Any) -> dict[str, Any]:

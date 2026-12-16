@@ -5,6 +5,10 @@ from __future__ import annotations
 CORE = {
     "bridge_hello",
     "get_request_status",
+    "set_agent_status",
+    "get_agent_status",
+    "get_background_job_status",
+    "cancel_background_job",
     "get_mcp_audit_summary",
     "query_mcp_audit",
     "get_mcp_result",
@@ -20,9 +24,11 @@ CORE = {
     "get_selection",
     "search_reusable_tools",
     "list_toolsets",
+    "search_engineering_knowledge",
+    "record_engineering_lesson",
 }
 
-MODELING = {
+PARTDESIGN = {
     "save_document_as",
     "open_document",
     "activate_document",
@@ -42,21 +48,55 @@ MODELING = {
     "add_pattern",
     "add_dressup",
     "add_countersunk_hole_pattern",
-    "create_assembly",
-    "add_assembly_component",
-    "add_assembly_joint",
     "cleanup_model_tree",
     "run_reusable_tool",
-    "add_sheetmetal_base_wall",
-    "add_sheetmetal_bend",
-    "unfold_sheetmetal",
-    "add_fastener",
-    "add_fastener_to_holes",
     "execute_freecad_python",
 }
 
+ASSEMBLY = {
+    "create_assembly",
+    "add_assembly_component",
+    "add_assembly_joint",
+}
+
+SHEETMETAL = {
+    "add_sheetmetal_base_wall",
+    "add_sheetmetal_bend",
+    "unfold_sheetmetal",
+}
+
+FASTENERS = {
+    "add_fastener",
+    "add_fastener_to_holes",
+}
+
+MODELING = PARTDESIGN | ASSEMBLY | SHEETMETAL | FASTENERS
+
+LOCAL = {
+    "bridge_hello",
+    "set_agent_status",
+    "get_agent_status",
+    "search_engineering_knowledge",
+    "record_engineering_lesson",
+    "inspect_document",
+    "query_document",
+    "query_sub_elements",
+    "get_selection",
+    "create_body",
+    "create_varset",
+    "set_parameter",
+    "create_sketch",
+    "add_sketch_geometry_and_constraints",
+    "add_pad",
+    "add_pocket",
+}
+
 DFM = {"audit_dfm"}
-FEM = {"run_fem_analysis"}
+FEM = {
+    "run_fem_analysis",
+    "get_background_job_status",
+    "cancel_background_job",
+}
 CAM = {
     "get_cam_capabilities",
     "create_cam_job",
@@ -82,7 +122,12 @@ ECAD = {
 ROBOTICS = {"export_robotics_model"}
 
 TOOLSETS: dict[str, set[str]] = {
+    "local": LOCAL,
     "core": CORE,
+    "partdesign": PARTDESIGN,
+    "assembly": ASSEMBLY,
+    "sheetmetal": SHEETMETAL,
+    "fasteners": FASTENERS,
     "modeling": MODELING,
     "dfm": DFM,
     "fem": FEM,

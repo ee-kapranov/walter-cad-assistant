@@ -145,6 +145,22 @@ def run_smoke() -> None:
         Gui.updateGui()
         if document.getObject(drawing["page"]["Name"]) is None:
             raise AssertionError("TechDraw Redo did not restore the drawing")
+        with tempfile.TemporaryDirectory(prefix="walter-gui-techdraw-") as directory:
+            pdf_path = Path(directory) / "bracket.pdf"
+            exported = rpc(
+                client,
+                "export_techdraw_pdf",
+                {
+                    "doc_name": document.Name,
+                    "page_name": drawing["page"]["Name"],
+                    "output_path": str(pdf_path),
+                    "overwrite": True,
+                },
+            )
+            if not exported["verified"] or not pdf_path.read_bytes().startswith(b"%PDF"):
+                raise AssertionError("TechDraw GUI PDF export was not verified")
+            if not exported["layout"]["valid"]:
+                raise AssertionError("TechDraw PDF export skipped the layout guard")
         report["checks"] = {
             "camera_preserved": True,
             "deterministic_snapshot": True,

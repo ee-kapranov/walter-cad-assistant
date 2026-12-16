@@ -10,6 +10,10 @@ from mcp.server.mcpserver import Image, MCPServer
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
+from knowledge.index import (
+    record_engineering_lesson as record_local_engineering_lesson,
+)
+from knowledge.index import search_engineering_knowledge as search_local_engineering_knowledge
 from walter_mcp.audit import AuditMiddleware, audit_log
 from walter_mcp.client import WalterClient
 from walter_mcp.project_memory import ProjectMemoryStore
@@ -74,6 +78,7 @@ class BridgeHelloResponse(_StrictModel):
     active_documents: list[str]
     active_document: str | None
     state_revision: int = Field(ge=0)
+    agent_status: dict[str, Any] | None = None
 
 
 class RequestStatusResponse(_StrictModel):
@@ -312,6 +317,55 @@ def get_request_status(request_id: Annotated[str, Field(min_length=1)]) -> Reque
     return RequestStatusResponse.model_validate(
         client.call("walter.get_request_status", {"request_id": request_id})
     )
+
+
+@server.tool()
+def set_agent_status(
+    state: Literal[
+        "idle",
+        "inspecting",
+        "thinking",
+        "proposing",
+        "modeling",
+        "auditing",
+        "solving",
+        "exporting",
+        "paused_edit_mode",
+    ],
+    stage_label: str = "",
+    ttl_seconds: Annotated[float, Field(gt=0, le=3600)] = 60.0,
+) -> dict[str, Any]:
+    """Set the live, non-persistent agent activity indicator."""
+    return client.call(
+        "set_agent_status",
+        _params(
+            state=state,
+            stage_label=stage_label,
+            ttl_seconds=ttl_seconds,
+        ),
+    )
+
+
+@server.tool()
+def get_agent_status() -> dict[str, Any]:
+    """Return the live activity indicator without changing document state."""
+    return client.call("get_agent_status")
+
+
+@server.tool()
+def get_background_job_status(
+    job_id: Annotated[str, Field(min_length=1)],
+) -> dict[str, Any]:
+    """Return the bounded status of one isolated background job."""
+    return client.call("get_background_job_status", {"job_id": job_id})
+
+
+@server.tool()
+def cancel_background_job(
+    job_id: Annotated[str, Field(min_length=1)],
+) -> dict[str, Any]:
+    """Request hard cancellation of one isolated background job."""
+    return client.call("cancel_background_job", {"job_id": job_id})
 
 
 @server.tool()
@@ -822,6 +876,7 @@ def run_fem_analysis(
         Field(gt=0, allow_inf_nan=False),
     ] = None,
     mesh_size_mm: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 5.0,
+    check_convergence: bool = False,
     eigenmodes_count: Annotated[int, Field(ge=1, le=100)] = 3,
     eigenmode_low_hz: Annotated[
         float,
@@ -854,6 +909,7 @@ def run_fem_analysis(
         density_kg_m3=density_kg_m3,
         yield_strength_mpa=yield_strength_mpa,
         mesh_size_mm=mesh_size_mm,
+        check_convergence=check_convergence,
         eigenmodes_count=eigenmodes_count,
         eigenmode_low_hz=eigenmode_low_hz,
         eigenmode_high_hz=eigenmode_high_hz,
@@ -869,14 +925,18 @@ def run_fem_analysis(
     )
     heatmap = result.pop("heatmap", None)
     content: list[Any] = [result]
-    if heatmap is not None:
+    if isinstance(heatmap, dict) and "data_base64" in heatmap:
+        result["heatmap"] = {
+            key: value for key, value in heatmap.items() if key != "data_base64"
+        }
         content.append(
             Image(
                 data=base64.b64decode(heatmap["data_base64"]),
                 format="png",
             )
         )
-        result["heatmap"] = {key: value for key, value in heatmap.items() if key != "data_base64"}
+    elif heatmap is not None:
+        result["heatmap"] = heatmap
     return content
 
 
@@ -1190,6 +1250,7 @@ def create_techdraw_page(
     deadline_ms: Annotated[int, Field(gt=0, le=55000)] = 30000,
     title_block: dict[str, Any] | None = None,
     hole_callouts: list[dict[str, Any]] | None = None,
+    centerlines: list[dict[str, Any]] | None = None,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
     """Create a native production-ready three-view TechDraw page."""
@@ -1207,6 +1268,7 @@ def create_techdraw_page(
             deadline_ms=deadline_ms,
             title_block=title_block,
             hole_callouts=hole_callouts,
+            centerlines=centerlines,
         ),
     )
 
@@ -1995,6 +2057,51 @@ def search_reusable_tools(
 
 
 @server.tool()
+def search_engineering_knowledge(
+    query: Annotated[str, Field(min_length=1, max_length=8_000)],
+    process: Literal["fdm", "cnc", "sheetmetal", "general"] | None = None,
+    category: Literal[
+        "clearance",
+        "fasteners",
+        "wall_thickness",
+        "bend_rules",
+        "surface",
+    ]
+    | None = None,
+    limit: Annotated[int, Field(ge=1, le=50)] = 5,
+) -> list[dict[str, Any]]:
+    """Search local manufacturing profiles, anti-patterns, and lessons with provenance."""
+    return search_local_engineering_knowledge(
+        query,
+        process=process,
+        category=category,
+        limit=limit,
+    )
+
+
+@server.tool()
+def record_engineering_lesson(
+    title: Annotated[str, Field(min_length=1, max_length=8_000)],
+    process: Literal["fdm", "cnc", "sheetmetal", "general"],
+    material: Annotated[str, Field(min_length=1, max_length=8_000)],
+    lesson: Annotated[str, Field(min_length=1, max_length=8_000)],
+    tags: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=80)]],
+        Field(max_length=16),
+    ]
+    | None = None,
+) -> dict[str, Any]:
+    """Persist one validated user-local engineering lesson and refresh the index."""
+    return record_local_engineering_lesson(
+        title=title,
+        process=process,
+        material=material,
+        lesson=lesson,
+        tags=tags,
+    )
+
+
+@server.tool()
 def run_reusable_tool(
     tool_id: Annotated[str, Field(min_length=1, pattern=r"^[a-z][a-z0-9_-]*$")],
     params: dict[str, Any],
@@ -2016,6 +2123,9 @@ def run_reusable_tool(
 _READ_ONLY_TOOL_NAMES = {
     "bridge_hello",
     "get_request_status",
+    "get_background_job_status",
+    "get_agent_status",
+    "set_agent_status",
     "get_mcp_audit_summary",
     "query_mcp_audit",
     "get_mcp_result",
@@ -2032,6 +2142,7 @@ _READ_ONLY_TOOL_NAMES = {
     "audit_dfm",
     "get_selection",
     "search_reusable_tools",
+    "search_engineering_knowledge",
     "list_toolsets",
     "run_kicad_checks",
 }
@@ -2040,6 +2151,7 @@ _EXTERNAL_SIDE_EFFECT_TOOL_NAMES = {
     "activate_document",
     "save_document_as",
     "append_project_memory",
+    "record_engineering_lesson",
     "export_manufacturing",
     "export_semantic_snapshot",
     "capture_viewport",
@@ -2050,8 +2162,11 @@ _EXTERNAL_SIDE_EFFECT_TOOL_NAMES = {
 _IDEMPOTENT_TOOL_NAMES = _READ_ONLY_TOOL_NAMES | {
     "activate_document",
     "export_semantic_snapshot",
+    "set_agent_status",
+    "cancel_background_job",
 }
 _POTENTIALLY_DESTRUCTIVE_TOOL_NAMES = {
+    "cancel_background_job",
     "save_document_as",
     "append_project_memory",
     "export_manufacturing",

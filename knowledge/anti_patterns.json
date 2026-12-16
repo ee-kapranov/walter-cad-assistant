@@ -1,0 +1,137 @@
+[
+  {
+    "id": "fdm-sharp-corner-flat-spring",
+    "process": "fdm",
+    "triggers": [
+      "\\b(?:spring|compliant mechanism)\\b.*\\b(?:sharp|square|90[\\s-]*degree)\\b",
+      "\\b(?:sharp|square|90[\\s-]*degree)\\b.*\\b(?:spring|compliant mechanism)\\b"
+    ],
+    "risk": "A flat printed spring or flexure can crack at sharp internal corners during repeated flexing.",
+    "physics_reason": "Sharp corners concentrate bending stress, while printed layer defects and anisotropy reduce fatigue margin at the root.",
+    "recommended_default": "Use rounded U-bends with bend radius R >= 1.5 x t, where t is the spring wall thickness.",
+    "severity": "critical"
+  },
+  {
+    "id": "fdm-pla-sustained-load-creep",
+    "process": "fdm",
+    "triggers": [
+      "\\bpla\\b.*\\b(?:creep|sustained load|constant load|long[- ]term load)\\b",
+      "\\b(?:creep|sustained load|constant load|long[- ]term load)\\b.*\\bpla\\b"
+    ],
+    "risk": "A PLA part can permanently deform under a sustained service load even when short-term strength is adequate.",
+    "physics_reason": "PLA creeps under sustained stress and its heat resistance can reduce dimensional and load-holding stability.",
+    "recommended_default": "Use PETG or Nylon for sustained loads, and validate the final geometry with a load-duration test.",
+    "severity": "critical"
+  },
+  {
+    "id": "fdm-load-across-layer-lines",
+    "process": "fdm",
+    "triggers": [
+      "\\b(?:z[- ]?axis|upright|vertical)\\b.*\\b(?:tensile|tension|bending|bend|load)\\b",
+      "\\b(?:tensile|tension|bending|bend|load)\\b.*\\b(?:z[- ]?axis|upright|vertical|layer lines)\\b"
+    ],
+    "risk": "A part loaded across Z-axis layer bonds can split between layers.",
+    "physics_reason": "Interlayer adhesion is weaker than the continuous perimeter paths within a layer, especially under bending or peel loads.",
+    "recommended_default": "Orient the part flat so continuous perimeters and infill follow the primary load path, or redesign to remove the cross-layer load.",
+    "severity": "critical"
+  },
+  {
+    "id": "fdm-thin-walled-fastener-hole",
+    "process": "fdm",
+    "triggers": [
+      "\\b(?:thin[- ]wall|thin[- ]walled|1\\s*mm wall)\\b.*\\b(?:heat[- ]?set|tapped|threaded|insert)\\b",
+      "\\b(?:heat[- ]?set|tapped|threaded|insert)\\b.*\\b(?:thin[- ]wall|thin[- ]walled|1\\s*mm wall)\\b"
+    ],
+    "risk": "A thin-walled heat-set, threaded, or tapped hole can split during insertion or service.",
+    "physics_reason": "Localized insertion and hoop stresses are carried by only a few perimeter paths and can open layer bonds.",
+    "recommended_default": "Add a reinforced boss with multiple full perimeters and use a vendor-recommended hole diameter and depth for the insert or thread.",
+    "severity": "critical"
+  },
+  {
+    "id": "fdm-hole-too-close-to-edge",
+    "process": "fdm",
+    "triggers": [
+      "\\bhole\\b.*\\b(?:edge|sidewall)\\b.*(?:<|less than|below|close|1\\.[0-4]\\s*(?:x|\\*)?\\s*d)",
+      "\\b(?:edge|sidewall)\\b.*\\bhole\\b.*(?:<|less than|below|close)"
+    ],
+    "risk": "A through hole placed too close to an edge can break out or collapse during fastening.",
+    "physics_reason": "The remaining ligament lacks enough perimeter paths and material to carry bearing and clamping loads.",
+    "recommended_default": "Keep the center-to-edge ligament at least 1.5 x D from the hole diameter, increasing it when the load or layer orientation demands it.",
+    "severity": "critical"
+  },
+  {
+    "id": "fdm-zero-clearance-mating-fit",
+    "process": "fdm",
+    "triggers": [
+      "\\b(?:zero|0\\s*mm)\\s*clearance\\b",
+      "\\b(?:moving|mating|sliding) fit\\b.*\\b(?:exact|nominal|no)\\s*(?:clearance|gap)\\b"
+    ],
+    "risk": "A nominal or zero-clearance printed fit can fuse, jam, or scrape after printing.",
+    "physics_reason": "Elephant-foot, thermal shrinkage, surface roughness, and slicer compensation consume nominal clearance.",
+    "recommended_default": "Start with positive process-specific clearance from a printer fit coupon and preserve it in the parametric model.",
+    "severity": "warning"
+  },
+  {
+    "id": "cnc-sharp-internal-pocket-corner",
+    "process": "cnc",
+    "triggers": [
+      "\\b(?:cnc|mill|milling)?\\s*pocket\\b.*\\b(?:sharp|square|90[\\s-]*degree)\\b.*\\b(?:corner|internal)\\b",
+      "\\b(?:sharp|square|90[\\s-]*degree)\\b.*\\b(?:internal corner|pocket)\\b"
+    ],
+    "risk": "A rotating end mill cannot cut a perfectly sharp internal 90-degree pocket corner.",
+    "physics_reason": "A round cutter leaves a radius at every concave corner, so the nominal square toolpath cannot remove all stock.",
+    "recommended_default": "Add an internal tool-radius fillet at least equal to the cutter radius, or add dog-bone relief for a mating square part.",
+    "severity": "critical"
+  },
+  {
+    "id": "cnc-deep-narrow-slot",
+    "process": "cnc",
+    "triggers": [
+      "\\bdeep narrow slot\\b",
+      "\\bslot\\b.*\\bdepth\\s*[/ ]\\s*(?:d|diameter)\\b.*(?:>|greater than|over)\\s*4",
+      "\\bdepth\\b.*\\b(?:slot|cutter|tool)\\b.*\\b(?:4\\s*x\\s*d|four diameters)\\b"
+    ],
+    "risk": "A slot with depth-to-diameter greater than 4 creates high tool deflection and poor evacuation.",
+    "physics_reason": "Long, slender cutters deflect, chatter, rub, and trap chips, which raises tool load and breakage risk.",
+    "recommended_default": "Keep depth/D <= 4 when possible, widen the slot or use a stepped operation with a shorter, larger-diameter tool.",
+    "severity": "critical"
+  },
+  {
+    "id": "sheetmetal-hole-too-close-to-bend",
+    "process": "sheetmetal",
+    "triggers": [
+      "\\bhole\\b.*\\b(?:near|close to|on)\\b.*\\bbend(?: line)?\\b",
+      "\\bbend(?: line)?\\b.*\\b(?:near|close to|on)\\b.*\\bhole\\b",
+      "\\bhole[- ]?to[- ]?bend distance\\b"
+    ],
+    "risk": "A hole near a bend line can become oval or distorted during forming.",
+    "physics_reason": "Material strains plastically across the bend allowance and can pull the nearby hole geometry out of round.",
+    "recommended_default": "Move holes outside the bend deformation zone or size the clearance from the forming vendor's minimum bend-line feature distance.",
+    "severity": "warning"
+  },
+  {
+    "id": "sheetmetal-missing-bend-relief",
+    "process": "sheetmetal",
+    "triggers": [
+      "\\b(?:missing|without|no)\\b.*\\bbend relief\\b",
+      "\\b(?:bend relief)\\b.*\\b(?:notch|missing|without|needed)\\b",
+      "\\bbend\\b.*\\b(?:tears|cracks)\\b.*\\brelief\\b"
+    ],
+    "risk": "A bend at an intersecting edge can tear, bulge, or distort when relief is missing.",
+    "physics_reason": "The bend consumes more material than the adjoining cut edge can release, so strain localizes at the tangent transition.",
+    "recommended_default": "Add a bend-relief notch sized to sheet thickness and inside bend radius, then verify the flat pattern.",
+    "severity": "critical"
+  },
+  {
+    "id": "general-unmodeled-load-case",
+    "process": "general",
+    "triggers": [
+      "\\b(?:strong enough|won't break|will not break)\\b(?!.*\\b(?:load|force|pressure)\\b)",
+      "\\b(?:design|make it)\\b.*\\bstructural\\b.*\\b(?:no loads|without loads)\\b"
+    ],
+    "risk": "A structural claim without an explicit load case can produce a misleadingly confident design.",
+    "physics_reason": "Strength and deflection depend on load magnitude, direction, constraints, material, and safety factor.",
+    "recommended_default": "Define the load case, constraints, material properties, and required safety factor before accepting a structural conclusion.",
+    "severity": "warning"
+  }
+]

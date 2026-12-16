@@ -1,6 +1,6 @@
 ---
 name: walter-design-alignment
-description: Align ambiguous or multi-step FreeCAD work before mutation by grounding in the live DAG, asking targeted engineering questions, requiring a compact change-plan sign-off, and maintaining token-efficient handoffs.
+description: Align ambiguous or multi-step FreeCAD work before mutation by grounding in the live DAG, asking targeted engineering questions, applying engineering pushback, requiring a compact change-plan sign-off, and maintaining token-efficient handoffs.
 ---
 
 # Design alignment
@@ -10,8 +10,11 @@ description: Align ambiguous or multi-step FreeCAD work before mutation by groun
    questions. Treat stored project decisions and constraints as durable until
    the engineer explicitly changes them. Use
    `get_selection` for selection provenance and `search_reusable_tools` when
-   the goal may require custom or repeated work. Never ask for facts that the
-   live DAG or current selection already answers. Skip this gate only for a
+   the goal may require custom or repeated work. Consult
+   `search_engineering_knowledge` for the stated process, vendor/printer,
+   material, fit, and fastener constraints, including recorded local lessons,
+   before choosing manufacturing defaults. Never ask for facts that the live
+   DAG or current selection already answers. Skip this gate only for a
    trivial one-step edit.
 2. **Targeted engineering grill.** Ask at most 3-5 questions, each with a
    proposed default. Cover only unresolved decisions among manufacturing
@@ -23,15 +26,29 @@ description: Align ambiguous or multi-step FreeCAD work before mutation by groun
    independent ownership, reuse, drawing, or analysis lifecycles, and resolve
    the answer before modeling. Continue only when Engineer and W.A.L.T.E.R.
    share an explicit mental model.
+2b. **Step 2b — Design Sanity Check (Engineering Pushback).** The gate must run
+   before proposing a change plan or any mutating tool call. Apply
+   `match_design_antipatterns`, the local anti-pattern catalog, and relevant
+   `search_engineering_knowledge` results to identify physical, structural, or
+   manufacturability flaws and ground proposed values in exact provenance.
+   Whenever a request contains a flaw, warn once clearly in exactly four
+   concise parts:
+   **Risk**, **Physics / Why**,
+   **Recommended Default**, and **Engineer Veto**. The veto part must state
+   that the Engineer is always in command. Never lecture or repeat the
+   warning; if the engineer explicitly overrides the recommendation, preserve
+   the warning in the handoff and proceed with the requested native design.
 3. **Compact plan and sign-off.** Present at most 12 lines naming the Body,
    `VarSet` intent, ordered feature sequence, and verification check. Stop for
    an explicit `Go` before calling any mutating MCP tool.
 4. **Durable decisions and handoff.** After the engineer confirms a
    project-wide decision, preference, or workflow constraint, append it with
-   `append_project_memory`; for multi-part work this includes the selected
-   single-file or hybrid multi-file structure. Never copy transient chat,
-   credentials, or geometry into project memory. Treat the live FreeCAD DAG as
-   the model's source of truth. After a major milestone, multi-image
+   `append_project_memory`; after the engineer explicitly confirms a reusable
+   manufacturing result, persist it with `record_engineering_lesson`. For
+   multi-part work this includes the selected single-file or hybrid multi-file
+   structure. Never copy transient chat, credentials, or geometry into these
+   stores. Treat the live FreeCAD DAG as the model's source of truth. After a
+   major milestone, multi-image
    `capture_viewport` run, or a goal switch (Modeling, DFM, FEM, or Export),
    suggest `/clear` with a three-line handoff note: `Doc + state_revision`,
    `Last milestone`, and `Next goal`. Suggest a fresh/lighter subagent for

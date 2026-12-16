@@ -29,7 +29,7 @@ def test_configure_lmstudio_creates_config(
         "mcpServers": {
             "walter": {
                 "command": "/opt/walter/bin/walter-mcp",
-                "args": ["--toolsets", "core,modeling,dfm,export"],
+                "args": ["--toolsets", "local"],
                 "env": {"WALTER_BRIDGE_PORT": "43871"},
             }
         }
@@ -98,7 +98,7 @@ def test_lmstudio_config_path_resolution() -> None:
 
 def test_lmstudio_deeplink_round_trips_exact_config() -> None:
     command = "uvx"
-    args = ["walter-mcp", "--toolsets", "core,modeling,dfm,export"]
+    args = ["walter-mcp", "--toolsets", "local"]
     env = {"WALTER_BRIDGE_PORT": "43871"}
 
     deeplink = build_lmstudio_deeplink(command, args, env)
@@ -125,7 +125,7 @@ def test_configure_lmstudio_supports_uvx(tmp_path: Path) -> None:
     assert walter["args"] == [
         "walter-mcp",
         "--toolsets",
-        "core,modeling,dfm,export",
+        "local",
     ]
 
 
@@ -147,7 +147,7 @@ def test_doctor_reports_configured_lmstudio_as_pass(
                 "mcpServers": {
                     "walter": {
                         "command": "walter-mcp",
-                        "args": ["--toolsets", "core,modeling,dfm,export"],
+                        "args": ["--toolsets", "local"],
                     }
                 }
             }

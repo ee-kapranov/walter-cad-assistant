@@ -9,10 +9,11 @@ description: Create or change parametric FreeCAD bodies, VarSets, fully constrai
 2. Store dimensions and clearances in `App::VarSet`. Bind sketch and feature dimensions with expressions instead of duplicating numeric values.
 3. Create sketches on Origin planes or parameterized DatumPlanes. Do not attach to generated `FaceN` supports.
 4. Add geometry and constraints through `add_sketch_geometry_and_constraints`. A successful sketch must be fully constrained with zero conflicting, redundant, or partially redundant constraints.
-5. Resolve all objects by internal `Name`; use labels only as human-readable output. Give key features and dimensional constraints stable meaningful names.
-6. Before adding a feature, verify its body and profile. A native Pad/Pocket must leave exactly one valid solid.
-7. Keep dress-up features after structural features. Reject unsupported or ambiguous operations explicitly; do not replace native features with B-Rep dumps.
-8. After a structural edit, inspect and recompute the live model, verify body validity, and rely on the live-workflow skill for transaction and visual checks.
+5. If a sketch error reports `circuit_breaker_tripped: true`, stop immediately. Ask the engineer to finish constraints manually or approve simplifying the sketch; do not retry the same constraint set.
+6. Resolve all objects by internal `Name`; use labels only as human-readable output. Give key features and dimensional constraints stable meaningful names.
+7. Before adding a feature, verify its body and profile. A native Pad/Pocket must leave exactly one valid solid.
+8. Keep dress-up features after structural features. Reject unsupported or ambiguous operations explicitly; do not replace native features with B-Rep dumps.
+9. After a structural edit, inspect and recompute the live model, verify body validity, and rely on the live-workflow skill for transaction and visual checks.
 
 ## Multi-File Parametric Project Architecture
 

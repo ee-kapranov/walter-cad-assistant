@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import shutil
+import tempfile
 import time
 from collections import OrderedDict, deque
 from concurrent.futures import Future
 from dataclasses import dataclass
+from pathlib import Path
 from queue import Empty, Queue
 from threading import Lock, get_ident
 from typing import Any
@@ -34,6 +37,7 @@ from walter_bridge.ecad import (
 from walter_bridge.execution import execute_python
 from walter_bridge.exporter import export_manufacturing
 from walter_bridge.fem import (
+    _capture_heatmap,
     _restore_visual_state,
     _snapshot_visual_state,
     get_fem_capabilities,
@@ -53,12 +57,14 @@ from walter_bridge.reference import attach_reference_image
 from walter_bridge.robotics import export_robotics_model
 from walter_bridge.slicer import slice_for_3d_printing
 from walter_bridge.snapshot import export_semantic_snapshot
+from walter_bridge.status import AgentStatus
 from walter_bridge.viewport import capture_viewport
 from walter_bridge.workbenches import (
     WORKBENCH_WRITE_METHODS,
     execute_workbench,
     get_workbench_capabilities,
 )
+from walter_bridge.worker import BackgroundWorker, resolve_freecadcmd
 from walter_tools.loader import ToolLoader, UsageToken
 
 _TIMER_INTERVAL_MS = 25
@@ -78,6 +84,10 @@ _READ_METHODS = {
     "inspect_cam_job",
     "search_reusable_tools",
     "run_kicad_checks",
+    "set_agent_status",
+    "get_agent_status",
+    "get_background_job_status",
+    "cancel_background_job",
 }
 _CAM_WRITE_METHODS = {
     "create_cam_job",
@@ -170,11 +180,15 @@ class BridgeDispatcher:
         gui: Any | None = None,
         *,
         tool_loader: ToolLoader | None = None,
+        status: AgentStatus | None = None,
+        worker: BackgroundWorker | None = None,
     ) -> None:
         self.app = app
         self.gui = gui
         self.revisions = RevisionObserver()
         self.tool_loader = tool_loader or ToolLoader()
+        self.agent_status = status or AgentStatus()
+        self.worker = worker or BackgroundWorker()
         self._queue: Queue[QueuedCall] = Queue()
         self._timer: Any | None = None
         self._main_thread_id: int | None = None
@@ -184,6 +198,7 @@ class BridgeDispatcher:
         self._request_journal_lock = Lock()
         self._active_request_lock = Lock()
         self._active_requests: OrderedDict[int, dict[str, Any]] = OrderedDict()
+        self._background_calls: dict[str, QueuedCall] = {}
 
     def start(self) -> None:
         self.revisions.attach(self.app)
@@ -202,6 +217,7 @@ class BridgeDispatcher:
             self._timer.stop()
             self._timer = None
         self._main_thread_id = None
+        self.worker.cancel_all()
         self.revisions.detach(self.app)
 
     def submit(self, method: str, params: dict[str, Any]) -> Future[dict[str, Any]]:
@@ -247,6 +263,7 @@ class BridgeDispatcher:
         if self._main_thread_id is not None and get_ident() != self._main_thread_id:
             raise RuntimeError("QTimer dispatcher was invoked outside FreeCAD's main thread")
         processed = 0
+        processed += self._poll_background_calls()
         for _ in range(limit):
             try:
                 call = self._queue.get_nowait()
@@ -280,6 +297,24 @@ class BridgeDispatcher:
             if call.request_id is not None:
                 self._journal_update(call.request_id, status="running")
             self._set_active_request(call, "running")
+            if call.method == "run_fem_analysis" and self._timer is not None:
+                job = None
+                try:
+                    job = self._start_background_fem(call)
+                except BaseException as exc:
+                    call.future.set_exception(exc)
+                    if call.request_id is not None:
+                        self._journal_update(
+                            call.request_id,
+                            status="aborted",
+                            error_code=getattr(exc, "error_code", "INTERNAL_ERROR"),
+                        )
+                    self._clear_active_request(call)
+                self._queue.task_done()
+                processed += 1
+                if job is not None:
+                    self._background_calls[job.job_id] = call
+                continue
             try:
                 result = self.execute(call.method, call.params)
                 call.future.set_result(result)
@@ -305,6 +340,35 @@ class BridgeDispatcher:
 
     def execute(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         """Execute a validated call on the Qt main thread."""
+        inferred_state = self._inferred_status(method)
+        active_job_id = self.agent_status.snapshot()["active_job_id"]
+        preserve_status = False
+        if inferred_state is not None and not isinstance(active_job_id, str):
+            self.agent_status.set(
+                inferred_state,
+                self._stage_label(method, params),
+            )
+        try:
+            return self._execute(method, params)
+        except BaseException as exc:
+            if getattr(exc, "error_code", None) == "BUSY_IN_EDIT_MODE":
+                preserve_status = True
+                self.agent_status.set(
+                    "paused_edit_mode",
+                    "Waiting for FreeCAD edit mode to close",
+                )
+            raise
+        finally:
+            if (
+                method != "set_agent_status"
+                and inferred_state is not None
+                and inferred_state != "solving"
+                and not isinstance(active_job_id, str)
+                and not preserve_status
+            ):
+                self.agent_status.idle()
+
+    def _execute(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         if method in _JOURNALED_METHODS:
             started = time.perf_counter()
             summary = None
@@ -359,9 +423,18 @@ class BridgeDispatcher:
                 "active_documents": sorted(self.app.listDocuments()),
                 "active_document": document.Name if document is not None else None,
                 "state_revision": self.revisions.revision(document) if document else 0,
+                "agent_status": self.agent_status.snapshot(),
             }
         if method == "walter.get_request_status":
             return self.get_request_status(params.get("request_id"))
+        if method == "set_agent_status":
+            return self._set_agent_status(params)
+        if method == "get_agent_status":
+            return self.agent_status.snapshot()
+        if method == "get_background_job_status":
+            return self.get_background_job_status(params.get("job_id"))
+        if method == "cancel_background_job":
+            return self.cancel_background_job(params.get("job_id"))
         if method == "get_workbench_capabilities":
             return get_workbench_capabilities()
         if method == "get_fem_capabilities":
@@ -465,6 +538,358 @@ class BridgeDispatcher:
             jsonrpc_code=-32601,
         )
 
+    @staticmethod
+    def _inferred_status(method: str) -> str | None:
+        if method in {"inspect_document", "query_document", "query_sub_elements", "get_selection"}:
+            return "inspecting"
+        if method in {"audit_geometry", "audit_dfm"}:
+            return "auditing"
+        if method == "run_fem_analysis":
+            return "solving"
+        if method in _EXTERNAL_SIDE_EFFECT_METHODS:
+            return "exporting"
+        if method in _WRITE_METHODS or method in _LIFECYCLE_METHODS:
+            return "modeling"
+        return None
+
+    @staticmethod
+    def _stage_label(method: str, params: dict[str, Any]) -> str:
+        object_name = params.get("object_name") or params.get("analysis_name")
+        suffix = f" ({object_name})" if isinstance(object_name, str) else ""
+        return f"{method.replace('_', ' ')}{suffix}"[:160]
+
+    def _set_agent_status(self, params: dict[str, Any]) -> dict[str, Any]:
+        state = params.get("state")
+        label = params.get("stage_label", "")
+        ttl = params.get("ttl_seconds", 60)
+        if not isinstance(state, str) or not isinstance(label, str):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "state and stage_label must be strings",
+            )
+        try:
+            return self.agent_status.set(state, label, ttl_seconds=ttl)
+        except (TypeError, ValueError) as exc:
+            raise WalterRpcError("INVALID_REQUEST", str(exc)) from exc
+
+    def get_background_job_status(self, job_id: Any) -> dict[str, Any]:
+        if not isinstance(job_id, str) or not job_id:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "job_id must be a non-empty string",
+            )
+        result = self.worker.status(job_id)
+        if result is None:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Unknown background job {job_id!r}",
+            )
+        return result
+
+    def cancel_background_job(self, job_id: Any) -> dict[str, Any]:
+        try:
+            return self.worker.cancel(self.get_background_job_status(job_id)["job_id"])
+        except KeyError as exc:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Unknown background job {job_id!r}",
+            ) from exc
+
+    def _start_background_fem(self, call: QueuedCall) -> Any:
+        document = resolve_document(self.app, call.params.get("doc_name"))
+        if self.gui is not None:
+            active_gui_document = self._gui_document(document.Name)
+            if active_gui_document is not None and active_gui_document.getInEdit() is not None:
+                self.agent_status.set(
+                    "paused_edit_mode",
+                    "Waiting for FreeCAD edit mode to close",
+                )
+                raise WalterRpcError(
+                    "BUSY_IN_EDIT_MODE",
+                    "FreeCAD has an active Task Panel or Sketch edit mode",
+                )
+        self.revisions.check(document, call.params.get("expected_revision"))
+        timeout = float(call.params.get("timeout_seconds", 45.0))
+        workspace = Path(tempfile.mkdtemp(prefix="walter-fem-job-"))
+        snapshot = workspace / f"{document.Name}.FCStd"
+        try:
+            document.saveCopy(str(snapshot))
+            params = dict(call.params)
+            params.pop("request_id", None)
+            params.pop("deadline_ms", None)
+            params["capture_heatmap"] = False
+            self.agent_status.set("solving", "Preparing isolated FEM solve")
+            job = self.worker.start_python_job(
+                executable=resolve_freecadcmd(self.app),
+                module="walter_bridge.fem",
+                request={
+                    "document_path": str(snapshot),
+                    "state_revision": self.revisions.revision(document),
+                    "params": params,
+                },
+                timeout_seconds=timeout + 2.0,
+                workspace=workspace,
+                retain_workspace_on_success=True,
+            )
+        except Exception:
+            shutil.rmtree(workspace, ignore_errors=True)
+            raise
+        self.agent_status.set(
+            "solving",
+            "Running isolated Gmsh/CalculiX analysis",
+            ttl_seconds=timeout + 30.0,
+            active_job_id=job.job_id,
+        )
+        return job
+
+    def _poll_background_calls(self) -> int:
+        completed = 0
+        for job_id, call in list(self._background_calls.items()):
+            job_status = self.worker.status(job_id)
+            if job_status is None or job_status["status"] == "running":
+                continue
+            self._background_calls.pop(job_id, None)
+            if job_status["status"] == "completed":
+                try:
+                    result = self._complete_background_fem(
+                        call,
+                        dict(job_status.get("result") or {}),
+                    )
+                    call.future.set_result(
+                        {
+                            **result,
+                            "job_id": job_id,
+                            "job_status": "completed",
+                        }
+                    )
+                    if call.request_id is not None:
+                        self._journal_update(
+                            call.request_id,
+                            status="committed",
+                            state_revision=result.get("state_revision"),
+                        )
+                except BaseException as exc:
+                    call.future.set_exception(exc)
+                    if call.request_id is not None:
+                        self._journal_update(
+                            call.request_id,
+                            status="aborted",
+                            error_code=getattr(exc, "error_code", "INTERNAL_ERROR"),
+                        )
+                finally:
+                    release = getattr(self.worker, "release", None)
+                    if callable(release):
+                        release(job_id)
+            else:
+                job_result = job_status.get("result")
+                result_error_code = (
+                    job_result.get("error_code")
+                    if isinstance(job_result, dict)
+                    else None
+                )
+                error_code = {
+                    "timed_out": "TIMEOUT_EXCEEDED",
+                    "cancelled": "CANCELLED",
+                    "failed": "SOLVER_FAILED",
+                }.get(job_status["status"], "SOLVER_FAILED")
+                if (
+                    job_status["status"] == "failed"
+                    and isinstance(result_error_code, str)
+                    and result_error_code
+                ):
+                    error_code = result_error_code
+                call.future.set_exception(
+                    WalterRpcError(
+                        error_code,
+                        job_status.get("error")
+                        or f"FEM background job {job_status['status']}",
+                        data=job_status,
+                    )
+                )
+                if call.request_id is not None:
+                    self._journal_update(
+                        call.request_id,
+                        status="aborted",
+                        error_code=error_code,
+                    )
+            self._clear_active_request(call)
+            if self.agent_status.snapshot()["active_job_id"] == job_id:
+                self.agent_status.idle()
+            completed += 1
+        return completed
+
+    def _complete_background_fem(
+        self,
+        call: QueuedCall,
+        result: dict[str, Any],
+    ) -> dict[str, Any]:
+        document = resolve_document(self.app, call.params.get("doc_name"))
+        artifact_value = result.pop("solved_document_path", None)
+        if self.gui is None:
+            if call.params.get("capture_heatmap") is True:
+                result["heatmap"] = {
+                    "captured": False,
+                    "skipped": True,
+                    "reason": "heatmap capture requires a running FreeCAD GUI",
+                }
+            return {
+                **result,
+                "state_revision": self.revisions.revision(document),
+            }
+        active_gui_document = self._gui_document(document.Name)
+        if (
+            active_gui_document is not None
+            and active_gui_document.getInEdit() is not None
+        ):
+            raise WalterRpcError(
+                "BUSY_IN_EDIT_MODE",
+                "FreeCAD has an active Task Panel or Sketch edit mode",
+                data={"state_revision": self.revisions.revision(document)},
+            )
+        self.revisions.check(document, call.params.get("expected_revision"))
+        if not isinstance(artifact_value, str):
+            raise WalterRpcError(
+                "SOLVER_FAILED",
+                "FEM background job did not persist a solved document artifact",
+            )
+        artifact = Path(artifact_value).resolve(strict=True)
+        visual_state = _snapshot_visual_state(self.gui, document)
+        with self.revisions.managed_write(document):
+            document.openTransaction("WALTER: Run native FEM analysis")
+            try:
+                self._merge_fem_artifact(document, artifact)
+                document.recompute()
+                if self.gui is not None and call.params.get("capture_heatmap") is True:
+                    mesh_name = str((result.get("mesh") or {}).get("Name") or "")
+                    result_name = ""
+                    result_objects = result.get("result_objects") or []
+                    if result_objects:
+                        result_name = str(result_objects[0].get("Name") or "")
+                    mesh = document.getObject(mesh_name)
+                    fem_result = document.getObject(result_name)
+                    if mesh is None or fem_result is None:
+                        raise WalterRpcError(
+                            "SOLVER_FAILED",
+                            "Solved FEM artifact is missing its native mesh or result",
+                            data={
+                                "mesh_name": mesh_name,
+                                "result_name": result_name,
+                            },
+                        )
+                    result["heatmap"] = _capture_heatmap(
+                        self.gui,
+                        document,
+                        fem_result,
+                        mesh,
+                    )
+                document.commitTransaction()
+            except BaseException:
+                document.abortTransaction()
+                raise
+            finally:
+                _restore_visual_state(self.gui, document, visual_state)
+        if self.gui is not None:
+            self.gui.updateGui()
+        return {
+            **result,
+            "state_revision": self.revisions.revision(document),
+        }
+
+    @staticmethod
+    def _merge_fem_artifact(document: Any, artifact: Path) -> None:
+        existing_objects = list(document.Objects)
+        merge_project = getattr(document, "mergeProject", None)
+        if not callable(merge_project):
+            raise WalterRpcError(
+                "SOLVER_FAILED",
+                "FreeCAD document does not expose mergeProject for FEM result import",
+            )
+        merge_project(str(artifact))
+        imported = [
+            obj
+            for obj in document.Objects
+            if all(obj is not existing for existing in existing_objects)
+        ]
+        replacements: dict[Any, Any] = {}
+        for original in existing_objects:
+            matches = [
+                candidate
+                for candidate in imported
+                if candidate.TypeId == original.TypeId
+                and candidate.Label == original.Label
+                and candidate.Name.startswith(original.Name)
+            ]
+            if matches:
+                replacements[matches[0]] = original
+
+        for imported_object in imported:
+            for property_name in imported_object.PropertiesList:
+                try:
+                    property_type = imported_object.getTypeIdOfProperty(property_name)
+                    if "Link" not in property_type:
+                        continue
+                    current = getattr(imported_object, property_name)
+                    if not BridgeDispatcher._contains_fem_replacement(
+                        current,
+                        replacements,
+                    ):
+                        continue
+                    setattr(
+                        imported_object,
+                        property_name,
+                        BridgeDispatcher._replace_fem_links(current, replacements),
+                    )
+                except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+                    raise WalterRpcError(
+                        "SOLVER_FAILED",
+                        "Could not remap solved FEM artifact dependencies",
+                        data={
+                            "object_name": imported_object.Name,
+                            "property_name": property_name,
+                            "diagnostics": str(exc),
+                        },
+                    ) from exc
+        for duplicate in reversed(imported):
+            if duplicate in replacements and document.getObject(duplicate.Name) is not None:
+                document.removeObject(duplicate.Name)
+
+    @staticmethod
+    def _replace_fem_links(value: Any, replacements: dict[Any, Any]) -> Any:
+        try:
+            replacement = replacements.get(value)
+        except TypeError:
+            replacement = None
+        if replacement is not None:
+            return replacement
+        if isinstance(value, tuple):
+            return tuple(
+                BridgeDispatcher._replace_fem_links(item, replacements)
+                for item in value
+            )
+        if isinstance(value, list):
+            return [
+                BridgeDispatcher._replace_fem_links(item, replacements)
+                for item in value
+            ]
+        return value
+
+    @staticmethod
+    def _contains_fem_replacement(
+        value: Any,
+        replacements: dict[Any, Any],
+    ) -> bool:
+        try:
+            if replacements.get(value) is not None:
+                return True
+        except TypeError:
+            pass
+        if isinstance(value, (tuple, list)):
+            return any(
+                BridgeDispatcher._contains_fem_replacement(item, replacements)
+                for item in value
+            )
+        return False
+
     def _require_gui(self) -> Any:
         if self.gui is None:
             raise WalterRpcError(
@@ -530,7 +955,7 @@ class BridgeDispatcher:
     def _execute_write(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         document = resolve_document(self.app, params.get("doc_name"))
         if self.gui is not None:
-            active_gui_document = self.gui.ActiveDocument
+            active_gui_document = self._gui_document(document.Name)
             if active_gui_document is not None:
                 editor = active_gui_document.getInEdit()
                 if editor is not None:
@@ -639,6 +1064,21 @@ class BridgeDispatcher:
                 result = self._mutate(method, params, document)
                 usage_token = result.pop("_walter_usage_token", None)
                 document.recompute()
+                invalid_link_messages = [
+                    entry
+                    for entry in console.entries
+                    if "invalid edge link" in entry["message"].casefold()
+                    or "missing element reference" in entry["message"].casefold()
+                ]
+                if invalid_link_messages:
+                    raise WalterRpcError(
+                        "RECOMPUTE_FAILED",
+                        "FreeCAD emitted an invalid dress-up edge reference",
+                        data={
+                            "method": method,
+                            "console": invalid_link_messages,
+                        },
+                    )
                 failures = [
                     {
                         "Name": obj.Name,
@@ -710,7 +1150,10 @@ class BridgeDispatcher:
         if method not in _LIFECYCLE_METHODS:
             raise AssertionError(f"Unhandled lifecycle method {method}")
         if self.gui is not None:
-            active_gui_document = self.gui.ActiveDocument
+            active_document = self.app.ActiveDocument
+            active_gui_document = self._gui_document(
+                active_document.Name if active_document is not None else None
+            )
             if active_gui_document is not None:
                 editor = active_gui_document.getInEdit()
                 if editor is not None:
@@ -736,6 +1179,20 @@ class BridgeDispatcher:
         if self.gui is not None:
             self.gui.updateGui()
         return result
+
+    def _gui_document(self, doc_name: str | None) -> Any | None:
+        direct = getattr(self.gui, "ActiveDocument", None)
+        if direct is not None:
+            return direct
+        if self.gui is None or not doc_name:
+            return None
+        get_document = getattr(self.gui, "getDocument", None)
+        if not callable(get_document):
+            return None
+        try:
+            return get_document(doc_name)
+        except Exception:
+            return None
 
     def _execute_external(
         self,

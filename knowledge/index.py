@@ -1,0 +1,597 @@
+"""Offline engineering knowledge indexing with SQLite FTS5."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import sqlite3
+import stat
+import tempfile
+import threading
+import time
+from contextlib import suppress
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from knowledge.anti_patterns import load_antipattern_catalog
+
+MANUFACTURING_PROFILES_PATH = Path(__file__).with_name("manufacturing_profiles.json")
+ANTI_PATTERN_PATH = Path(__file__).with_name("anti_patterns.json")
+LESSONS_FILENAME = "lessons_learned.json"
+PROCESSES = frozenset({"fdm", "cnc", "sheetmetal", "general"})
+CATEGORIES = frozenset(
+    {"clearance", "fasteners", "wall_thickness", "bend_rules", "surface"}
+)
+PROFILE_FIELDS = frozenset(
+    {
+        "id",
+        "process",
+        "vendor_or_printer",
+        "category",
+        "title",
+        "values",
+        "notes",
+        "version",
+    }
+)
+LESSON_FIELDS = frozenset(
+    {"id", "title", "process", "material", "lesson", "tags", "version", "created_at"}
+)
+ANTI_PATTERN_VERSION = 1
+LESSON_VERSION = 1
+_MAX_TEXT_LENGTH = 8_000
+_MAX_LESSONS_BYTES = 2 * 1024 * 1024
+_MAX_SEARCH_RESULTS = 50
+_TOKEN_PATTERN = re.compile(r"[^\W_]+(?:-[^\W_]+)*", flags=re.UNICODE)
+_IDENTIFIER_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_LESSON_LOCK = threading.Lock()
+
+
+class EngineeringKnowledgeError(ValueError):
+    """Raised when local engineering knowledge is invalid or unavailable."""
+
+
+def _require_string(
+    entry: dict[str, Any],
+    field: str,
+    identifier: str,
+    *,
+    max_length: int = _MAX_TEXT_LENGTH,
+) -> str:
+    value = entry[field]
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value.strip()) > max_length
+    ):
+        raise EngineeringKnowledgeError(
+            f"Knowledge entry {identifier!r} field {field!r} must be a "
+            f"non-empty string of at most {max_length} characters"
+        )
+    return value.strip()
+
+
+def _validate_numeric_values(value: Any, identifier: str, path: str = "values") -> None:
+    if isinstance(value, bool):
+        raise EngineeringKnowledgeError(
+            f"Manufacturing profile {identifier!r} field {path!r} must be numeric"
+        )
+    if isinstance(value, (int, float)):
+        if not math.isfinite(value):
+            raise EngineeringKnowledgeError(
+                f"Manufacturing profile {identifier!r} contains a non-finite value"
+            )
+        return
+    if isinstance(value, dict) and value:
+        for key, nested in value.items():
+            if not isinstance(key, str) or not key:
+                raise EngineeringKnowledgeError(
+                    f"Manufacturing profile {identifier!r} has an invalid values key"
+                )
+            _validate_numeric_values(nested, identifier, f"{path}.{key}")
+        return
+    raise EngineeringKnowledgeError(
+        f"Manufacturing profile {identifier!r} field {path!r} "
+        "must contain only nested numeric values"
+    )
+
+
+def load_manufacturing_profiles(
+    path: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    """Load and strictly validate the deterministic manufacturing catalog."""
+    catalog_path = Path(path) if path is not None else MANUFACTURING_PROFILES_PATH
+    try:
+        raw = json.loads(catalog_path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise EngineeringKnowledgeError(
+            f"Manufacturing profile catalog not found: {catalog_path}"
+        ) from exc
+    except json.JSONDecodeError as exc:
+        raise EngineeringKnowledgeError(
+            f"Invalid manufacturing profile JSON: {catalog_path}: {exc}"
+        ) from exc
+    if not isinstance(raw, list) or not raw:
+        raise EngineeringKnowledgeError(
+            "Manufacturing profile catalog must be a non-empty JSON array"
+        )
+
+    identifiers: set[str] = set()
+    profiles: list[dict[str, Any]] = []
+    for index, raw_entry in enumerate(raw):
+        if not isinstance(raw_entry, dict):
+            raise EngineeringKnowledgeError(
+                f"Manufacturing profile entry {index} must be a JSON object"
+            )
+        fields = set(raw_entry)
+        if fields != PROFILE_FIELDS:
+            raise EngineeringKnowledgeError(
+                f"Manufacturing profile entry {index} fields differ from schema; "
+                f"missing={sorted(PROFILE_FIELDS - fields)}, "
+                f"unexpected={sorted(fields - PROFILE_FIELDS)}"
+            )
+        identifier = raw_entry["id"]
+        if not isinstance(identifier, str) or not _IDENTIFIER_PATTERN.fullmatch(identifier):
+            raise EngineeringKnowledgeError(
+                f"Manufacturing profile entry {index} has an invalid id"
+            )
+        if identifier in identifiers:
+            raise EngineeringKnowledgeError(
+                f"Duplicate manufacturing profile id: {identifier}"
+            )
+        identifiers.add(identifier)
+        if raw_entry["process"] not in PROCESSES:
+            raise EngineeringKnowledgeError(
+                f"Manufacturing profile {identifier!r} has invalid process"
+            )
+        if raw_entry["category"] not in CATEGORIES:
+            raise EngineeringKnowledgeError(
+                f"Manufacturing profile {identifier!r} has invalid category"
+            )
+        if (
+            isinstance(raw_entry["version"], bool)
+            or not isinstance(raw_entry["version"], int)
+            or raw_entry["version"] < 1
+        ):
+            raise EngineeringKnowledgeError(
+                f"Manufacturing profile {identifier!r} version must be a positive integer"
+            )
+        for field in ("vendor_or_printer", "title", "notes"):
+            _require_string(raw_entry, field, identifier)
+        _validate_numeric_values(raw_entry["values"], identifier)
+        profiles.append(raw_entry)
+    return profiles
+
+
+def default_lessons_path() -> Path:
+    """Return the path for the user-local lessons store."""
+    configured_root = os.environ.get("XDG_CONFIG_HOME")
+    config_root = (
+        Path(configured_root).expanduser()
+        if configured_root
+        else Path("~/.config").expanduser()
+    )
+    return (config_root.resolve() / "walter-cad" / LESSONS_FILENAME).resolve()
+
+
+def _validate_lesson(raw: Any, index: int) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise EngineeringKnowledgeError(f"Lesson entry {index} must be a JSON object")
+    if set(raw) != LESSON_FIELDS:
+        raise EngineeringKnowledgeError(
+            f"Lesson entry {index} fields differ from schema; "
+            f"missing={sorted(LESSON_FIELDS - set(raw))}, "
+            f"unexpected={sorted(set(raw) - LESSON_FIELDS)}"
+        )
+    identifier = raw["id"]
+    if not isinstance(identifier, str) or not identifier:
+        raise EngineeringKnowledgeError(f"Lesson entry {index} has an invalid id")
+    if raw["process"] not in PROCESSES:
+        raise EngineeringKnowledgeError(f"Lesson {identifier!r} has invalid process")
+    for field in ("id", "title", "material", "lesson", "created_at"):
+        _require_string(raw, field, identifier)
+    tags = raw["tags"]
+    if (
+        not isinstance(tags, list)
+        or len(tags) > 16
+        or any(not isinstance(tag, str) or not tag.strip() or len(tag) > 80 for tag in tags)
+    ):
+        raise EngineeringKnowledgeError(
+            f"Lesson {identifier!r} tags must contain at most 16 non-empty strings"
+        )
+    if raw["version"] != LESSON_VERSION:
+        raise EngineeringKnowledgeError(
+            f"Lesson {identifier!r} has unsupported version {raw['version']!r}"
+        )
+    return {
+        **raw,
+        "title": raw["title"].strip(),
+        "material": raw["material"].strip(),
+        "lesson": raw["lesson"].strip(),
+        "tags": [tag.strip() for tag in tags],
+    }
+
+
+class EngineeringKnowledgeIndex:
+    """Validated in-memory SQLite FTS5 index over local engineering knowledge."""
+
+    def __init__(
+        self,
+        *,
+        anti_patterns_path: str | Path | None = None,
+        manufacturing_profiles_path: str | Path | None = None,
+        lessons_path: str | Path | None = None,
+    ) -> None:
+        self.anti_patterns_path = (
+            Path(anti_patterns_path) if anti_patterns_path else ANTI_PATTERN_PATH
+        ).resolve()
+        self.manufacturing_profiles_path = (
+            Path(manufacturing_profiles_path)
+            if manufacturing_profiles_path
+            else MANUFACTURING_PROFILES_PATH
+        ).resolve()
+        self.lessons_path = (
+            Path(lessons_path).resolve() if lessons_path else default_lessons_path()
+        )
+        if self.lessons_path.name != LESSONS_FILENAME:
+            raise EngineeringKnowledgeError(
+                f"Lessons path must end in {LESSONS_FILENAME!r}"
+            )
+        self._connection: sqlite3.Connection | None = None
+
+    def close(self) -> None:
+        if self._connection is not None:
+            self._connection.close()
+            self._connection = None
+
+    def __enter__(self) -> EngineeringKnowledgeIndex:
+        return self
+
+    def __exit__(self, *_args: Any) -> None:
+        self.close()
+
+    def refresh(self) -> None:
+        """Rebuild the FTS5 index from all validated local sources."""
+        self.close()
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        try:
+            connection.execute(
+                """
+                CREATE VIRTUAL TABLE knowledge USING fts5(
+                    title,
+                    searchable,
+                    kind UNINDEXED,
+                    process UNINDEXED,
+                    category UNINDEXED,
+                    source_file UNINDEXED,
+                    entry_id UNINDEXED,
+                    version UNINDEXED,
+                    payload UNINDEXED,
+                    tokenize='unicode61'
+                )
+                """
+            )
+            rows = [
+                *self._anti_pattern_rows(),
+                *self._manufacturing_profile_rows(),
+                *self._lesson_rows(),
+            ]
+            connection.executemany(
+                """
+                INSERT INTO knowledge(
+                    title, searchable, kind, process, category, source_file,
+                    entry_id, version, payload
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+            connection.commit()
+        except sqlite3.Error as exc:
+            connection.close()
+            if "fts5" in str(exc).casefold():
+                raise EngineeringKnowledgeError(
+                    "SQLite FTS5 is unavailable in this Python runtime"
+                ) from exc
+            raise EngineeringKnowledgeError(f"Cannot build knowledge index: {exc}") from exc
+        except Exception:
+            connection.close()
+            raise
+        self._connection = connection
+
+    def search(
+        self,
+        query: str,
+        process: str | None = None,
+        category: str | None = None,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        """Return BM25-ranked structured knowledge with exact provenance."""
+        if not isinstance(query, str) or not query.strip():
+            raise EngineeringKnowledgeError("query must be a non-empty string")
+        if len(query) > _MAX_TEXT_LENGTH:
+            raise EngineeringKnowledgeError("query exceeds the 8000-character limit")
+        if process is not None and process not in PROCESSES:
+            raise EngineeringKnowledgeError(
+                f"process must be one of: {', '.join(sorted(PROCESSES))}"
+            )
+        if category is not None and category not in CATEGORIES:
+            raise EngineeringKnowledgeError(
+                f"category must be one of: {', '.join(sorted(CATEGORIES))}"
+            )
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
+            raise EngineeringKnowledgeError(
+                f"limit must be an integer from 1 to {_MAX_SEARCH_RESULTS}"
+            )
+        tokens = list(dict.fromkeys(_TOKEN_PATTERN.findall(query.casefold())))
+        if not tokens:
+            raise EngineeringKnowledgeError("query must contain searchable text")
+        expression = " OR ".join(f'"{token.replace(chr(34), chr(34) * 2)}"' for token in tokens)
+        self.refresh()
+        assert self._connection is not None
+        clauses = ["knowledge MATCH ?"]
+        parameters: list[Any] = [expression]
+        if process is not None:
+            clauses.append("process = ?")
+            parameters.append(process)
+        if category is not None:
+            clauses.append("category = ?")
+            parameters.append(category)
+        parameters.append(limit)
+        try:
+            rows = self._connection.execute(
+                f"""
+                SELECT source_file, entry_id, version, kind, payload,
+                       bm25(knowledge) AS score
+                FROM knowledge
+                WHERE {' AND '.join(clauses)}
+                ORDER BY score ASC, entry_id ASC
+                LIMIT ?
+                """,
+                parameters,
+            ).fetchall()
+        except sqlite3.Error as exc:
+            raise EngineeringKnowledgeError(f"Knowledge search failed: {exc}") from exc
+        return [
+            {
+                "source_file": row["source_file"],
+                "entry_id": row["entry_id"],
+                "version": int(row["version"]),
+                "kind": row["kind"],
+                "data": json.loads(row["payload"]),
+                "score": float(row["score"]),
+            }
+            for row in rows
+        ]
+
+    def record_lesson(
+        self,
+        title: str,
+        process: str,
+        material: str,
+        lesson: str,
+        tags: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Atomically persist one validated lesson and refresh the index."""
+        raw = {
+            "id": str(uuid4()),
+            "title": title,
+            "process": process,
+            "material": material,
+            "lesson": lesson,
+            "tags": [] if tags is None else tags,
+            "version": LESSON_VERSION,
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        entry = _validate_lesson(raw, 0)
+        with _LESSON_LOCK:
+            lessons = self._load_lessons()
+            lessons.append(entry)
+            self._write_lessons_atomic(lessons)
+        self.refresh()
+        return {
+            "status": "recorded",
+            "source_file": str(self.lessons_path),
+            "entry_id": entry["id"],
+            "version": entry["version"],
+            "kind": "lesson",
+            "data": entry,
+        }
+
+    def _anti_pattern_rows(self) -> list[tuple[Any, ...]]:
+        profiles = load_antipattern_catalog(self.anti_patterns_path)
+        return [
+            self._row(
+                kind="anti_pattern",
+                process=entry["process"],
+                category="",
+                source_file=self._bundled_source_name(self.anti_patterns_path),
+                entry_id=entry["id"],
+                version=ANTI_PATTERN_VERSION,
+                title=entry["id"].replace("-", " "),
+                data=entry,
+            )
+            for entry in profiles
+        ]
+
+    def _manufacturing_profile_rows(self) -> list[tuple[Any, ...]]:
+        profiles = load_manufacturing_profiles(self.manufacturing_profiles_path)
+        return [
+            self._row(
+                kind="manufacturing_profile",
+                process=entry["process"],
+                category=entry["category"],
+                source_file=self._bundled_source_name(
+                    self.manufacturing_profiles_path
+                ),
+                entry_id=entry["id"],
+                version=entry["version"],
+                title=entry["title"],
+                data=entry,
+            )
+            for entry in profiles
+        ]
+
+    def _lesson_rows(self) -> list[tuple[Any, ...]]:
+        return [
+            self._row(
+                kind="lesson",
+                process=entry["process"],
+                category="",
+                source_file=str(self.lessons_path),
+                entry_id=entry["id"],
+                version=entry["version"],
+                title=entry["title"],
+                data=entry,
+            )
+            for entry in self._load_lessons()
+        ]
+
+    @staticmethod
+    def _row(
+        *,
+        kind: str,
+        process: str,
+        category: str,
+        source_file: str,
+        entry_id: str,
+        version: int,
+        title: str,
+        data: dict[str, Any],
+    ) -> tuple[Any, ...]:
+        serialized = json.dumps(data, ensure_ascii=False, sort_keys=True)
+        searchable = " ".join((title, serialized))
+        return (
+            title,
+            searchable,
+            kind,
+            process,
+            category,
+            source_file,
+            entry_id,
+            version,
+            serialized,
+        )
+
+    @staticmethod
+    def _bundled_source_name(path: Path) -> str:
+        knowledge_root = Path(__file__).resolve().parent
+        try:
+            return str(path.relative_to(knowledge_root.parent))
+        except ValueError:
+            return str(path)
+
+    def _load_lessons(self) -> list[dict[str, Any]]:
+        self._validate_lessons_paths(create_parent=False)
+        if not self.lessons_path.exists():
+            return []
+        try:
+            raw_bytes = self.lessons_path.read_bytes()
+        except OSError as exc:
+            raise EngineeringKnowledgeError(
+                f"Cannot read lessons store {self.lessons_path}: {exc}"
+            ) from exc
+        if len(raw_bytes) > _MAX_LESSONS_BYTES:
+            raise EngineeringKnowledgeError("Lessons store exceeds the 2 MiB safety limit")
+        try:
+            raw = json.loads(raw_bytes)
+        except json.JSONDecodeError as exc:
+            raise EngineeringKnowledgeError(
+                f"Invalid lessons JSON: {self.lessons_path}: {exc}"
+            ) from exc
+        if not isinstance(raw, list):
+            raise EngineeringKnowledgeError("Lessons store must be a JSON array")
+        return [_validate_lesson(entry, index) for index, entry in enumerate(raw)]
+
+    def _write_lessons_atomic(self, lessons: list[dict[str, Any]]) -> None:
+        self._validate_lessons_paths(create_parent=True)
+        encoded = (
+            json.dumps(lessons, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        ).encode("utf-8")
+        if len(encoded) > _MAX_LESSONS_BYTES:
+            raise EngineeringKnowledgeError("Lessons store would exceed the 2 MiB limit")
+        descriptor = -1
+        temporary_path: Path | None = None
+        try:
+            descriptor, temporary_name = tempfile.mkstemp(
+                prefix=".lessons_learned.",
+                suffix=".tmp",
+                dir=self.lessons_path.parent,
+            )
+            temporary_path = Path(temporary_name)
+            if os.name != "nt":
+                os.fchmod(descriptor, 0o600)
+            with os.fdopen(descriptor, "wb") as stream:
+                descriptor = -1
+                stream.write(encoded)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary_path, self.lessons_path)
+            temporary_path = None
+            os.chmod(self.lessons_path, 0o600)
+        except OSError as exc:
+            raise EngineeringKnowledgeError(
+                f"Cannot atomically update lessons store {self.lessons_path}: {exc}"
+            ) from exc
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
+            if temporary_path is not None:
+                with suppress(FileNotFoundError):
+                    temporary_path.unlink()
+
+    def _validate_lessons_paths(self, *, create_parent: bool) -> None:
+        parent = self.lessons_path.parent
+        if parent.is_symlink():
+            raise EngineeringKnowledgeError(
+                f"Lessons directory must not be a symlink: {parent}"
+            )
+        if create_parent:
+            try:
+                parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            except OSError as exc:
+                raise EngineeringKnowledgeError(
+                    f"Cannot create lessons directory {parent}: {exc}"
+                ) from exc
+            if os.name != "nt":
+                os.chmod(parent, 0o700)
+        if parent.exists() and not parent.is_dir():
+            raise EngineeringKnowledgeError(
+                f"Lessons directory is not a directory: {parent}"
+            )
+        if self.lessons_path.is_symlink():
+            raise EngineeringKnowledgeError(
+                f"Lessons store must not be a symlink: {self.lessons_path}"
+            )
+        if self.lessons_path.exists() and not stat.S_ISREG(
+            self.lessons_path.stat().st_mode
+        ):
+            raise EngineeringKnowledgeError(
+                f"Lessons store is not a regular file: {self.lessons_path}"
+            )
+
+
+def search_engineering_knowledge(
+    query: str,
+    process: str | None = None,
+    category: str | None = None,
+    limit: int = 5,
+) -> list[dict[str, Any]]:
+    """Search local anti-patterns, manufacturing profiles, and recorded lessons."""
+    with EngineeringKnowledgeIndex() as index:
+        return index.search(query, process=process, category=category, limit=limit)
+
+
+def record_engineering_lesson(
+    title: str,
+    process: str,
+    material: str,
+    lesson: str,
+    tags: list[str] | None = None,
+) -> dict[str, Any]:
+    """Persist a validated lesson in the user-local engineering knowledge store."""
+    with EngineeringKnowledgeIndex() as index:
+        return index.record_lesson(title, process, material, lesson, tags)

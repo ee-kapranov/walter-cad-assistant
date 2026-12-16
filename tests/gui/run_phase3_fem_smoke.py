@@ -139,6 +139,8 @@ def run_smoke() -> None:
         )
         Gui.updateGui()
 
+        if solved.get("job_status") != "completed":
+            raise AssertionError("FEM solve was not completed by the background worker")
         heatmap = solved["heatmap"]
         png = base64.b64decode(heatmap["data_base64"])
         if not png.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -186,6 +188,7 @@ def run_smoke() -> None:
             raise AssertionError("FEM Undo/Redo did not restore the native analysis")
         report["checks"] = {
             "capabilities": True,
+            "background_worker_completed": True,
             "camera_preserved": True,
             "heatmap_png": True,
             "native_result_metrics": True,

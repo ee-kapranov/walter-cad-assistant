@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 import math
 import re
 import shutil
@@ -230,6 +231,30 @@ def _load_values(params: dict[str, Any], shape: Any) -> list[dict[str, Any]]:
                 f"loads[{index}].reversed must be a boolean",
             )
     return loads
+
+
+def _disjoint_assembly_pairs(
+    sources: list[Any],
+    tie_tolerance: float,
+) -> list[dict[str, Any]]:
+    assembly_shapes = [world_shape_copy(item) for item in sources]
+    disjoint_pairs: list[dict[str, Any]] = []
+    for index, first in enumerate(assembly_shapes):
+        for second_index in range(index + 1, len(assembly_shapes)):
+            second = assembly_shapes[second_index]
+            common_volume = float(first.common(second).Volume)
+            distance = float(first.distToShape(second)[0])
+            if common_volume <= 0.05 and distance > tie_tolerance:
+                disjoint_pairs.append(
+                    {
+                        "first": sources[index].Name,
+                        "second": sources[second_index].Name,
+                        "common_volume": common_volume,
+                        "distance": distance,
+                        "tie_tolerance": tie_tolerance,
+                    }
+                )
+    return disjoint_pairs
 
 
 def _remaining_seconds(deadline: float, stage: str) -> float:
@@ -497,6 +522,32 @@ def _result_metrics(
     }
 
 
+def _relative_delta_percent(coarse: float, fine: float) -> float:
+    denominator = max(abs(coarse), 1.0e-12)
+    return abs(fine - coarse) / denominator * 100.0
+
+
+def _convergence_metrics(
+    coarse: dict[str, Any],
+    fine: dict[str, Any],
+) -> dict[str, Any]:
+    displacement_delta = _relative_delta_percent(
+        float(coarse["max_displacement_mm"]),
+        float(fine["max_displacement_mm"]),
+    )
+    stress_delta = _relative_delta_percent(
+        float(coarse["max_von_mises_mpa"]),
+        float(fine["max_von_mises_mpa"]),
+    )
+    return {
+        "displacement_delta_percent": displacement_delta,
+        "peak_von_mises_delta_percent": stress_delta,
+        "peak_von_mises_stress_delta_percent": stress_delta,
+        "converged": displacement_delta < 5.0 and stress_delta < 5.0,
+        "singularity_warning": displacement_delta < 5.0 and stress_delta > 20.0,
+    }
+
+
 def _capture_heatmap(gui: Any, document: Any, result: Any, mesh: Any) -> dict[str, Any]:
     if gui is None:
         raise WalterRpcError(
@@ -587,13 +638,14 @@ def _restore_visual_state(
     _restore_camera(state["view"], state["camera"])
 
 
-def run_fem_analysis(
+def _run_fem_analysis_once(
     app: Any,
     document: Any,
     state_revision: int,
     params: dict[str, Any],
     *,
     gui: Any | None = None,
+    deadline: float | None = None,
 ) -> dict[str, Any]:
     """Create and run one native, undoable Gmsh/CalculiX analysis."""
     _require_fem_capability()
@@ -770,23 +822,7 @@ def run_fem_analysis(
             data={"preflight": preflight},
         )
     if len(sources) > 1:
-        assembly_shapes = [world_shape_copy(item) for item in sources]
-        disjoint_pairs: list[dict[str, Any]] = []
-        for index, first in enumerate(assembly_shapes):
-            for second_index in range(index + 1, len(assembly_shapes)):
-                second = assembly_shapes[second_index]
-                common_volume = float(first.common(second).Volume)
-                distance = float(first.distToShape(second)[0])
-                if common_volume <= 0.05 and distance > tie_tolerance:
-                    disjoint_pairs.append(
-                        {
-                            "first": sources[index].Name,
-                            "second": sources[second_index].Name,
-                            "common_volume": common_volume,
-                            "distance": distance,
-                            "tie_tolerance": tie_tolerance,
-                        }
-                    )
+        disjoint_pairs = _disjoint_assembly_pairs(sources, tie_tolerance)
         if disjoint_pairs:
             raise WalterRpcError(
                 "DISJOINT_ASSEMBLY_FEM",
@@ -803,7 +839,7 @@ def run_fem_analysis(
 
     import ObjectsFem
 
-    deadline = time.monotonic() + timeout_seconds
+    deadline = deadline or (time.monotonic() + timeout_seconds)
     calculix_directory = Path(tempfile.mkdtemp(prefix="walter-fem-ccx-"))
     visual_state = _snapshot_visual_state(gui, document)
     try:
@@ -906,8 +942,15 @@ def run_fem_analysis(
         )
         heatmap = None
         if capture_heatmap:
-            static_result = result_objects[0]
-            heatmap = _capture_heatmap(gui, document, static_result, mesh)
+            if gui is None:
+                heatmap = {
+                    "captured": False,
+                    "skipped": True,
+                    "reason": "heatmap capture requires a running FreeCAD GUI",
+                }
+            else:
+                static_result = result_objects[0]
+                heatmap = _capture_heatmap(gui, document, static_result, mesh)
         return {
             "doc_name": document.Name,
             "state_revision": state_revision,
@@ -971,3 +1014,161 @@ def run_fem_analysis(
     finally:
         _remove_working_directory(calculix_directory, "solver")
         _restore_visual_state(gui, document, visual_state)
+
+
+def run_fem_analysis(
+    app: Any,
+    document: Any,
+    state_revision: int,
+    params: dict[str, Any],
+    *,
+    gui: Any | None = None,
+) -> dict[str, Any]:
+    """Run one solve or a bounded two-mesh convergence check."""
+    check_convergence = params.get("check_convergence", False)
+    if not isinstance(check_convergence, bool):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "check_convergence must be a boolean",
+        )
+    if not check_convergence:
+        return _run_fem_analysis_once(
+            app,
+            document,
+            state_revision,
+            params,
+            gui=gui,
+        )
+    if params.get("analysis_type", "static") != "static":
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "check_convergence is supported for static analysis only",
+        )
+
+    timeout_seconds = _number(
+        params,
+        "timeout_seconds",
+        DEFAULT_TIMEOUT_SECONDS,
+        minimum=1.0,
+        maximum=55.0,
+    )
+    mesh_size_mm = _number(
+        params,
+        "mesh_size_mm",
+        DEFAULT_MESH_SIZE_MM,
+        minimum=0.0,
+        exclusive_minimum=True,
+    )
+    analysis_name = _name(params, "analysis_name", "FEMAnalysis")
+    deadline = time.monotonic() + timeout_seconds
+    existing_names = {obj.Name for obj in document.Objects}
+    coarse_params = {
+        **params,
+        "check_convergence": False,
+        "capture_heatmap": False,
+        "analysis_name": f"{analysis_name}Coarse",
+    }
+    coarse = _run_fem_analysis_once(
+        app,
+        document,
+        state_revision,
+        coarse_params,
+        gui=gui,
+        deadline=deadline,
+    )
+    coarse_names = {obj.Name for obj in document.Objects} - existing_names
+    for object_name in sorted(coarse_names, reverse=True):
+        if document.getObject(object_name) is not None:
+            document.removeObject(object_name)
+    document.recompute()
+
+    fine_params = {
+        **params,
+        "check_convergence": False,
+        "mesh_size_mm": mesh_size_mm / 1.5,
+    }
+    fine = _run_fem_analysis_once(
+        app,
+        document,
+        state_revision,
+        fine_params,
+        gui=gui,
+        deadline=deadline,
+    )
+    convergence = _convergence_metrics(
+        coarse["results"],
+        fine["results"],
+    )
+    return {
+        **fine,
+        "coarse_mesh": coarse["mesh"],
+        "coarse_results": coarse["results"],
+        "convergence": {
+            **convergence,
+            "coarse_mesh_size_mm": mesh_size_mm,
+            "fine_mesh_size_mm": mesh_size_mm / 1.5,
+        },
+    }
+
+
+def child_main(request_path: str, result_path: str) -> None:
+    """Run one FEM request in an isolated ``freecadcmd`` process."""
+    import FreeCAD as child_app
+
+    request_file = Path(request_path)
+    output_file = Path(result_path)
+    document = None
+    try:
+        request = json.loads(request_file.read_text(encoding="utf-8"))
+        if not isinstance(request, dict):
+            raise ValueError("FEM worker request must be a JSON object")
+        document_path = request.get("document_path")
+        params = request.get("params")
+        state_revision = request.get("state_revision")
+        if not isinstance(document_path, str) or not isinstance(params, dict):
+            raise ValueError("FEM worker request is missing document_path or params")
+        snapshot = Path(document_path).resolve(strict=True)
+        workspace = request_file.resolve(strict=True).parent
+        if snapshot.parent != workspace or snapshot.suffix.lower() != ".fcstd":
+            raise ValueError("FEM worker document must be an FCStd snapshot in its workspace")
+        document = child_app.openDocument(str(snapshot))
+        result = run_fem_analysis(
+            child_app,
+            document,
+            state_revision if isinstance(state_revision, int) else 0,
+            params,
+        )
+        document.recompute()
+        solved_document_path = output_file.with_name("solved.FCStd")
+        document.saveCopy(str(solved_document_path))
+        output_file.write_text(
+            json.dumps(
+                {
+                    **result,
+                    "solved_document_path": str(solved_document_path),
+                },
+                ensure_ascii=False,
+                allow_nan=False,
+            ),
+            encoding="utf-8",
+        )
+    except BaseException as exc:
+        error_code = getattr(exc, "error_code", "SOLVER_FAILED")
+        data = getattr(exc, "data", {}) if isinstance(getattr(exc, "data", {}), dict) else {}
+        output_file.write_text(
+            json.dumps(
+                {
+                    "worker_error": {
+                        "error_code": error_code,
+                        "message": str(exc) or type(exc).__name__,
+                        "data": data,
+                    }
+                },
+                ensure_ascii=False,
+                allow_nan=False,
+            ),
+            encoding="utf-8",
+        )
+    finally:
+        if document is not None:
+            child_app.closeDocument(document.Name)

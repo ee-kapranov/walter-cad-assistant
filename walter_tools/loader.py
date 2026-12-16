@@ -45,10 +45,7 @@ _PROMOTION_BLOCKED_AUDIT_EVENTS = {
     "os.fork",
     "os.forkpty",
     "os.posix_spawn",
-    "os.remove",
-    "os.rename",
     "os.system",
-    "shutil.rmtree",
     "socket.bind",
     "socket.connect",
     "socket.getaddrinfo",
@@ -63,12 +60,62 @@ class UsageToken:
     current_count: int
 
 
+def _promotion_audit_path(raw_path: Any, dir_fd: int | None = None) -> str:
+    if isinstance(raw_path, int):
+        try:
+            return os.readlink(f"/proc/self/fd/{raw_path}")
+        except OSError:
+            return f"<fd:{raw_path}>"
+
+    path = os.fspath(raw_path)
+    if dir_fd is None:
+        return path
+    try:
+        directory = os.readlink(f"/proc/self/fd/{dir_fd}")
+    except OSError:
+        return path
+    return os.path.join(directory, path)
+
+
 def _promotion_audit_event(event: str, args: tuple[Any, ...]) -> None:
     """Reject host process and network escapes during candidate verification."""
+    sandbox_root = os.environ.get("WALTER_PROMOTION_SANDBOX_DIR")
+    if event in {"os.remove", "shutil.rmtree"} and args:
+        dir_fd = args[1] if len(args) > 1 and isinstance(args[1], int) else None
+        path = _promotion_audit_path(args[0], dir_fd)
+        is_sandbox_path = bool(
+            sandbox_root
+            and os.path.abspath(path).startswith(
+                os.path.abspath(sandbox_root) + os.sep
+            )
+        )
+        if is_sandbox_path:
+            return
+        message = f"Promotion verifier blocked deletion outside sandbox: {path}"
+        print(message, file=sys.stderr, flush=True)
+        raise PermissionError(message)
+    if event == "os.rename" and len(args) >= 2:
+        source_dir_fd = args[2] if len(args) > 2 and isinstance(args[2], int) else None
+        target_dir_fd = args[3] if len(args) > 3 and isinstance(args[3], int) else None
+        source = _promotion_audit_path(args[0], source_dir_fd)
+        target = _promotion_audit_path(args[1], target_dir_fd)
+        sandbox_prefix = (
+            os.path.abspath(sandbox_root) + os.sep if sandbox_root else None
+        )
+        if sandbox_prefix and all(
+            os.path.abspath(path).startswith(sandbox_prefix)
+            for path in (source, target)
+        ):
+            return
+        message = f"Promotion verifier blocked rename outside sandbox: {source} -> {target}"
+        print(message, file=sys.stderr, flush=True)
+        raise PermissionError(message)
     if event in _PROMOTION_BLOCKED_AUDIT_EVENTS or event.startswith(
         ("socket.connect", "socket.bind", "os.kill", "os.system")
     ):
-        raise PermissionError(f"Promotion verifier blocked audit event {event!r}")
+        message = f"Promotion verifier blocked audit event {event!r}"
+        print(message, file=sys.stderr, flush=True)
+        raise PermissionError(message)
     if event == "open" and args:
         mode = args[1] if len(args) > 1 else None
         flags = args[2] if len(args) > 2 else 0
@@ -76,17 +123,21 @@ def _promotion_audit_event(event: str, args: tuple[Any, ...]) -> None:
         write_flags = isinstance(flags, int) and bool(
             flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND)
         )
-        path = os.fspath(args[0]) if isinstance(args[0], (str, os.PathLike)) else ""
-        sandbox_root = os.environ.get("WALTER_PROMOTION_SANDBOX_DIR")
+        path = (
+            _promotion_audit_path(args[0])
+            if isinstance(args[0], (str, os.PathLike, int))
+            else ""
+        )
         allowed_write_roots = (sandbox_root,) if sandbox_root else ()
-        if (write_mode or write_flags) and not any(
+        is_sandbox_write = any(
             os.path.abspath(path).startswith(os.path.abspath(root) + os.sep)
             for root in allowed_write_roots
             if root
-        ):
-            raise PermissionError(
-                f"Promotion verifier blocked write outside user/temp roots: {path}"
-            )
+        )
+        if (write_mode or write_flags) and path != os.devnull and not is_sandbox_write:
+            message = f"Promotion verifier blocked write outside user/temp roots: {path}"
+            print(message, file=sys.stderr, flush=True)
+            raise PermissionError(message)
 
 
 def install_promotion_audit_hook() -> None:
@@ -683,8 +734,10 @@ class ToolLoader:
         ]
         python_code = (
             "import json,os,sys; "
+            "import tempfile; "
             f"sys.path[:0]={dependency_paths!r}; "
             f"os.environ['WALTER_PROMOTION_TEST_TOOL_ID']={tool_id!r}; "
+            "tempfile.tempdir=os.environ['WALTER_PROMOTION_SANDBOX_DIR']; "
             "from walter_tools.loader import install_promotion_audit_hook; "
             "install_promotion_audit_hook(); "
             "import pytest,FreeCAD; "
@@ -697,11 +750,13 @@ class ToolLoader:
         configured = os.environ.get("WALTER_FREECAD_VERIFIER")
         if configured:
             command = shlex.split(configured)
+            if command and Path(command[0]).suffix.lower() == ".appimage":
+                command.insert(1, "--appimage-extract-and-run")
             return [*command, "-c", python_code] if command else None
         for key in ("FREECAD_APPIMAGE", "APPIMAGE"):
             appimage = os.environ.get(key)
             if appimage and Path(appimage).is_file():
-                return [appimage, "-c", python_code]
+                return [appimage, "--appimage-extract-and-run", "-c", python_code]
         for executable in ("freecadcmd", "FreeCADCmd"):
             resolved = shutil.which(executable)
             if resolved:

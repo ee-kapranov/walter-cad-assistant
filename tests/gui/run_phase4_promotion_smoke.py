@@ -193,6 +193,8 @@ def run_smoke() -> None:
     except BaseException as exc:
         exit_code = 1
         report["error"] = f"{type(exc).__name__}: {exc}"
+        if hasattr(exc, "data"):
+            report["error_data"] = dict(exc.data)
         report["traceback"] = __import__("traceback").format_exc()
     finally:
         if client is not None:

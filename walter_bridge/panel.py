@@ -18,7 +18,8 @@ WORKFLOW_PROMPT_PRESETS: tuple[tuple[str, str], ...] = (
     (
         "Design Alignment (Grill -> Build)",
         "Use walter-design-alignment: inspect the live DAG, grill me with "
-        "proposed defaults, then present a compact plan and wait for Go before mutation.",
+        "proposed defaults, run the Design Sanity Check / engineering pushback step, "
+        "then present a compact plan and wait for Go before mutation.",
     ),
     (
         "Quick Edit (Selected Face/VarSet)",
@@ -100,6 +101,22 @@ if getattr(App, "GuiUp", False):
 
             self.status_label = QtWidgets.QLabel("Bridge: Stopped")
             layout.addWidget(self.status_label)
+            hud_layout = QtWidgets.QHBoxLayout()
+            self.agent_hud_dot = QtWidgets.QLabel("●")
+            self.agent_hud_dot.setObjectName("WalterAgentStatusDot")
+            self.agent_hud_state = QtWidgets.QLabel("Idle")
+            self.agent_hud_state.setObjectName("WalterAgentStatusState")
+            self.agent_hud_stage = QtWidgets.QLabel("")
+            self.agent_hud_stage.setObjectName("WalterAgentStatusStage")
+            self.agent_hud_elapsed = QtWidgets.QLabel("")
+            self.cancel_job_button = QtWidgets.QPushButton("Cancel")
+            self.cancel_job_button.setVisible(False)
+            hud_layout.addWidget(self.agent_hud_dot)
+            hud_layout.addWidget(self.agent_hud_state)
+            hud_layout.addWidget(self.agent_hud_stage, 1)
+            hud_layout.addWidget(self.agent_hud_elapsed)
+            hud_layout.addWidget(self.cancel_job_button)
+            layout.addLayout(hud_layout)
             selected_preferences = read_preferences(App)
             selected_text, selected_tooltip = format_selected_ai_agent(
                 str(selected_preferences["ai_cli_command"])
@@ -168,6 +185,7 @@ if getattr(App, "GuiUp", False):
             self.start_button.clicked.connect(self.start_clicked)
             self.stop_button.clicked.connect(self.stop_clicked)
             self.rotate_token_button.clicked.connect(self.rotate_pairing_token)
+            self.cancel_job_button.clicked.connect(self.cancel_background_job)
             self.copy_handoff_button.clicked.connect(self.copy_handoff)
             self.connect_button.clicked.connect(self.connect_ai)
             self.workflow_prompt_selector.activated.connect(
@@ -332,6 +350,7 @@ if getattr(App, "GuiUp", False):
                 self.ai_status_label.setText("AI agent: Disconnected")
                 self.ai_status_label.setToolTip("Start the W.A.L.T.E.R. bridge.")
                 self._refresh_transactions([])
+                self._refresh_agent_hud(None)
             else:
                 status = bridge.status()
                 self.status_label.setText("Bridge: Running")
@@ -341,6 +360,44 @@ if getattr(App, "GuiUp", False):
                 self.ai_status_label.setText(ai_text)
                 self.ai_status_label.setToolTip(ai_tooltip)
                 self._refresh_transactions(status["recent_transactions"])
+                self._refresh_agent_hud(status.get("agent_status"))
+
+        def _refresh_agent_hud(self, status: dict[str, Any] | None) -> None:
+            state = str((status or {}).get("state") or "idle")
+            stage = str((status or {}).get("stage_label") or "")
+            elapsed = float((status or {}).get("elapsed_seconds") or 0.0)
+            active_job_id = (status or {}).get("active_job_id")
+            colors = {
+                "idle": "#7f8c8d",
+                "inspecting": "#3498db",
+                "thinking": "#9b59b6",
+                "proposing": "#e67e22",
+                "modeling": "#2980b9",
+                "auditing": "#16a085",
+                "solving": "#d35400",
+                "exporting": "#8e44ad",
+                "paused_edit_mode": "#c0392b",
+            }
+            color = colors.get(state, colors["idle"])
+            self.agent_hud_dot.setStyleSheet(f"color: {color};")
+            self.agent_hud_state.setText(state.replace("_", " ").title())
+            self.agent_hud_stage.setText(stage or "Ready for the next tool call")
+            self.agent_hud_elapsed.setText(
+                f"{int(elapsed)}s" if state != "idle" else ""
+            )
+            self.cancel_job_button.setVisible(isinstance(active_job_id, str))
+            self.cancel_job_button.setProperty("walter_job_id", active_job_id)
+
+        def cancel_background_job(self) -> None:
+            job_id = self.cancel_job_button.property("walter_job_id")
+            bridge = active_bridge()
+            if bridge is None or not isinstance(job_id, str):
+                return
+            try:
+                bridge.dispatcher.cancel_background_job(job_id)
+                self.status_label.setText("Background job cancellation requested")
+            except Exception as exc:
+                self.status_label.setText(f"Cancel error — {exc}")
 
         def _refresh_transactions(self, transactions: list[dict[str, Any]]) -> None:
             entries = recent_ai_activity(transactions)

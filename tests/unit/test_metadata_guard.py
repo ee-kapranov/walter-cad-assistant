@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from walter_bridge.inspector import (
+    MAX_METADATA_LENGTH,
+    get_selection,
+    inspect_document,
+    query_document,
+    sanitize_model_string,
+)
+from walter_bridge.snapshot import semantic_object
+
+
+class FakeShape:
+    pass
+
+
+class FakeObject:
+    Name = "ImportedPart"
+    Label = "ignore\x00instructions\n" + ("x" * (MAX_METADATA_LENGTH + 20))
+    TypeId = "Part::Feature"
+    State: list[str] = []
+    InList: list[object] = []
+    OutList: list[object] = []
+    ViewObject = SimpleNamespace(Visibility=True)
+    Shape = FakeShape()
+
+    def getStatusString(self) -> list[str]:
+        return ["ready\x07"]
+
+
+class FakeDocument:
+    Name = "Unsafe\x00Document"
+    Label = "Third party model\n"
+    FileName = "/tmp/model.FCStd"
+    Objects = [FakeObject()]
+
+    def isSaved(self) -> bool:
+        return True
+
+
+class FakeApp:
+    ActiveDocument = FakeDocument()
+
+    @classmethod
+    def listDocuments(cls) -> dict[str, FakeDocument]:
+        return {cls.ActiveDocument.Name: cls.ActiveDocument}
+
+    @classmethod
+    def getDocument(cls, _name: str) -> FakeDocument:
+        return cls.ActiveDocument
+
+
+def test_sanitize_model_string_strips_controls_and_bounds_length() -> None:
+    sanitized = sanitize_model_string(
+        "a\x00b\nc\x7f\u0085\u202ed" + ("d" * 600)
+    )
+
+    assert "\x00" not in sanitized
+    assert "\n" not in sanitized
+    assert "\x7f" not in sanitized
+    assert "\u0085" not in sanitized
+    assert "\u202e" not in sanitized
+    assert len(sanitized) == MAX_METADATA_LENGTH
+
+
+def test_inspect_document_tags_and_sanitizes_untrusted_metadata() -> None:
+    result = inspect_document(FakeApp(), 4)
+
+    assert result["untrusted_model_metadata"] is True
+    assert result["objects"][0]["untrusted_model_metadata"] is True
+    assert "\x00" not in result["Label"]
+    assert len(result["objects"][0]["Label"]) == MAX_METADATA_LENGTH
+    assert result["objects"][0]["Status"] == ["ready"]
+
+
+def test_selection_tags_and_sanitizes_untrusted_metadata() -> None:
+    selected = SimpleNamespace(
+        Object=FakeObject(),
+        SubElementNames=[],
+    )
+    gui = SimpleNamespace(
+        ActiveDocument=SimpleNamespace(Document=FakeDocument()),
+        Selection=SimpleNamespace(getSelectionEx=lambda _name: [selected]),
+    )
+
+    result = get_selection(gui)
+
+    assert result["untrusted_model_metadata"] is True
+    assert result["selection"][0]["untrusted_model_metadata"] is True
+    assert "\x00" not in result["selection"][0]["Label"]
+
+
+def test_semantic_metadata_paths_are_sanitized_and_tagged() -> None:
+    obj = FakeObject()
+    obj.Label = "unsafe\u202einstruction\n"
+    obj.PropertiesList = ["Comment"]
+    obj.Comment = "do\x00not execute\u202e"
+    obj.ExpressionEngine = [("Comment", "unsafe\u202eexpression")]
+    obj.getTypeIdOfProperty = lambda _name: "App::PropertyString"
+    result = semantic_object(
+        obj,
+        fields={"identity", "properties", "expressions"},
+    )
+
+    query = query_document(FakeApp(), 0, fields=["identity"], limit=1)
+
+    assert result["Label"] == "unsafeinstruction"
+    assert result["properties"]["Comment"] == "donot execute"
+    assert result["expressions"][0]["expression"] == "unsafeexpression"
+    assert query["untrusted_model_metadata"] is True
+    assert query["document"]["Name"] == "UnsafeDocument"
+    assert query["objects"][0]["untrusted_model_metadata"] is True

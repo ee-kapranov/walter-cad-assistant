@@ -201,3 +201,65 @@ def test_native_techdraw_page_is_linked_and_one_step_undoable(
     assert all(document.getObject(name) is not None for name in source_object_names)
     assert document.getObject(drawing["page"]["Name"]) is None
     assert document.Box.Shape.BoundBox.XLength == pytest.approx(20.0)
+
+
+def test_native_techdraw_metadata_and_layout_are_export_ready(
+    documentation_session: tuple[BridgeDispatcher, Any],
+    tmp_path: Path,
+) -> None:
+    bridge, document = documentation_session
+    created = _create_box(bridge)
+    parameters = bridge.execute(
+        "create_varset",
+        {
+            "expected_revision": int(created["state_revision"]),
+            "parameters": [
+                {"name": "PartName", "type": "string", "value": "Machined Bracket"},
+                {"name": "Material", "type": "string", "value": "Al 6061"},
+                {"name": "Revision", "type": "string", "value": "A"},
+                {"name": "HoleDiameter", "type": "length", "value": 4},
+            ],
+        },
+    )
+
+    drawing = bridge.execute(
+        "create_techdraw_page",
+        {
+            "expected_revision": int(parameters["state_revision"]),
+            "object_names": ["Box"],
+            "scale": 0.5,
+            "hole_callouts": [
+                {
+                    "object_name": "Box",
+                    "diameter_mm": document.Parameters.HoleDiameter.Value,
+                    "type": "through",
+                }
+            ],
+        },
+    )
+
+    assert drawing["hidden_lines"] == "HardHidden"
+    assert drawing["title_block"] == {
+        "part_name": "Machined Bracket",
+        "material": "Al 6061",
+        "scale": "1:2",
+        "revision": "A",
+    }
+    assert drawing["hole_callouts"][0]["diameter_mm"] == pytest.approx(4.0)
+    assert drawing["layout"]["valid"] is True
+    assert document.getObject(drawing["page"]["Name"]).Scale == pytest.approx(
+        drawing["scale"]
+    )
+
+    output = tmp_path / "bracket.pdf"
+    with pytest.raises(WalterRpcError) as exc_info:
+        bridge.execute(
+            "export_techdraw_pdf",
+            {
+                "output_path": str(output),
+                "overwrite": True,
+                "page_name": drawing["page"]["Name"],
+            },
+        )
+    assert exc_info.value.error_code == "WORKBENCH_UNAVAILABLE"
+    assert not output.exists()

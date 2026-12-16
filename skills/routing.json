@@ -2,7 +2,7 @@
   "version": 1,
   "skills": {
     "walter-design-alignment": {
-      "description": "Align ambiguous or multi-step FreeCAD work before mutation by grounding in the live DAG, asking targeted engineering questions, requiring a compact change-plan sign-off, and maintaining token-efficient handoffs.",
+      "description": "Align ambiguous or multi-step FreeCAD work before mutation by grounding in the live DAG, asking targeted engineering questions, applying engineering pushback, requiring a compact change-plan sign-off, and maintaining token-efficient handoffs.",
       "triggers": [
         "design alignment",
         "grill me",
@@ -10,11 +10,16 @@
         "engineering alignment",
         "clarify manufacturing process",
         "clarify parametric intent",
-        "context handoff"
+        "context handoff",
+        "engineering pushback",
+        "design sanity check",
+        "anti-sycophancy"
       ],
       "owns": [
         "pre-mutation design alignment",
         "engineering question gate",
+        "engineering pushback gate",
+        "anti-pattern preflight",
         "CAD change-plan sign-off",
         "token-efficient handoffs"
       ]
@@ -275,6 +280,12 @@
     },
     {
       "prompt": "Create a context handoff with the document revision, milestone, and next goal.",
+      "expected": [
+        "walter-design-alignment"
+      ]
+    },
+    {
+      "prompt": "Run an engineering pushback and design sanity check for anti-sycophancy.",
       "expected": [
         "walter-design-alignment"
       ]

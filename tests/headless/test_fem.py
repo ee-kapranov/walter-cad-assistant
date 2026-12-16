@@ -75,6 +75,7 @@ def test_static_cantilever_matches_euler_bernoulli_and_undoes_atomically(
             "density_kg_m3": 7_850.0,
             "yield_strength_mpa": 250.0,
             "mesh_size_mm": 5.0,
+            "check_convergence": True,
             "timeout_seconds": 45.0,
             "analysis_name": "StaticFEM",
         },
@@ -93,7 +94,12 @@ def test_static_cantilever_matches_euler_bernoulli_and_undoes_atomically(
     assert solved["results"]["safety_factor"] == pytest.approx(250.0 / stress)
     assert solved["mesh"]["node_count"] > 100
     assert solved["mesh"]["volume_count"] > 50
+    assert solved["convergence"]["coarse_mesh_size_mm"] == 5.0
+    assert solved["convergence"]["fine_mesh_size_mm"] == pytest.approx(5.0 / 1.5)
+    assert solved["convergence"]["displacement_delta_percent"] >= 0.0
+    assert solved["convergence"]["peak_von_mises_delta_percent"] >= 0.0
     assert document.getObject("StaticFEM") is not None
+    assert document.getObject("StaticFEMCoarse") is None
 
     object_names_before_undo = {obj.Name for obj in document.Objects}
     document.undo()
@@ -161,3 +167,47 @@ def test_pressure_load_creates_native_constraint_and_solves(bridge, document) ->
     assert constraint.TypeId == "Fem::ConstraintPressure"
     assert solved["results"]["max_displacement_mm"] > 0
     assert solved["results"]["max_von_mises_mpa"] > 0
+
+
+def test_disjoint_multi_body_fem_aborts_before_solver(bridge, document) -> None:
+    first = _create_beam(bridge)
+    bridge.execute(
+        "create_box",
+        {
+            "expected_revision": first["state_revision"],
+            "body_name": "SecondBody",
+            "object_name": "SecondBeam",
+            "length": 10.0,
+            "width": 10.0,
+            "height": 10.0,
+        },
+    )
+    document.SecondBeam.Placement.Base.x = 120.0
+    document.recompute()
+    revision = bridge.revisions.revision(document)
+
+    with pytest.raises(Exception) as exc_info:
+        bridge.execute(
+            "run_fem_analysis",
+            {
+                "expected_revision": revision,
+                "object_names": ["Beam", "SecondBeam"],
+                "object_name": "Beam",
+                "fixed_sub_elements": ["Face1"],
+                "loads": [
+                    {
+                        "type": "force",
+                        "references": ["Face2"],
+                        "force_n": 100.0,
+                        "direction_sub_element": "Edge1",
+                    }
+                ],
+                "tie_tolerance": 0.05,
+                "mesh_size_mm": 5.0,
+                "analysis_name": "DisjointFEM",
+            },
+        )
+
+    assert exc_info.value.error_code == "DISJOINT_ASSEMBLY_FEM"
+    assert exc_info.value.data["disjoint_pairs"][0]["distance"] > 0.05
+    assert document.getObject("DisjointFEM") is None

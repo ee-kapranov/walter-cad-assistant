@@ -24,10 +24,11 @@ dev = [
 walter-mcp = "walter_mcp.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["walter_bridge*", "walter_mcp*", "walter_tools*"]
+include = ["knowledge*", "walter_bridge*", "walter_mcp*", "walter_tools*"]
 
 [tool.setuptools.package-data]
 walter_bridge = ["*.xml", "*.ui", "*.png", "skills/**/*", "docs/**/*"]
+knowledge = ["*.json"]
 
 [tool.pytest.ini_options]
 addopts = "-ra"
