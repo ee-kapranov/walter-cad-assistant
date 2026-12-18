@@ -60,6 +60,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0054](0054-techdraw-layout-guard-and-dressup-rebase.md) | TechDraw Layout Guard and Clean Dress-Up Rebase | Accepted | 2026-12-16 | `walter_bridge`, `walter_mcp`, `tests`, `scripts`, `docs` |
 | [ADR-0055](0055-assembly-solver-and-fem-convergence-guard.md) | Assembly Solver and FEM Convergence Guard | Accepted | 2026-12-16 | `walter_bridge`, `walter_mcp`, `tests`, `scripts`, `docs` |
 | [ADR-0056](0056-local-engineering-knowledge-fts5-rag.md) | Local Engineering Knowledge and SQLite FTS5 Retrieval | Accepted | 2026-12-16 | `knowledge`, `walter_mcp`, `skills`, `tests`, `docs` |
+| [ADR-0060](0060-semantic-edit-mode-guard.md) | Semantic Modal Edit-Mode Guard | Accepted | 2026-12-18 | `walter_bridge`, `tests`, `docs` |
 
 ## Quick Rules
 

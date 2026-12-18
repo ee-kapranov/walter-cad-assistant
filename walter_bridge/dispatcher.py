@@ -46,6 +46,7 @@ from walter_bridge.fem import (
 from walter_bridge.inspector import (
     get_selection,
     inspect_document,
+    is_edit_mode_active,
     query_document,
     query_sub_elements,
     resolve_document,
@@ -597,17 +598,15 @@ class BridgeDispatcher:
 
     def _start_background_fem(self, call: QueuedCall) -> Any:
         document = resolve_document(self.app, call.params.get("doc_name"))
-        if self.gui is not None:
-            active_gui_document = self._gui_document(document.Name)
-            if active_gui_document is not None and active_gui_document.getInEdit() is not None:
-                self.agent_status.set(
-                    "paused_edit_mode",
-                    "Waiting for FreeCAD edit mode to close",
-                )
-                raise WalterRpcError(
-                    "BUSY_IN_EDIT_MODE",
-                    "FreeCAD has an active Task Panel or Sketch edit mode",
-                )
+        if is_edit_mode_active(self.app, document, self.gui):
+            self.agent_status.set(
+                "paused_edit_mode",
+                "Waiting for FreeCAD edit mode to close",
+            )
+            raise WalterRpcError(
+                "BUSY_IN_EDIT_MODE",
+                "FreeCAD has an active Task Panel or Sketch edit mode",
+            )
         self.revisions.check(document, call.params.get("expected_revision"))
         timeout = float(call.params.get("timeout_seconds", 45.0))
         workspace = Path(tempfile.mkdtemp(prefix="walter-fem-job-"))
@@ -736,11 +735,7 @@ class BridgeDispatcher:
                 **result,
                 "state_revision": self.revisions.revision(document),
             }
-        active_gui_document = self._gui_document(document.Name)
-        if (
-            active_gui_document is not None
-            and active_gui_document.getInEdit() is not None
-        ):
+        if is_edit_mode_active(self.app, document, self.gui):
             raise WalterRpcError(
                 "BUSY_IN_EDIT_MODE",
                 "FreeCAD has an active Task Panel or Sketch edit mode",
@@ -954,16 +949,12 @@ class BridgeDispatcher:
 
     def _execute_write(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         document = resolve_document(self.app, params.get("doc_name"))
-        if self.gui is not None:
-            active_gui_document = self._gui_document(document.Name)
-            if active_gui_document is not None:
-                editor = active_gui_document.getInEdit()
-                if editor is not None:
-                    raise WalterRpcError(
-                        "BUSY_IN_EDIT_MODE",
-                        "FreeCAD has an active Task Panel or Sketch edit mode",
-                        data={"state_revision": self.revisions.revision(document)},
-                    )
+        if is_edit_mode_active(self.app, document, self.gui):
+            raise WalterRpcError(
+                "BUSY_IN_EDIT_MODE",
+                "FreeCAD has an active Task Panel or Sketch edit mode",
+                data={"state_revision": self.revisions.revision(document)},
+            )
         self.revisions.check(document, params.get("expected_revision"))
         action = {
             "attach_reference_image": "Attach calibrated reference image",
@@ -1149,26 +1140,19 @@ class BridgeDispatcher:
     ) -> dict[str, Any]:
         if method not in _LIFECYCLE_METHODS:
             raise AssertionError(f"Unhandled lifecycle method {method}")
-        if self.gui is not None:
-            active_document = self.app.ActiveDocument
-            active_gui_document = self._gui_document(
-                active_document.Name if active_document is not None else None
+        active_document = self.app.ActiveDocument
+        if active_document is not None and is_edit_mode_active(
+            self.app,
+            active_document,
+            self.gui,
+        ):
+            raise WalterRpcError(
+                "BUSY_IN_EDIT_MODE",
+                "FreeCAD has an active Task Panel or Sketch edit mode",
+                data={
+                    "state_revision": self.revisions.revision(active_document),
+                },
             )
-            if active_gui_document is not None:
-                editor = active_gui_document.getInEdit()
-                if editor is not None:
-                    current_document = self.app.ActiveDocument
-                    raise WalterRpcError(
-                        "BUSY_IN_EDIT_MODE",
-                        "FreeCAD has an active Task Panel or Sketch edit mode",
-                        data={
-                            "state_revision": (
-                                self.revisions.revision(current_document)
-                                if current_document is not None
-                                else 0
-                            )
-                        },
-                    )
         with capture_console(self.app) as console:
             result = (
                 open_document(self.app, params, self.revisions.revision)

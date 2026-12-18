@@ -128,6 +128,38 @@ def verify_busy_edit_mode(
     return current_revision(client, document.Name)
 
 
+def verify_passive_assembly_edit_mode(
+    client: WalterClient,
+    document: Any,
+    object_name: str,
+) -> int:
+    assembly = document.addObject("Assembly::AssemblyObject", "PassiveAssembly")
+    document.recompute()
+    Gui.ActiveDocument.setEdit(assembly.Name)
+    try:
+        inspection, _elapsed = rpc(
+            client,
+            "inspect_document",
+            {"doc_name": document.Name},
+        )
+        if inspection["in_edit_mode"]:
+            raise AssertionError("Passive Assembly edit mode was reported as modal")
+        revision = int(inspection["state_revision"])
+        rpc(
+            client,
+            "resize_box",
+            {
+                "doc_name": document.Name,
+                "expected_revision": revision,
+                "object_name": object_name,
+                "length": 88.0,
+            },
+        )
+    finally:
+        Gui.ActiveDocument.resetEdit()
+    return current_revision(client, document.Name)
+
+
 def create_cylinder_and_select_face(document: Any) -> tuple[str, float]:
     cylinder = document.Body.newObject("PartDesign::AdditiveCylinder", "SelectionCylinder")
     cylinder.Radius = 5.0
@@ -222,6 +254,9 @@ def run_smoke() -> None:
             "count": 50,
             "max_latency_ms": round(max(latencies) * 1000, 2),
         }
+
+        revision = verify_passive_assembly_edit_mode(client, document, "Box")
+        report["checks"]["passive_assembly_edit_mode"] = True
 
         revision = verify_busy_edit_mode(client, document, "Box")
         report["checks"]["busy_in_edit_mode"] = True

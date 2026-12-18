@@ -98,7 +98,7 @@ Violating any invariant below is considered a critical bug:
 
 - **Co-Editing & Optimistic Locking**: Assume the human engineer edits sketches, parameters, or features between AI turns. Maintain a monotonic `state_revision` via `DocumentObserver`. Write tools accept `expected_revision`; on mismatch, return a structured conflict error rather than silently overwriting human work.
 
-- **Modal Dialog Protection**: Before executing any mutation, check `Gui.ActiveDocument.getInEdit()`. If the engineer currently has a Sketch or Task Panel open, abort immediately with structured error code `BUSY_IN_EDIT_MODE`. Never force-close a human's active dialog.
+- **Modal Dialog Protection**: Before executing any mutation, use the shared semantic guard while `FreeCAD.GuiUp` is true. Any `Gui.Control.activeDialog()` or active Sketcher editor blocks with `BUSY_IN_EDIT_MODE`; a passive `AssemblyGui::ViewProviderAssembly` edit without a Task Dialog does not. Never force-close a human's active dialog.
 
 - **Native-First Modeling (No Dumb Solids)**: Primary design geometry MUST be built using native parametric workbenches (`PartDesign::Body`, `Sketcher::SketchObject`, `App::VarSet`, `Assembly`, `SheetMetal`). Do NOT use `Part.show(shape)` or raw build123d / CadQuery B-Rep dumps for primary design features.
 

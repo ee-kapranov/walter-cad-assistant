@@ -10,8 +10,8 @@
   "counts": {
     "mcp_tools": 72,
     "reusable_tools": 8,
-    "adrs": 56,
-    "unit_tests": 386,
+    "adrs": 57,
+    "unit_tests": 286,
     "headless_tests": 52,
     "gui_scripts": 13,
     "e2e_scripts": 4
@@ -2002,13 +2002,25 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0060",
+      "href": "adr/0060-semantic-edit-mode-guard.md",
+      "title": "Semantic Modal Edit-Mode Guard",
+      "status": "Accepted",
+      "date": "2026-12-18",
+      "affected_modules": [
+        "walter_bridge",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 386,
-    "unit_test_functions": 282,
+    "unit_tests": 286,
+    "unit_test_functions": 286,
     "unit_test_files": 29,
     "headless_tests": 52,
     "headless_test_files": 12,

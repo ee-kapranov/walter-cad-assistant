@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Event, Thread, get_ident
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -136,8 +137,9 @@ class FakeDocument:
 
 
 class FakeGui:
-    def __init__(self, editor: Any = None) -> None:
+    def __init__(self, editor: Any = None, active_dialog: Any = False) -> None:
         self.ActiveDocument = FakeGuiDocument(editor)
+        self.Control = SimpleNamespace(activeDialog=lambda: active_dialog)
         self.update_count = 0
 
     def updateGui(self) -> None:
@@ -436,7 +438,9 @@ def test_open_document_rejects_active_edit_mode(tmp_path: Path) -> None:
     file_path = tmp_path / "opened.FCStd"
     file_path.write_bytes(b"FCStd test")
     gui = FakeGui(editor=object())
-    bridge = BridgeDispatcher(FakeApp(document), gui)
+    app = FakeApp(document)
+    app.GuiUp = True
+    bridge = BridgeDispatcher(app, gui)
     bridge.revisions.attach(bridge.app)
 
     with pytest.raises(WalterRpcError, match="edit mode") as exc_info:
@@ -579,8 +583,42 @@ def test_query_document_rejects_unbounded_or_unsupported_requests(
 
 def test_busy_editor_prevents_transaction() -> None:
     document = FakeDocument()
-    bridge = BridgeDispatcher(FakeApp(document), FakeGui(editor="Sketch001"))
+    app = FakeApp(document)
+    app.GuiUp = True
+    bridge = BridgeDispatcher(app, FakeGui(editor="Sketch001"))
     bridge.revisions.attach(bridge.app)
+
+    with pytest.raises(WalterRpcError) as exc_info:
+        bridge.execute("create_box", {"expected_revision": 0})
+
+    assert exc_info.value.error_code == "BUSY_IN_EDIT_MODE"
+    assert document.open_count == 0
+
+
+def test_passive_assembly_editor_allows_transaction() -> None:
+    document = FakeDocument()
+    app = FakeApp(document)
+    app.GuiUp = True
+    assembly_editor = SimpleNamespace(TypeId="AssemblyGui::ViewProviderAssembly")
+    bridge = BridgeDispatcher(app, FakeGui(editor=assembly_editor))
+    bridge.revisions.attach(app)
+
+    result = bridge.execute("create_box", {"expected_revision": 0})
+
+    assert result["object"]["Name"] == "Box"
+    assert document.open_count == 1
+
+
+def test_assembly_task_dialog_prevents_transaction() -> None:
+    document = FakeDocument()
+    app = FakeApp(document)
+    app.GuiUp = True
+    assembly_editor = SimpleNamespace(TypeId="AssemblyGui::ViewProviderAssembly")
+    bridge = BridgeDispatcher(
+        app,
+        FakeGui(editor=assembly_editor, active_dialog=object()),
+    )
+    bridge.revisions.attach(app)
 
     with pytest.raises(WalterRpcError) as exc_info:
         bridge.execute("create_box", {"expected_revision": 0})

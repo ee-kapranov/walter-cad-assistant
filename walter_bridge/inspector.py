@@ -152,6 +152,52 @@ def parameter_sets(
     return result
 
 
+def _is_assembly_editor(editor: Any) -> bool:
+    if str(getattr(editor, "TypeId", "")) == "AssemblyGui::ViewProviderAssembly":
+        return True
+    edited_object = getattr(editor, "Object", None)
+    is_derived_from = getattr(edited_object, "isDerivedFrom", None)
+    return bool(
+        callable(is_derived_from)
+        and is_derived_from("Assembly::AssemblyObject")
+    )
+
+
+def is_edit_mode_active(
+    app: Any,
+    document: Any,
+    gui: Any | None = None,
+) -> bool:
+    """Return whether a GUI modal edit state must block a bridge mutation."""
+    if not bool(getattr(app, "GuiUp", False)):
+        return False
+    if gui is None:
+        try:
+            import FreeCADGui as gui
+        except ImportError as exc:
+            raise WalterRpcError(
+                "GUI_UNAVAILABLE",
+                "FreeCAD reported GUI mode but FreeCADGui could not be imported",
+            ) from exc
+    control = getattr(gui, "Control", None)
+    active_dialog = getattr(control, "activeDialog", None)
+    if callable(active_dialog):
+        dialog = active_dialog()
+        if dialog is not None and dialog is not False:
+            return True
+    gui_document = (
+        getattr(gui, "getDocument", lambda _name: None)(document.Name)
+        or getattr(gui, "ActiveDocument", None)
+    )
+    if gui_document is None:
+        return False
+    get_in_edit = getattr(gui_document, "getInEdit", None)
+    if not callable(get_in_edit):
+        return False
+    editor = get_in_edit()
+    return editor is not None and not _is_assembly_editor(editor)
+
+
 def inspect_document(
     app: Any,
     state_revision: int,
@@ -196,6 +242,7 @@ def inspect_document(
         objects.append(summary)
     bodies = [obj for obj in document.Objects if obj.TypeId == "PartDesign::Body"]
     return {
+        "in_edit_mode": is_edit_mode_active(app, document),
         "Name": sanitize_model_string(document.Name),
         "Label": sanitize_model_string(document.Label),
         "FileName": sanitize_model_string(document.FileName or ""),

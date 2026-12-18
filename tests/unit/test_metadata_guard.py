@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace
 
 from walter_bridge.inspector import (
@@ -73,6 +74,48 @@ def test_inspect_document_tags_and_sanitizes_untrusted_metadata() -> None:
     assert "\x00" not in result["Label"]
     assert len(result["objects"][0]["Label"]) == MAX_METADATA_LENGTH
     assert result["objects"][0]["Status"] == ["ready"]
+
+
+def test_inspect_document_allows_passive_assembly_editor(monkeypatch) -> None:
+    gui_document = SimpleNamespace(
+        getInEdit=lambda: SimpleNamespace(
+            TypeId="AssemblyGui::ViewProviderAssembly",
+        )
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "FreeCADGui",
+        SimpleNamespace(
+            getDocument=lambda _name: gui_document,
+            ActiveDocument=gui_document,
+            Control=SimpleNamespace(activeDialog=lambda: False),
+        ),
+    )
+    app = FakeApp()
+    app.GuiUp = True
+
+    assert inspect_document(app, 4)["in_edit_mode"] is False
+
+
+def test_inspect_document_reports_active_task_dialog(monkeypatch) -> None:
+    gui_document = SimpleNamespace(
+        getInEdit=lambda: SimpleNamespace(
+            TypeId="AssemblyGui::ViewProviderAssembly",
+        )
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "FreeCADGui",
+        SimpleNamespace(
+            getDocument=lambda _name: gui_document,
+            ActiveDocument=gui_document,
+            Control=SimpleNamespace(activeDialog=lambda: object()),
+        ),
+    )
+    app = FakeApp()
+    app.GuiUp = True
+
+    assert inspect_document(app, 4)["in_edit_mode"] is True
 
 
 def test_selection_tags_and_sanitizes_untrusted_metadata() -> None:
