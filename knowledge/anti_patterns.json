@@ -16,12 +16,63 @@
     "process": "fdm",
     "triggers": [
       "\\bpla\\b.*\\b(?:creep|sustained load|constant load|long[- ]term load)\\b",
-      "\\b(?:creep|sustained load|constant load|long[- ]term load)\\b.*\\bpla\\b"
+      "\\b(?:creep|sustained load|constant load|long[- ]term load)\\b.*\\bpla\\b",
+      "\\bpla\\b.*\\b(?:bolt|bolted|screw|clamp|clamping|preload)\\b",
+      "\\b(?:bolt|bolted|screw|clamp|clamping|preload)\\b.*\\bpla\\b"
     ],
-    "risk": "A PLA part can permanently deform under a sustained service load even when short-term strength is adequate.",
-    "physics_reason": "PLA creeps under sustained stress and its heat resistance can reduce dimensional and load-holding stability.",
-    "recommended_default": "Use PETG or Nylon for sustained loads, and validate the final geometry with a load-duration test.",
+    "risk": "A PLA part can permanently deform under a sustained service load, including bolted clamping preload, even when short-term strength is adequate.",
+    "physics_reason": "PLA creeps and stress-relaxes under sustained load, so bolt preload and joint clamp force decay; low heat resistance further reduces dimensional and load-holding stability.",
+    "recommended_default": "Use PETG or Nylon for sustained loads; ABS and ASA are alternatives, and bolted PLA joints should use metal compression limiters or sleeves. Validate the final assembly with a load-duration test and scheduled clamp-force retention check.",
     "severity": "critical"
+  },
+  {
+    "id": "fdm-bracket-thin-double-rib-countersink",
+    "process": "fdm",
+    "triggers": [
+      "(?=.*\\b(?:l[- ]?bracket|corner bracket|gusset|кутник\\w*|кронштейн\\w*)\\b)(?=.*\\b(?:countersink|countersunk|conical screw|конічн\\w*)\\b).*",
+      "(?=.*\\b(?:l[- ]?bracket|corner bracket|gusset|кутник\\w*|кронштейн\\w*)\\b)(?=.*\\b(?:double[- ]rib|parallel ribs?|enclosed pocket|support[- ]trapped|support trap)\\b).*",
+      "(?=.*\\b(?:l[- ]?bracket|corner bracket|кутник\\w*|кронштейн\\w*)\\b)(?=.*\\b(?:thin|3\\s*mm|flat plate|flat[- ]?plate)\\b)(?=.*\\b(?:m5|bolt|screw|fastener)\\b).*"
+    ],
+    "risk": "A thin flat FDM L-bracket can delaminate at its sharp 90-degree bend, trap support between parallel ribs, and be split by countersunk screw wedges.",
+    "physics_reason": "Layer bonds are weak at a sharp crease, enclosed rib pockets obstruct support removal and inspection, and a conical countersunk head converts axial preload into opening stress between FDM layers.",
+    "recommended_default": "Use a full solid triangular prism that exploits FDM walls and infill rather than double-rib support pockets. Use flat-seat counterbores with steel washers and 4-6 local perimeters or local 100% infill around bolt bosses; verify wrench and hex-key clearance. This solid-volume rule is FDM-only and is not a default for injection molding, CNC, or sheet metal because of sink, machining-cost, and material-use penalties.",
+    "severity": "critical"
+  },
+  {
+    "id": "fdm-l-bracket-xy-orientation",
+    "process": "fdm",
+    "triggers": [
+      "(?=.*\\b(?:l[- ]?bracket|2[- ]?way|x[ -]?y bracket|gusset|кутник\\w*|кронштейн\\w*)\\b)(?=.*\\b(?:upright|side|vertical|z[- ]?axis|print z)\\b)(?=.*\\b(?:bend|crease|layer lines?|seams?|hole planes?|screw holes?)\\b).*",
+      "(?=.*\\b(?:l[- ]?bracket|2[- ]?way|x[ -]?y bracket|кутник\\w*|кронштейн\\w*)\\b)(?=.*\\b(?:45|forty[- ]five)\\s*(?:degree|°)?\\b)(?=.*\\b(?:apex|orientation|print|printed)\\b).*"
+    ],
+    "risk": "A 2-way FDM L-bracket printed upright or on its side can place inter-layer seams parallel to the bend crease or across the screw-hole planes, allowing delamination under bending.",
+    "physics_reason": "When the print Z-axis lies in the bending-moment plane, the loaded crease and bolt planes can be carried by weak inter-layer bonds instead of continuous in-plane filament.",
+    "recommended_default": "Print the L-profile flat on the XY build plate so sigma_perp = 0 and continuous perimeter loops wrap both legs and the internal bend. Treat 45-degree truncated-apex orientation only as a print-farm auto-ejection trade-off; it creates stair-stepped bolt seats and adds overhang cooling and tip-over risk unless the apex is explicitly chamfered and checked.",
+    "severity": "critical"
+  },
+  {
+    "id": "fdm-three-way-corner-orientation",
+    "process": "fdm",
+    "triggers": [
+      "(?=.*\\b(?:3[- ]?way|three[- ]way|xyz|tri[- ]corner|corner bracket|кутник\\w*|кронштейн\\w*)\\b)(?=.*\\b(?:flat|xy|build plate|z[- ]?arm|vertical arm)\\b)(?=.*\\b(?:monolithic|print|printed|orientation|load)\\b).*",
+      "(?=.*\\b(?:3[- ]?way|three[- ]way|xyz|tri[- ]corner|corner bracket|кутник\\w*|кронштейн\\w*)\\b)(?=.*(?:\\[\\s*1\\s*,\\s*1\\s*,\\s*1\\s*\\]|54\\.74|diagonal orientation|spatial diagonal)).*"
+    ],
+    "risk": "A monolithic 3-way FDM corner bracket printed flat on XY puts its vertical Z-arm into pure inter-layer tension and can snap that arm away from the joint.",
+    "physics_reason": "For the flat orientation the Z-arm has sigma_perp = 1.0 sigma_0. A balanced spatial diagonal [1, 1, 1] gives each arm 54.74 degrees, sigma_perp = (1/3) sigma_0, and tau_parallel = (sqrt(2)/3) sigma_0, but is safe only with geometry that restores continuous load paths.",
+    "recommended_default": "For balanced 3-axis loads, use [1, 1, 1] orientation only when all four conditions are satisfied: (1) tetrahedral gussets link all three arms and their diagonals lie strictly in the horizontal XY print plane with sigma_perp = 0; (2) a truncated flat apex bed-contact pad perpendicular to [1, 1, 1] has at least 15-20 mm inscribed diameter plus a brim to prevent tip-over and ringing; (3) the three bottom arm ridges have chamfers or fillets for 54.74-degree-from-vertical overhangs and layer height h <= 0.16-0.20 mm at 0.5-0.6 mm line width; (4) use teardrop or diamond holes with steel washers to prevent stair-step preload loss. For asymmetric primary-plane loads or impact, print flat in that primary load plane or split into a bolted multi-part XY-printed assembly with sigma_perp = 0 on all axes.",
+    "severity": "critical"
+  },
+  {
+    "id": "fdm-extrusion-wraparound-socket",
+    "process": "fdm",
+    "triggers": [
+      "(?=.*\\b(?:extrusion|tube|2020|2040)\\b)(?=.*\\b(?:open[- ]ended|open end|accessible ends?|end caps?)\\b)(?=.*\\b(?:l[- ]?bracket|internal bracket|4[- ]screw|four[- ]screw|кутник\\w*|кронштейн\\w*)\\b).*",
+      "(?=.*\\b(?:extrusion|tube)\\b)(?=.*\\b(?:internal|inside)\\b)(?=.*\\b(?:l[- ]?bracket|4[- ]screw|four[- ]screw|кутник\\w*|кронштейн\\w*)\\b).*"
+    ],
+    "risk": "An internal 4-screw L-bracket at open tube or extrusion ends can consume fasteners while providing weak resistance to joint twist compared with an external socket.",
+    "physics_reason": "A socket that wraps the perpendicular section geometry resists twist through broad bearing surfaces and can integrate the end-cap function; however, fit variation and unsupported horizontal roofs can replace one failure mode with another.",
+    "recommended_default": "When both extrusion ends are accessible for assembly, consider an external wrap-around socket that integrates the end cap, resists twist geometrically, and reduces fasteners. Compensate +/-0.2-0.3 mm extrusion tolerance with 0.15-0.2 mm crush ribs or a slotted clamping collar with flexure slot and pinch bolt, never loose fixed clearance. Evaluate bridging across horizontal socket roofs because 3-axis FDM cannot wrap continuous XY loops around two perpendicular cross-sections simultaneously.",
+    "severity": "warning"
   },
   {
     "id": "fdm-load-across-layer-lines",

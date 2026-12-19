@@ -76,6 +76,49 @@ def test_fts5_search_returns_exact_structured_provenance(tmp_path: Path) -> None
     assert anti_pattern["data"]["recommended_default"]
 
 
+@pytest.mark.parametrize(
+    ("query", "expected_id"),
+    [
+        (
+            "countersunk M5 flat L bracket FDM",
+            "fdm-bracket-thin-double-rib-countersink",
+        ),
+        (
+            "L bracket upright bend crease print Z layers",
+            "fdm-l-bracket-xy-orientation",
+        ),
+        (
+            "monolithic XYZ corner [1 1 1] tetrahedral gussets",
+            "fdm-three-way-corner-orientation",
+        ),
+        (
+            "2020 extrusion wrap around socket 4 screw L bracket",
+            "fdm-extrusion-wraparound-socket",
+        ),
+        (
+            "PLA bolted clamping preload creep compression limiter",
+            "fdm-pla-sustained-load-creep",
+        ),
+    ],
+)
+def test_fts5_bracket_rules_return_exact_provenance(
+    tmp_path: Path,
+    query: str,
+    expected_id: str,
+) -> None:
+    with EngineeringKnowledgeIndex(
+        lessons_path=tmp_path / "walter-cad" / "lessons_learned.json"
+    ) as index:
+        results = index.search(query, process="fdm", limit=10)
+
+    match = next(item for item in results if item["entry_id"] == expected_id)
+    assert match["kind"] == "anti_pattern"
+    assert match["source_file"] == "knowledge/anti_patterns.json"
+    assert match["version"] == 1
+    assert match["data"]["id"] == expected_id
+    assert match["data"]["recommended_default"]
+
+
 def test_lesson_persistence_is_atomic_private_and_reloadable(tmp_path: Path) -> None:
     lessons_path = tmp_path / "walter-cad" / "lessons_learned.json"
     with EngineeringKnowledgeIndex(lessons_path=lessons_path) as index:
