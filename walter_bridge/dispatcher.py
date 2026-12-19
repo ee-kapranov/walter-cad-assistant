@@ -148,6 +148,35 @@ _EXTERNAL_SIDE_EFFECT_METHODS = {
     "export_kicad_board_outline",
 }
 _JOURNALED_METHODS = _WRITE_METHODS | _LIFECYCLE_METHODS | _EXTERNAL_SIDE_EFFECT_METHODS
+_SESSION_MUTATING_METHODS = _JOURNALED_METHODS | {
+    "set_agent_status",
+    "cancel_background_job",
+}
+SESSION_MODES = frozenset({"read_only", "write"})
+
+
+def is_mutating_method(method: str) -> bool:
+    """Return whether a bridge method can mutate the live document or environment."""
+    return method in _SESSION_MUTATING_METHODS
+
+
+def enforce_session_mode(
+    method: str,
+    session_mode: str = "write",
+) -> None:
+    """Reject a write before it can enter the main-thread execution queue."""
+    if session_mode not in SESSION_MODES:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "walter.hello session_mode must be 'read_only' or 'write'",
+            data={"session_mode": session_mode},
+        )
+    if session_mode == "read_only" and is_mutating_method(method):
+        raise WalterRpcError(
+            "READ_ONLY_SESSION_FORBIDDEN",
+            f"{method} is forbidden for a read-only bridge session",
+            data={"method": method, "session_mode": session_mode},
+        )
 
 
 @dataclass(slots=True)
@@ -247,7 +276,14 @@ class BridgeDispatcher:
         self.worker.cancel_all()
         self.revisions.detach(self.app)
 
-    def submit(self, method: str, params: dict[str, Any]) -> Future[dict[str, Any]]:
+    def submit(
+        self,
+        method: str,
+        params: dict[str, Any],
+        *,
+        session_mode: str = "write",
+    ) -> Future[dict[str, Any]]:
+        enforce_session_mode(method, session_mode)
         future: Future[dict[str, Any]] = Future()
         request_id = None
         deadline_ms = None

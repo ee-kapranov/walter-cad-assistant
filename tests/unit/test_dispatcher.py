@@ -420,7 +420,7 @@ def test_inspect_saved_document_scaffolds_project_memory(
 
     result = bridge.execute("inspect_document", {})
 
-    memory_dir = tmp_path / "walter_docs"
+    memory_dir = tmp_path / ".walter"
     assert result["project_memory_dir"] == str(memory_dir)
     assert (memory_dir / "project_memory.json").is_file()
     assert (memory_dir / "MEMORY.md").is_file()
@@ -448,7 +448,7 @@ def test_create_document_with_explicit_path_saves_and_activates(
     assert app.ActiveDocument.Name == "NewModel"
     assert resolved_path.is_file()
     assert app.ActiveDocument.open_count == app.ActiveDocument.commit_count == 1
-    memory_dir = tmp_path / "walter_docs"
+    memory_dir = tmp_path / ".walter"
     assert (memory_dir / "project_memory.json").is_file()
     assert (memory_dir / "MEMORY.md").is_file()
 

@@ -146,6 +146,23 @@
         "tool execution",
         "tool promotion"
       ]
+    },
+    "walter-swarm": {
+      "description": "Coordinate role-isolated engineering workers through the standalone walter-swarm runner after engineering alignment and explicit approval.",
+      "triggers": [
+        "start engineering swarm",
+        "walter swarm",
+        "volter engineer swarm",
+        "volter swarm",
+        "multi-role cad swarm",
+        "вольтер інженерний рій"
+      ],
+      "owns": [
+        "swarm orchestration",
+        "worker role routing",
+        "swarm lease coordination",
+        "swarm circuit breaker escalation"
+      ]
     }
   },
   "cases": [
@@ -288,6 +305,24 @@
       "prompt": "Run an engineering pushback and design sanity check for anti-sycophancy.",
       "expected": [
         "walter-design-alignment"
+      ]
+    },
+    {
+      "prompt": "Start engineering swarm after the approval gate.",
+      "expected": [
+        "walter-swarm"
+      ]
+    },
+    {
+      "prompt": "Use Walter swarm to coordinate a multi-role CAD swarm.",
+      "expected": [
+        "walter-swarm"
+      ]
+    },
+    {
+      "prompt": "Вольтер інженерний рій, coordinate the worker role routing.",
+      "expected": [
+        "walter-swarm"
       ]
     }
   ],

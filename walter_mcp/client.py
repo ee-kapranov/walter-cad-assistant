@@ -71,6 +71,19 @@ _MUTATING_METHODS = {
     "open_document",
     "activate_document",
     "capture_viewport_asset",
+    "create_cam_job",
+    "add_cam_toolbit",
+    "add_cam_operation",
+    "export_gcode",
+    "add_fastener",
+    "add_fastener_to_holes",
+    "import_kicad_pcb",
+    "generate_pcb_mounting_features",
+    "export_kicad_board_outline",
+    "export_robotics_model",
+    "slice_for_3d_printing",
+    "set_agent_status",
+    "cancel_background_job",
 }
 _EXTERNAL_SIDE_EFFECT_METHODS = {
     "export_manufacturing",
@@ -105,6 +118,7 @@ class WalterClient:
         port: int | None = None,
         timeout: float = 10.0,
         auth_token: str | None = None,
+        session_mode: str = "write",
     ) -> None:
         if host != "127.0.0.1":
             raise ValueError("WalterClient connects only to 127.0.0.1")
@@ -113,10 +127,13 @@ class WalterClient:
             raise ValueError(f"Invalid Walter bridge port: {raw_port}")
         if timeout <= 0 or timeout > 60:
             raise ValueError("timeout must be greater than zero and at most 60 seconds")
+        if session_mode not in {"read_only", "write"}:
+            raise ValueError("session_mode must be 'read_only' or 'write'")
         self.host = host
         self.port = raw_port
         self.timeout = timeout
         self.auth_token = auth_token
+        self.session_mode = session_mode
         self._auth_token_explicit = auth_token is not None
         self._socket: socket.socket | None = None
         self._ids = itertools.count(1)
@@ -151,14 +168,20 @@ class WalterClient:
         self._socket = sock
         self._buffer = b""
         try:
-            hello = self._exchange_unlocked("walter.hello", {})
+            hello = self._exchange_unlocked(
+                "walter.hello",
+                {"session_mode": self.session_mode},
+            )
         except WalterClientError as exc:
             if (
                 exc.error_code == "UNAUTHORIZED_BRIDGE_CLIENT"
                 and not self._auth_token_explicit
             ):
                 self.auth_token = self._discover_auth_token()
-                hello = self._exchange_unlocked("walter.hello", {})
+                hello = self._exchange_unlocked(
+                    "walter.hello",
+                    {"session_mode": self.session_mode},
+                )
             else:
                 raise
         actual = hello.get("protocol_version")
@@ -194,6 +217,12 @@ class WalterClient:
         if timeout is not None and (timeout <= 0 or timeout > 240):
             raise ValueError("timeout must be greater than zero and at most 240 seconds")
         request_params = dict(params or {})
+        if method in _MUTATING_METHODS and self.session_mode == "read_only":
+            raise WalterClientError(
+                f"{method} is forbidden for a read-only W.A.L.T.E.R. role",
+                error_code="ROLE_WRITE_FORBIDDEN",
+                data={"method": method, "session_mode": self.session_mode},
+            )
         request_id = None
         effective_timeout = timeout if timeout is not None else self.timeout
         if method in _MUTATING_METHODS:

@@ -16,8 +16,10 @@ from walter_bridge.protocol import request_message
 from walter_bridge.server import WalterBridgeServer
 from walter_mcp.audit import AuditMiddleware, McpAuditLog
 from walter_mcp.client import WalterClient, WalterClientError
+from walter_mcp.project_memory import ProjectMemoryError
 from walter_mcp.server import ClipPlaneInput
 from walter_mcp.server import activate_document as activate_document_tool
+from walter_mcp.server import append_project_memory as append_project_memory_tool
 from walter_mcp.server import attach_reference_image as attach_reference_image_tool
 from walter_mcp.server import audit_dfm as audit_dfm_tool
 from walter_mcp.server import capture_viewport as capture_viewport_tool
@@ -25,6 +27,7 @@ from walter_mcp.server import create_document as create_document_tool
 from walter_mcp.server import create_techdraw_page as create_techdraw_page_tool
 from walter_mcp.server import export_manufacturing as export_manufacturing_tool
 from walter_mcp.server import export_semantic_snapshot as export_semantic_snapshot_tool
+from walter_mcp.server import get_project_memory as get_project_memory_tool
 from walter_mcp.server import open_document as open_document_tool
 from walter_mcp.server import query_document as query_document_tool
 from walter_mcp.server import record_engineering_lesson as record_lesson_tool
@@ -56,7 +59,14 @@ class EchoDispatcher:
     def recent_transactions(self) -> list[dict[str, object]]:
         return []
 
-    def submit(self, method: str, params: dict[str, object]) -> Future[dict[str, object]]:
+    def submit(
+        self,
+        method: str,
+        params: dict[str, object],
+        *,
+        session_mode: str = "write",
+    ) -> Future[dict[str, object]]:
+        assert session_mode in {"read_only", "write"}
         self.submitted.append((method, params))
         future: Future[dict[str, object]] = Future()
         future.set_result(
@@ -553,6 +563,7 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert "not observable in the MCP audit log" in mcp_server.instructions
     assert "get_project_memory" in mcp_server.instructions
     assert "append_project_memory" in mcp_server.instructions
+    assert "show the returned active-document project_memory_path" in mcp_server.instructions
     assert "start the W.A.L.T.E.R. bridge" in mcp_server.instructions
 
     tools = {tool.name: tool for tool in asyncio.run(mcp_server.list_tools())}
@@ -679,6 +690,12 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert tools["cleanup_model_tree"].annotations.read_only_hint is False
     assert tools["cleanup_model_tree"].annotations.destructive_hint is True
     assert tools["append_project_memory"].annotations.open_world_hint is True
+    assert tools["append_project_memory"].input_schema["properties"][
+        "confirmation_token"
+    ]["anyOf"] == [
+        {"minLength": 1, "type": "string"},
+        {"type": "null"},
+    ]
     assert tools["search_engineering_knowledge"].annotations.read_only_hint is True
     assert tools["search_engineering_knowledge"].input_schema["required"] == ["query"]
     assert tools["search_engineering_knowledge"].input_schema["properties"]["limit"][
@@ -1028,6 +1045,98 @@ def test_mcp_create_document_uses_extended_dialog_timeout(
             None,
         ),
     ]
+
+
+def test_project_memory_requires_active_path_confirmation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = tmp_path / "active" / "Bracket.FCStd"
+    document.parent.mkdir()
+    document.write_bytes(b"saved")
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda method: {"file_path": str(document)}
+        if method == "inspect_document"
+        else {},
+    )
+
+    staged = append_project_memory_tool(
+        category="decision",
+        content="Use a common manufacturing datum strategy.",
+    )
+
+    assert staged["status"] == "confirmation_required"
+    assert staged["requires_engineer_confirmation"] is True
+    assert staged["active_document_path"] == str(document)
+    assert staged["project_memory_path"] == str(
+        document.parent / ".walter" / "project_memory.json"
+    )
+    assert not Path(staged["project_memory_path"]).exists()
+
+    appended = append_project_memory_tool(
+        category="decision",
+        content="Use a common manufacturing datum strategy.",
+        confirmation_token=staged["confirmation_token"],
+    )
+
+    assert appended["status"] == "appended"
+    assert appended["document_ref"] == "Bracket.FCStd"
+    assert Path(appended["path"]).is_file()
+
+
+def test_project_memory_reads_from_active_document_not_mcp_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = tmp_path / "cad" / "Active.FCStd"
+    document.parent.mkdir()
+    document.write_bytes(b"saved")
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda method: {"file_path": str(document)}
+        if method == "inspect_document"
+        else {},
+    )
+
+    memory = get_project_memory_tool()
+
+    assert memory["path"] == str(
+        document.parent / ".walter" / "project_memory.json"
+    )
+
+
+def test_project_memory_rejects_confirmation_after_active_document_changes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = tmp_path / "first" / "First.FCStd"
+    second = tmp_path / "second" / "Second.FCStd"
+    for document in (first, second):
+        document.parent.mkdir()
+        document.write_bytes(b"saved")
+    active = {"path": first}
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda method: {"file_path": str(active["path"])}
+        if method == "inspect_document"
+        else {},
+    )
+
+    staged = append_project_memory_tool(
+        category="workflow",
+        content="Run manufacturing review after the native model is stable.",
+    )
+    active["path"] = second
+
+    with pytest.raises(ProjectMemoryError, match="changed"):
+        append_project_memory_tool(
+            category="workflow",
+            content="Run manufacturing review after the native model is stable.",
+            confirmation_token=staged["confirmation_token"],
+        )
+    assert not (first.parent / ".walter" / "project_memory.json").exists()
+    assert not (second.parent / ".walter" / "project_memory.json").exists()
 
 
 def test_mcp_viewport_preserves_image_metadata(monkeypatch: pytest.MonkeyPatch) -> None:

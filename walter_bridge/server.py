@@ -10,7 +10,12 @@ import threading
 from concurrent.futures import TimeoutError
 from typing import Any
 
-from walter_bridge.dispatcher import BridgeDispatcher
+from walter_bridge.dispatcher import (
+    SESSION_MODES,
+    BridgeDispatcher,
+    enforce_session_mode,
+    is_mutating_method,
+)
 from walter_bridge.protocol import (
     INTERNAL_ERROR,
     MAX_FRAME_BYTES,
@@ -34,6 +39,8 @@ class WalterRequestHandler(socketserver.StreamRequestHandler):
     server: WalterTCPServer
 
     def handle(self) -> None:
+        session_mode = "write"
+        handshake_complete = False
         while True:
             frame = self.rfile.readline(MAX_FRAME_BYTES + 2)
             if not frame:
@@ -62,12 +69,38 @@ class WalterRequestHandler(socketserver.StreamRequestHandler):
                         "UNAUTHORIZED_BRIDGE_CLIENT",
                         "W.A.L.T.E.R. bridge rejected the unauthenticated or mismatched client",
                     )
+                if request.method == "walter.hello":
+                    requested_mode = request.params.get("session_mode", "write")
+                    if requested_mode not in SESSION_MODES:
+                        raise WalterRpcError(
+                            "INVALID_REQUEST",
+                            "walter.hello session_mode must be 'read_only' or 'write'",
+                            data={"session_mode": requested_mode},
+                        )
+                    if handshake_complete and requested_mode != session_mode:
+                        raise WalterRpcError(
+                            "INVALID_REQUEST",
+                            "Bridge session_mode cannot change after walter.hello",
+                            data={"session_mode": requested_mode},
+                        )
+                    session_mode = requested_mode
+                    handshake_complete = True
+                elif not handshake_complete:
+                    raise WalterRpcError(
+                        "SESSION_HANDSHAKE_REQUIRED",
+                        "walter.hello must be the first request on a bridge connection",
+                    )
+                enforce_session_mode(request.method, session_mode)
                 if request.method == "walter.get_request_status":
                     result = self.server.dispatcher.get_request_status(
                         request.params.get("request_id")
                     )
                 else:
-                    future = self.server.dispatcher.submit(request.method, request.params)
+                    future = self.server.dispatcher.submit(
+                        request.method,
+                        request.params,
+                        session_mode=session_mode,
+                    )
                     try:
                         dispatch_timeout = (
                             CREATE_DOCUMENT_DISPATCH_TIMEOUT_SECONDS
@@ -80,6 +113,25 @@ class WalterRequestHandler(socketserver.StreamRequestHandler):
                             "TIMEOUT_EXCEEDED",
                             f"Main-thread dispatch exceeded {dispatch_timeout:g} seconds",
                         ) from exc
+                if request.method == "walter.hello":
+                    supported_methods = result.get("supported_methods")
+                    if session_mode == "read_only" and isinstance(
+                        supported_methods, list
+                    ):
+                        supported_methods = [
+                            method
+                            for method in supported_methods
+                            if not is_mutating_method(method)
+                        ]
+                    result = {
+                        **result,
+                        "session_mode": session_mode,
+                        **(
+                            {"supported_methods": supported_methods}
+                            if isinstance(supported_methods, list)
+                            else {}
+                        ),
+                    }
                 self._write(result_message(request.request_id, result))
             except ProtocolViolation as exc:
                 self._write(

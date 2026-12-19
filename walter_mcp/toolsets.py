@@ -92,6 +92,25 @@ LOCAL = {
     "add_pocket",
 }
 
+READ_ONLY = {
+    "bridge_hello",
+    "get_agent_status",
+    "get_workbench_capabilities",
+    "get_fem_capabilities",
+    "get_cam_capabilities",
+    "inspect_cam_job",
+    "inspect_document",
+    "query_document",
+    "query_sub_elements",
+    "audit_geometry",
+    "audit_dfm",
+    "get_selection",
+    "search_reusable_tools",
+    "search_engineering_knowledge",
+    "list_toolsets",
+    "run_kicad_checks",
+}
+
 DFM = {"audit_dfm"}
 FEM = {
     "run_fem_analysis",
@@ -122,6 +141,40 @@ ECAD = {
 }
 ROBOTICS = {"export_robotics_model"}
 
+ROLE_TOOLSETS = {
+    "qa_readonly": READ_ONLY,
+    "builder_solid": READ_ONLY
+    | (PARTDESIGN - {"execute_freecad_python", "run_reusable_tool"})
+    | ASSEMBLY
+    | FASTENERS
+    | {"audit_dfm", "export_semantic_snapshot"},
+    "builder_sheetmetal": READ_ONLY
+    | {
+        "create_document",
+        "save_document_as",
+        "open_document",
+        "activate_document",
+        "create_body",
+        "create_varset",
+        "set_parameter",
+        "set_object_property",
+        "create_sketch",
+        "add_sketch_geometry_and_constraints",
+    }
+    | SHEETMETAL
+    | FASTENERS
+    | {"audit_dfm", "export_semantic_snapshot"},
+    "builder_truss": READ_ONLY
+    | (PARTDESIGN - {"execute_freecad_python", "run_reusable_tool"})
+    | ASSEMBLY
+    | FASTENERS
+    | {"export_semantic_snapshot"},
+    "analyst_fem": READ_ONLY | FEM | {"export_semantic_snapshot"},
+    "drafter": READ_ONLY
+    | {"create_document", "save_document_as", "open_document", "activate_document"}
+    | EXPORT,
+}
+
 TOOLSETS: dict[str, set[str]] = {
     "local": LOCAL,
     "core": CORE,
@@ -136,6 +189,7 @@ TOOLSETS: dict[str, set[str]] = {
     "export": EXPORT,
     "ecad": ECAD,
     "robotics": ROBOTICS,
+    **ROLE_TOOLSETS,
 }
 
 
