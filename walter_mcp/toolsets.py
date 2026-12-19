@@ -29,6 +29,7 @@ CORE = {
 }
 
 PARTDESIGN = {
+    "create_document",
     "save_document_as",
     "open_document",
     "activate_document",
@@ -77,8 +78,8 @@ LOCAL = {
     "set_agent_status",
     "get_agent_status",
     "search_engineering_knowledge",
-    "record_engineering_lesson",
     "inspect_document",
+    "create_document",
     "query_document",
     "query_sub_elements",
     "get_selection",

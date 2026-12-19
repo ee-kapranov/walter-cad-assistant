@@ -18,6 +18,11 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
    shell parsers, JSON scripts, or FreeCAD CLI commands to inspect, filter, or
    summarize either source. If a query cannot be represented by the typed MCP
    schema, stop and report the missing capability rather than bypassing MCP.
+   If `inspect_document` reports `has_active_document: false`, offer to create a
+   new `.FCStd` file. After the engineer agrees, call
+   `create_document(use_file_dialog=True, name=...)`; never create a file before
+   that confirmation. If the bridge reports `GUI_DIALOG_UNAVAILABLE`, ask for
+   an explicit `file_path` and call `create_document` with that path.
 2. When the requested `.FCStd` is not active, call `open_document`. A relative
    filename is resolved next to the active document; `open_document` also
    activates the opened file. Never ask the engineer to use File → Open merely

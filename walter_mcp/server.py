@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import base64
 import os
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.types import ToolAnnotations
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from knowledge.index import (
     record_engineering_lesson as record_local_engineering_lesson,
@@ -16,12 +17,12 @@ from knowledge.index import (
 from knowledge.index import search_engineering_knowledge as search_local_engineering_knowledge
 from walter_mcp.audit import AuditMiddleware, audit_log
 from walter_mcp.client import WalterClient
-from walter_mcp.project_memory import ProjectMemoryStore
+from walter_mcp.project_memory import ProjectMemoryError, ProjectMemoryStore
 from walter_mcp.toolsets import resolve_toolsets
 
 server = MCPServer(
     "W.A.L.T.E.R.",
-    version="0.2.0",
+    version="0.2.1",
     middleware=[AuditMiddleware(audit_log)],
     instructions=(
         "W.A.L.T.E.R. is the only interface for work on the active FreeCAD model. "
@@ -38,8 +39,10 @@ server = MCPServer(
         "durable project decisions. "
         "never generate client-side Python, shell parsers, or scripts to read, filter, "
         "summarize, or inspect project data. "
-        "For document lifecycle work, use save_document_as, open_document, or "
-        "activate_document. open_document both opens and activates the requested "
+        "For document lifecycle work, use create_document, save_document_as, "
+        "open_document, or activate_document. If inspection reports no active document, "
+        "offer creation and use the standard Save File dialog only after engineer "
+        "confirmation. open_document both opens and activates the requested "
         "FCStd. When the bridge is healthy, never instruct the engineer to open "
         "or switch FCStd files manually; report a precise error only if the tool fails. "
         "Before multi-step or resumed project work, call get_project_memory and use "
@@ -62,6 +65,27 @@ server = MCPServer(
 )
 client = WalterClient()
 project_memory = ProjectMemoryStore.from_environment()
+
+
+def _project_memory_store(
+    *,
+    project_dir: str | None = None,
+    document_path: str | None = None,
+) -> ProjectMemoryStore:
+    if project_dir is None and document_path is None:
+        return project_memory
+    if document_path is not None:
+        store = ProjectMemoryStore.for_document(document_path)
+        if (
+            project_dir is not None
+            and store.root != Path(project_dir).expanduser().resolve()
+        ):
+            raise ProjectMemoryError(
+                "project_dir does not match the root resolved from document_path"
+            )
+        return store
+    assert project_dir is not None
+    return ProjectMemoryStore(Path(project_dir))
 
 
 class _StrictModel(BaseModel):
@@ -110,6 +134,22 @@ class CircleGeometry(_StrictModel):
     center: tuple[float, float] | tuple[float, float, float]
     radius: Annotated[float, Field(gt=0)]
     construction: bool = False
+
+
+class ArcGeometry(_StrictModel):
+    type: Literal["arc"]
+    center: tuple[float, float] | tuple[float, float, float]
+    radius: Annotated[float, Field(gt=0)]
+    start_angle: Annotated[float, Field(allow_inf_nan=False)]
+    end_angle: Annotated[float, Field(allow_inf_nan=False)]
+    construction: bool = False
+
+    @model_validator(mode="after")
+    def validate_angle_span(self) -> ArcGeometry:
+        span = self.end_angle - self.start_angle
+        if not 0 < span <= 6.283185307179586:
+            raise ValueError("arc angle span must be greater than 0 and at most 2*pi")
+        return self
 
 
 class PointGeometry(_StrictModel):
@@ -167,7 +207,7 @@ FemLoadInput = Annotated[
 
 
 GeometryInput = Annotated[
-    LineGeometry | CircleGeometry | PointGeometry,
+    LineGeometry | CircleGeometry | ArcGeometry | PointGeometry,
     Field(discriminator="type"),
 ]
 
@@ -233,6 +273,20 @@ class AngleConstraint(_NamedConstraint):
     value: float
 
 
+class TangentConstraint(_NamedConstraint):
+    type: Literal["tangent"]
+    first_geometry: Annotated[int, Field(ge=0)]
+    first_position: Annotated[int, Field(ge=1, le=3)] | None = None
+    second_geometry: Annotated[int, Field(ge=0)]
+    second_position: Annotated[int, Field(ge=1, le=3)] | None = None
+
+    @model_validator(mode="after")
+    def validate_endpoint_positions(self) -> TangentConstraint:
+        if (self.first_position is None) != (self.second_position is None):
+            raise ValueError("tangent endpoint positions must be provided together")
+        return self
+
+
 class FixConstraint(_NamedConstraint):
     type: Literal["fix"]
     geometry: Annotated[int, Field(ge=0)]
@@ -248,6 +302,7 @@ ConstraintInput = Annotated[
     | RadiusConstraint
     | DiameterConstraint
     | AngleConstraint
+    | TangentConstraint
     | FixConstraint,
     Field(discriminator="type"),
 ]
@@ -274,6 +329,23 @@ def _params(**kwargs: Any) -> dict[str, Any]:
 def bridge_hello() -> BridgeHelloResponse:
     """Check W.A.L.T.E.R. connectivity, protocol compatibility, and active document state."""
     return BridgeHelloResponse.model_validate(client.call("walter.hello"))
+
+
+@server.tool()
+def create_document(
+    name: Annotated[str, Field(min_length=1)] | None = None,
+    file_path: Annotated[str, Field(min_length=1)] | None = None,
+    use_file_dialog: bool = False,
+) -> dict[str, Any]:
+    """Create and save a new FCStd, optionally through FreeCAD's Save File dialog."""
+    params = _params(
+        name=name,
+        file_path=file_path,
+        use_file_dialog=use_file_dialog,
+    )
+    if use_file_dialog:
+        return client.call("create_document", params, timeout=190.0)
+    return client.call("create_document", params)
 
 
 @server.tool()
@@ -456,9 +528,15 @@ def get_mcp_result(
 
 
 @server.tool()
-def get_project_memory() -> dict[str, Any]:
-    """Read durable engineering memory from this project's .walter folder."""
-    return project_memory.read()
+def get_project_memory(
+    project_dir: Annotated[str | None, Field(min_length=1)] = None,
+    document_path: Annotated[str | None, Field(min_length=1)] = None,
+) -> dict[str, Any]:
+    """Read visible engineering intent from one resolved CAD project."""
+    return _project_memory_store(
+        project_dir=project_dir,
+        document_path=document_path,
+    ).read()
 
 
 @server.tool()
@@ -486,15 +564,22 @@ def query_project_memory(
     contains: Annotated[str | None, Field(min_length=1)] = None,
     since: Annotated[str | None, Field(min_length=1)] = None,
     until: Annotated[str | None, Field(min_length=1)] = None,
+    project_dir: Annotated[str | None, Field(min_length=1)] = None,
+    document_path: Annotated[str | None, Field(min_length=1)] = None,
+    document_ref: Annotated[str | None, Field(min_length=1)] = None,
     offset: Annotated[int, Field(ge=0)] = 0,
     limit: Annotated[int, Field(ge=1, le=200)] = 50,
 ) -> dict[str, Any]:
     """Query bounded durable project-memory entries by category and text."""
-    return project_memory.query(
+    return _project_memory_store(
+        project_dir=project_dir,
+        document_path=document_path,
+    ).query(
         categories=categories,
         contains=contains,
         since=since,
         until=until,
+        document_ref=document_ref,
         offset=offset,
         limit=limit,
     )
@@ -504,9 +589,24 @@ def query_project_memory(
 def append_project_memory(
     category: Literal["constraint", "decision", "note", "preference", "workflow"],
     content: Annotated[str, Field(min_length=1, max_length=8_000)],
+    project_dir: Annotated[str | None, Field(min_length=1)] = None,
+    document_path: Annotated[str | None, Field(min_length=1)] = None,
+    document_ref: Annotated[str | None, Field(min_length=1)] = None,
 ) -> dict[str, Any]:
-    """Append one durable, secret-free engineering fact to project memory."""
-    return project_memory.append(category, content)
+    """Append one non-DAG, secret-free engineering decision to project memory."""
+    if project_dir is None and document_path is None:
+        raise ProjectMemoryError(
+            "project_dir or document_path is required before writing project memory"
+        )
+    return _project_memory_store(
+        project_dir=project_dir,
+        document_path=document_path,
+    ).append(
+        category,
+        content,
+        document_path=document_path,
+        document_ref=document_ref,
+    )
 
 
 @server.tool()
@@ -2069,13 +2169,29 @@ def search_engineering_knowledge(
     ]
     | None = None,
     limit: Annotated[int, Field(ge=1, le=50)] = 5,
+    project_dir: Annotated[str | None, Field(min_length=1)] = None,
+    document_path: Annotated[str | None, Field(min_length=1)] = None,
+    document_ref: Annotated[str | None, Field(min_length=1)] = None,
+    scope: Literal["global", "project"] = "global",
 ) -> list[dict[str, Any]]:
-    """Search local manufacturing profiles, anti-patterns, and lessons with provenance."""
+    """Search global knowledge and optional visible project memory with provenance."""
+    if scope == "project" and project_dir is None and document_path is None:
+        inspection = client.call("inspect_document")
+        document_path = inspection.get("file_path")
+        if not isinstance(document_path, str) or not document_path.strip():
+            raise ProjectMemoryError(
+                "A saved active FCStd document or explicit project_dir is required "
+                "for project-scoped knowledge search"
+            )
     return search_local_engineering_knowledge(
         query,
         process=process,
         category=category,
         limit=limit,
+        project_dir=project_dir,
+        document_path=document_path,
+        document_ref=document_ref,
+        scope=scope,
     )
 
 
@@ -2090,14 +2206,34 @@ def record_engineering_lesson(
         Field(max_length=16),
     ]
     | None = None,
+    project_dir: Annotated[str | None, Field(min_length=1)] = None,
+    document_path: Annotated[str | None, Field(min_length=1)] = None,
+    document_ref: Annotated[str | None, Field(min_length=1)] = None,
+    scope: Literal["global", "project"] = "global",
 ) -> dict[str, Any]:
-    """Persist one validated user-local engineering lesson and refresh the index."""
+    """Persist one validated lesson in global or project-scoped memory."""
+    if scope == "project" and project_dir is None and document_path is None:
+        inspection = client.call("inspect_document")
+        document_path = inspection.get("file_path")
+        if not isinstance(document_path, str) or not document_path.strip():
+            raise ProjectMemoryError(
+                "A saved active FCStd document or explicit project_dir is required "
+                "before recording a project lesson"
+            )
+    if scope == "project" and project_dir is None and document_path is None:
+        raise ProjectMemoryError(
+            "project_dir or document_path is required before recording a project lesson"
+        )
     return record_local_engineering_lesson(
         title=title,
         process=process,
         material=material,
         lesson=lesson,
         tags=tags,
+        project_dir=project_dir,
+        document_path=document_path,
+        document_ref=document_ref,
+        scope=scope,
     )
 
 
@@ -2149,6 +2285,7 @@ _READ_ONLY_TOOL_NAMES = {
 _EXTERNAL_SIDE_EFFECT_TOOL_NAMES = {
     "open_document",
     "activate_document",
+    "create_document",
     "save_document_as",
     "append_project_memory",
     "record_engineering_lesson",
@@ -2167,6 +2304,7 @@ _IDEMPOTENT_TOOL_NAMES = _READ_ONLY_TOOL_NAMES | {
 }
 _POTENTIALLY_DESTRUCTIVE_TOOL_NAMES = {
     "cancel_background_job",
+    "create_document",
     "save_document_as",
     "append_project_memory",
     "export_manufacturing",

@@ -64,6 +64,7 @@ _MUTATING_METHODS = {
     "create_techdraw_page",
     "run_reusable_tool",
     "save_document_as",
+    "create_document",
     "export_manufacturing",
     "export_semantic_snapshot",
     "export_techdraw_pdf",
@@ -190,8 +191,8 @@ class WalterClient:
         *,
         timeout: float | None = None,
     ) -> dict[str, Any]:
-        if timeout is not None and (timeout <= 0 or timeout > 60):
-            raise ValueError("timeout must be greater than zero and at most 60 seconds")
+        if timeout is not None and (timeout <= 0 or timeout > 240):
+            raise ValueError("timeout must be greater than zero and at most 240 seconds")
         request_params = dict(params or {})
         request_id = None
         effective_timeout = timeout if timeout is not None else self.timeout

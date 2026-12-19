@@ -16,11 +16,19 @@ description: Align ambiguous or multi-step FreeCAD work before mutation by groun
    before choosing manufacturing defaults. Never ask for facts that the live
    DAG or current selection already answers. Skip this gate only for a
    trivial one-step edit.
+   If `inspect_document` returns `has_active_document: false`, offer to create
+   a new `.FCStd` file and stop for the engineer's confirmation. After
+   confirmation, call `create_document(use_file_dialog=True, name=...)` so the
+   engineer selects the folder and filename in the standard OS dialog.
 2. **Targeted engineering grill.** Ask at most 3-5 questions, each with a
    proposed default. Cover only unresolved decisions among manufacturing
    process (FDM, SheetMetal, or CNC), mechanical fits and fasteners, the
    intended `VarSet` controls, and TNP anchoring through Origin planes or
-   parameterized DatumPlanes. For a project expected to contain 5+ parts,
+   parameterized DatumPlanes. Whenever holes, bosses, or mounting interfaces
+   are mentioned without an exact layout, explicitly ask for feature placement
+   and distribution: one end versus the other, one end versus both ends, whether
+   the layout is symmetric, and the required edge offsets or spacing. For a
+   project expected to contain 5+ parts,
    explicitly ask whether to use a single-file model or the hybrid
    multi-file standard, recommend hybrid multi-file when the parts have
    independent ownership, reuse, drawing, or analysis lifecycles, and resolve
@@ -46,8 +54,13 @@ description: Align ambiguous or multi-step FreeCAD work before mutation by groun
    `append_project_memory`; after the engineer explicitly confirms a reusable
    manufacturing result, persist it with `record_engineering_lesson`. For
    multi-part work this includes the selected single-file or hybrid multi-file
-   structure. Never copy transient chat, credentials, or geometry into these
-   stores. Treat the live FreeCAD DAG as the model's source of truth. After a
+   structure. Resolve the shared project root from the active saved `.FCStd`
+   and persist agreed Step 2 non-DAG intent in
+   `<project_root>/walter_docs/project_memory.json` with `document_ref="*"`, or use
+   the active POSIX-relative `.FCStd` path for part-specific intent. Never
+   write project memory for an unsaved document. Never copy transient chat,
+   credentials, live geometry dimensions, feature trees, or sketches into this
+   store. Treat the live FreeCAD DAG as the model's source of truth. After a
    major milestone, multi-image
    `capture_viewport` run, or a goal switch (Modeling, DFM, FEM, or Export),
    suggest `/clear` with a three-line handoff note: `Doc + state_revision`,
