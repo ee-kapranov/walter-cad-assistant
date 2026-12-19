@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import math
 import unicodedata
+from itertools import combinations
 from typing import Any
 
+from knowledge.index import ensure_project_memory_scaffold
+from walter_bridge.project import resolve_project_root
 from walter_bridge.protocol import WalterRpcError
 
 _COMMON_PROPERTIES = {
@@ -18,6 +22,8 @@ _COMMON_PROPERTIES = {
     "Visibility",
 }
 MAX_METADATA_LENGTH = 512
+
+
 def sanitize_model_string(value: Any, *, limit: int = MAX_METADATA_LENGTH) -> str:
     """Bound and strip control and invisible formatting from CAD metadata."""
     text = str(value)
@@ -152,6 +158,172 @@ def parameter_sets(
     return result
 
 
+def _world_bound_box(obj: Any) -> dict[str, float]:
+    shape = getattr(obj, "Shape", None)
+    if shape is None or shape.isNull():
+        raise ValueError("shape is null")
+    world_shape = shape.copy()
+    get_global_placement = getattr(obj, "getGlobalPlacement", None)
+    if callable(get_global_placement):
+        world_shape.Placement = get_global_placement()
+    box = world_shape.BoundBox
+    return {
+        "x_min": float(box.XMin),
+        "y_min": float(box.YMin),
+        "z_min": float(box.ZMin),
+        "x_max": float(box.XMax),
+        "y_max": float(box.YMax),
+        "z_max": float(box.ZMax),
+    }
+
+
+def _duplicate_geometry(
+    first: dict[str, Any],
+    second: dict[str, Any],
+) -> tuple[bool, dict[str, float]]:
+    scale = max(abs(first["volume"]), abs(second["volume"]), 1e-12)
+    volume_ratio = abs(first["volume"] - second["volume"]) / scale
+    bounding_box_delta = max(
+        abs(first["bounding_box"][key] - second["bounding_box"][key])
+        for key in (
+            "x_min",
+            "y_min",
+            "z_min",
+            "x_max",
+            "y_max",
+            "z_max",
+        )
+    )
+    return (
+        volume_ratio <= 0.001 and bounding_box_delta <= 0.1,
+        {
+            "volume_ratio": volume_ratio,
+            "max_bounding_box_delta_mm": bounding_box_delta,
+        },
+    )
+
+
+def _varset_signature(obj: Any) -> str:
+    properties: dict[str, Any] = {}
+    for name in sorted(obj.PropertiesList):
+        if name in _COMMON_PROPERTIES:
+            continue
+        try:
+            expression = obj.getExpression(name) or None
+            properties[name] = {
+                "value": compact_value(getattr(obj, name)),
+                "expression": compact_value(expression),
+            }
+        except (AttributeError, RuntimeError) as exc:
+            properties[name] = {"read_error": sanitize_model_string(exc)}
+    return json.dumps(properties, ensure_ascii=False, sort_keys=True)
+
+
+def tree_hygiene_warnings(document: Any) -> list[dict[str, Any]]:
+    """Return deterministic warnings for duplicate and orphaned model-tree nodes."""
+    warnings: list[dict[str, Any]] = []
+    bodies = [
+        obj for obj in document.Objects if obj.TypeId == "PartDesign::Body"
+    ]
+    measurable_bodies: list[dict[str, Any]] = []
+    for body in bodies:
+        shape = getattr(body, "Shape", None)
+        solid_count = len(getattr(shape, "Solids", [])) if shape is not None else 0
+        members = list(getattr(body, "Group", []))
+        if members == []:
+            members = list(getattr(body, "OutList", []))
+        is_empty = shape is None or shape.isNull() or solid_count == 0 or not members
+        if is_empty:
+            warnings.append(
+                {
+                    "code": "EMPTY_BODY",
+                    "object_name": body.Name,
+                    "label": body.Label,
+                    "message": (
+                        "PartDesign Body has no measurable solid or native features"
+                    ),
+                    "cleanup_rpc": "cleanup_model_tree",
+                    "recommended_delete_object_names": [body.Name],
+                }
+            )
+        if not getattr(body, "InList", []) and not getattr(body, "OutList", []):
+            warnings.append(
+                {
+                    "code": "ORPHANED_BODY",
+                    "object_name": body.Name,
+                    "label": body.Label,
+                    "message": "PartDesign Body is not connected to the model DAG",
+                    "cleanup_rpc": "cleanup_model_tree",
+                    "recommended_delete_object_names": [body.Name],
+                }
+            )
+        if shape is None or shape.isNull() or solid_count == 0:
+            continue
+        try:
+            measurable_bodies.append(
+                {
+                    "name": body.Name,
+                    "label": body.Label,
+                    "volume": float(shape.Volume),
+                    "bounding_box": _world_bound_box(body),
+                }
+            )
+        except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            warnings.append(
+                {
+                    "code": "TREE_HYGIENE_INSPECTION_ERROR",
+                    "object_name": body.Name,
+                    "label": body.Label,
+                    "message": "Body geometry could not be measured for duplicate checks",
+                    "diagnostics": sanitize_model_string(exc),
+                }
+            )
+    for first, second in combinations(measurable_bodies, 2):
+        duplicate, metrics = _duplicate_geometry(first, second)
+        if not duplicate:
+            continue
+        warnings.append(
+            {
+                "code": "DUPLICATE_BODY_GEOMETRY",
+                "object_names": [first["name"], second["name"]],
+                "labels": [first["label"], second["label"]],
+                "message": (
+                    "Bodies have matching volume and bounding boxes and may be "
+                    "duplicate geometry"
+                ),
+                "metrics": metrics,
+                "cleanup_rpc": "cleanup_model_tree",
+                "recommended_delete_object_names": [second["name"]],
+            }
+        )
+    varsets_by_signature: dict[str, list[Any]] = {}
+    for varset in document.Objects:
+        if varset.TypeId == "App::VarSet":
+            varsets_by_signature.setdefault(_varset_signature(varset), []).append(
+                varset
+            )
+    for duplicate_varsets in varsets_by_signature.values():
+        for first, second in combinations(duplicate_varsets, 2):
+            warnings.append(
+                {
+                    "code": "DUPLICATE_VARSET",
+                    "object_names": [first.Name, second.Name],
+                    "labels": [first.Label, second.Label],
+                    "message": "VarSets expose identical property values and expressions",
+                    "cleanup_rpc": "cleanup_model_tree",
+                    "recommended_delete_object_names": [second.Name],
+                }
+            )
+    return sorted(
+        warnings,
+        key=lambda warning: (
+            warning["code"],
+            warning.get("object_name", ""),
+            tuple(warning.get("object_names", [])),
+        ),
+    )
+
+
 def _is_assembly_editor(editor: Any) -> bool:
     if str(getattr(editor, "TypeId", "")) == "AssemblyGui::ViewProviderAssembly":
         return True
@@ -222,6 +394,16 @@ def inspect_document(
         raise WalterRpcError("INVALID_REQUEST", "offset must be a non-negative integer")
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
         raise WalterRpcError("INVALID_REQUEST", "limit must be an integer from 1 to 500")
+    if doc_name is None and app.ActiveDocument is None:
+        return {
+            "has_active_document": False,
+            "document_name": None,
+            "file_path": None,
+            "in_edit_mode": False,
+            "project_root": None,
+            "project_memory_dir": None,
+            "state_revision": 0,
+        }
     document = resolve_document(app, doc_name)
     matched = []
     for obj in document.Objects:
@@ -241,8 +423,21 @@ def inspect_document(
             summary["Children"] = relationship_names(obj, "OutList", depth)
         objects.append(summary)
     bodies = [obj for obj in document.Objects if obj.TypeId == "PartDesign::Body"]
+    file_path = sanitize_model_string(document.FileName or "") or None
+    project_root = None
+    project_memory_dir = None
+    if file_path is not None:
+        scaffold = ensure_project_memory_scaffold(file_path)
+        resolved_root = resolve_project_root(file_path)
+        project_root = str(resolved_root)
+        project_memory_dir = str(scaffold) if scaffold is not None else None
     return {
+        "has_active_document": True,
+        "document_name": sanitize_model_string(document.Name),
+        "file_path": file_path,
         "in_edit_mode": is_edit_mode_active(app, document),
+        "project_root": project_root,
+        "project_memory_dir": project_memory_dir,
         "Name": sanitize_model_string(document.Name),
         "Label": sanitize_model_string(document.Label),
         "FileName": sanitize_model_string(document.FileName or ""),
@@ -264,6 +459,7 @@ def inspect_document(
             {**item, "untrusted_model_metadata": True}
             for item in parameter_sets(document, {obj.Name for obj in page})
         ],
+        "tree_hygiene_warnings": tree_hygiene_warnings(document),
     }
 
 

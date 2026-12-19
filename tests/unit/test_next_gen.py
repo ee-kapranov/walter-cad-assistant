@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from walter_bridge.modeling import _hide_consumed_sketch
 from walter_bridge.runtime import ensure_bridge_token, rotate_bridge_token
 from walter_mcp.cli import configure_client, parse_args
 from walter_mcp.doctor import format_doctor, run_doctor
@@ -29,6 +32,23 @@ def test_default_and_all_toolsets() -> None:
     }.issubset(resolve_toolsets("cam"))
 
 
+@pytest.mark.parametrize("gui_up", [False, True])
+def test_hide_consumed_sketch_is_headless_and_gui_safe(
+    monkeypatch: pytest.MonkeyPatch,
+    gui_up: bool,
+) -> None:
+    sketch = SimpleNamespace(
+        Visibility=True,
+        ViewObject=SimpleNamespace(Visibility=True),
+    )
+    monkeypatch.setitem(sys.modules, "FreeCAD", SimpleNamespace(GuiUp=gui_up))
+
+    _hide_consumed_sketch(sketch)
+
+    assert sketch.Visibility is False
+    assert sketch.ViewObject.Visibility is (not gui_up)
+
+
 def test_toolset_profiles_have_exact_membership_and_cover_every_mcp_tool() -> None:
     membership = toolset_membership()
     expected_local = {
@@ -36,8 +56,8 @@ def test_toolset_profiles_have_exact_membership_and_cover_every_mcp_tool() -> No
         "set_agent_status",
         "get_agent_status",
         "search_engineering_knowledge",
-        "record_engineering_lesson",
         "inspect_document",
+        "create_document",
         "query_document",
         "query_sub_elements",
         "get_selection",
@@ -51,6 +71,7 @@ def test_toolset_profiles_have_exact_membership_and_cover_every_mcp_tool() -> No
     }
     expected_split_profiles = {
         "partdesign": {
+            "create_document",
             "save_document_as",
             "open_document",
             "activate_document",
@@ -93,23 +114,23 @@ def test_toolset_profiles_have_exact_membership_and_cover_every_mcp_tool() -> No
     assert set(membership["local"]) == expected_local
     assert len(expected_local) == 16
     assert len(membership["core"]) == 23
-    assert len(membership["partdesign"]) == 22
+    assert len(membership["partdesign"]) == 23
     assert len(membership["assembly"]) == 3
     assert len(membership["sheetmetal"]) == 3
     assert len(membership["fasteners"]) == 2
-    assert len(membership["modeling"]) == 30
+    assert len(membership["modeling"]) == 31
     for name, expected in expected_split_profiles.items():
         assert set(membership[name]) == expected
     assert set(membership["modeling"]) == set().union(
         *(set(membership[name]) for name in expected_split_profiles)
     )
-    assert sum(len(membership[name]) for name in expected_split_profiles) == 30
+    assert sum(len(membership[name]) for name in expected_split_profiles) == 31
 
     from walter_mcp.server import server
 
     registered = {tool.name for tool in asyncio.run(server.list_tools())}
     assert resolve_toolsets("all") == registered
-    assert len(registered) == 72
+    assert len(registered) == 73
 
 
 def test_toolset_parser_rejects_unknown_profile() -> None:

@@ -25,6 +25,7 @@ LOGGER = logging.getLogger(__name__)
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 43871
 DISPATCH_TIMEOUT_SECONDS = 60.0
+CREATE_DOCUMENT_DISPATCH_TIMEOUT_SECONDS = 185.0
 
 
 class WalterRequestHandler(socketserver.StreamRequestHandler):
@@ -68,11 +69,16 @@ class WalterRequestHandler(socketserver.StreamRequestHandler):
                 else:
                     future = self.server.dispatcher.submit(request.method, request.params)
                     try:
-                        result = future.result(timeout=DISPATCH_TIMEOUT_SECONDS)
+                        dispatch_timeout = (
+                            CREATE_DOCUMENT_DISPATCH_TIMEOUT_SECONDS
+                            if request.method == "create_document"
+                            else DISPATCH_TIMEOUT_SECONDS
+                        )
+                        result = future.result(timeout=dispatch_timeout)
                     except TimeoutError as exc:
                         raise WalterRpcError(
                             "TIMEOUT_EXCEEDED",
-                            f"Main-thread dispatch exceeded {DISPATCH_TIMEOUT_SECONDS:g} seconds",
+                            f"Main-thread dispatch exceeded {dispatch_timeout:g} seconds",
                         ) from exc
                 self._write(result_message(request.request_id, result))
             except ProtocolViolation as exc:

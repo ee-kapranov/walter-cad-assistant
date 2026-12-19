@@ -213,3 +213,51 @@ def test_save_as_and_open_live_document(
     finally:
         if opened["doc_name"] in App.listDocuments():
             App.closeDocument(opened["doc_name"])
+
+
+def test_create_document_from_empty_session_saves_fcstd(
+    document,
+    tmp_path: Path,
+) -> None:
+    App.closeDocument(document.Name)
+    bridge = BridgeDispatcher(App, gui=None)
+    bridge.revisions.attach(App)
+    output_path = tmp_path / "native-empty-session"
+
+    try:
+        empty = bridge.execute("inspect_document", {})
+        assert empty == {
+            "has_active_document": False,
+            "document_name": None,
+            "file_path": None,
+            "in_edit_mode": False,
+            "project_root": None,
+            "project_memory_dir": None,
+            "state_revision": 0,
+        }
+
+        created = bridge.execute(
+            "create_document",
+            {
+                "name": "WalterCreatedDocument",
+                "file_path": str(output_path),
+            },
+        )
+
+        resolved_path = tmp_path / "native-empty-session.FCStd"
+        assert created["created"] is True
+        assert created["document_name"] == "WalterCreatedDocument"
+        assert created["file_path"] == str(resolved_path)
+        assert created["state_revision"] == 0
+        assert App.ActiveDocument.Name == "WalterCreatedDocument"
+        assert resolved_path.is_file()
+        memory_dir = tmp_path / "walter_docs"
+        assert (memory_dir / "project_memory.json").is_file()
+        assert (memory_dir / "MEMORY.md").is_file()
+
+        inspected = bridge.execute("inspect_document", {})
+        assert inspected["project_memory_dir"] == str(memory_dir)
+    finally:
+        if "WalterCreatedDocument" in App.listDocuments():
+            App.closeDocument("WalterCreatedDocument")
+        bridge.revisions.detach(App)

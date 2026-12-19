@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from math import tau
 from typing import Any
 
 from walter_bridge.inspector import compact_value, object_summary
@@ -159,11 +160,20 @@ def _assert_feature_single_solid(feature: Any) -> None:
         )
 
 
+def _hide_consumed_sketch(sketch: Any) -> None:
+    if hasattr(sketch, "Visibility"):
+        sketch.Visibility = False
+    import FreeCAD
+
+    if bool(FreeCAD.GuiUp) and getattr(sketch, "ViewObject", None) is not None:
+        sketch.ViewObject.Visibility = False
+
+
 def _sketch_diagnostics(sketch: Any) -> dict[str, Any]:
     solver_messages = getattr(sketch, "SolverMessages", None)
-    dof = -1
+    dof = int(getattr(sketch, "DoF", -1))
     if isinstance(solver_messages, dict):
-        dof = int(solver_messages.get("dof", -1))
+        dof = int(solver_messages.get("dof", dof))
     return {
         "solver_ok": int(sketch.solve()) == 0,
         "fully_constrained": bool(sketch.FullyConstrained),
@@ -937,13 +947,31 @@ def _add_geometry(sketch: Any, items: Any) -> list[int]:
                 __import__("FreeCAD").Vector(0, 0, 1),
                 _number(item, "radius", positive=True),
             )
+        elif geometry_type == "arc":
+            start_angle = _number(item, "start_angle")
+            end_angle = _number(item, "end_angle")
+            angle_span = end_angle - start_angle
+            if not 0 < angle_span <= tau:
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    f"geometry[{index}] arc angle span must be greater than 0 and at most 2*pi",
+                )
+            geometry = Part.ArcOfCircle(
+                Part.Circle(
+                    _point(item.get("center"), f"geometry[{index}].center"),
+                    __import__("FreeCAD").Vector(0, 0, 1),
+                    _number(item, "radius", positive=True),
+                ),
+                start_angle,
+                end_angle,
+            )
         elif geometry_type == "point":
             geometry = Part.Point(_point(item.get("position"), f"geometry[{index}].position"))
         else:
             raise WalterRpcError(
                 "INVALID_REQUEST",
                 f"geometry[{index}].type is unsupported",
-                data={"supported_types": ["line", "circle", "point"]},
+                data={"supported_types": ["line", "circle", "arc", "point"]},
             )
         indices.append(int(sketch.addGeometry(geometry, bool(item.get("construction", False)))))
     return indices
@@ -991,6 +1019,35 @@ def _constraint(sketch_constraint: Any, item: dict[str, Any], index: int) -> Any
             _index(item["geometry"], f"constraints[{index}].geometry"),
             _number(item, "value", positive=constraint_type != "angle"),
         )
+    if constraint_type == "tangent":
+        first_position = item.get("first_position")
+        second_position = item.get("second_position")
+        if (first_position is None) != (second_position is None):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"constraints[{index}] tangent endpoint positions must be provided together",
+            )
+        if first_position is not None and second_position is not None:
+            return sketch_constraint(
+                "Tangent",
+                _index(item["first_geometry"], f"constraints[{index}].first_geometry"),
+                _index(
+                    first_position,
+                    f"constraints[{index}].first_position",
+                    minimum=1,
+                ),
+                _index(item["second_geometry"], f"constraints[{index}].second_geometry"),
+                _index(
+                    second_position,
+                    f"constraints[{index}].second_position",
+                    minimum=1,
+                ),
+            )
+        return sketch_constraint(
+            "Tangent",
+            _index(item["first_geometry"], f"constraints[{index}].first_geometry"),
+            _index(item["second_geometry"], f"constraints[{index}].second_geometry"),
+        )
     if constraint_type == "fix":
         return sketch_constraint(
             "Block",
@@ -1010,6 +1067,7 @@ def _constraint(sketch_constraint: Any, item: dict[str, Any], index: int) -> Any
                 "radius",
                 "diameter",
                 "angle",
+                "tangent",
                 "fix",
             ]
         },
@@ -1136,6 +1194,7 @@ def _add_feature(document: Any, params: dict[str, Any], type_id: str) -> dict[st
     else:
         _assert_feature_single_solid(feature)
     dressup_insertion = _finish_dressup_insertion(document, body, feature, insertion)
+    _hide_consumed_sketch(sketch)
     return _result(
         feature,
         body={"Name": body.Name, "Label": body.Label},
@@ -1210,6 +1269,7 @@ def add_revolution(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     else:
         _assert_feature_single_solid(revolution)
     dressup_insertion = _finish_dressup_insertion(document, body, revolution, insertion)
+    _hide_consumed_sketch(sketch)
     return _result(
         revolution,
         body={"Name": body.Name, "Label": body.Label},
@@ -1467,6 +1527,7 @@ def _countersink_pocket(
         _assert_single_solid(document, body)
     else:
         _assert_feature_single_solid(pocket)
+    _hide_consumed_sketch(sketch)
     return pocket
 
 

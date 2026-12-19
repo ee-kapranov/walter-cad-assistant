@@ -144,6 +144,32 @@ def test_design_alignment_owns_engineering_pushback_boundary() -> None:
     )
 
 
+def test_stress_test_skill_rules_are_explicit_and_isolated() -> None:
+    alignment = (
+        SKILLS / "walter-design-alignment" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+    native = (
+        SKILLS / "walter-native-modeling" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+
+    for required in (
+        "feature placement",
+        "one end",
+        "both ends",
+        "symmetric",
+        "edge offsets or spacing",
+    ):
+        assert required in alignment
+    assert "Minimal feature tree for flat 2.5D profiles" in native
+    assert "one clean\n    fully constrained profile sketch plus one Pad" in native
+    assert "Minimal feature tree for flat 2.5D profiles" not in alignment
+    assert "feature placement" not in native
+    assert "tree_hygiene_warnings" in native
+    assert "never create a duplicate Body" in native
+    assert "walter_docs/project_memory.json" in alignment
+    assert "Never\n   write project memory for an unsaved document" in alignment
+
+
 def test_hybrid_multi_file_architecture_is_complete_and_isolated() -> None:
     alignment = (
         SKILLS / "walter-design-alignment" / "SKILL.md"

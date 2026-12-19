@@ -216,9 +216,11 @@ def _sketch_metrics(sketch: Any) -> dict[str, Any] | None:
         "geometry_count": int(sketch.GeometryCount),
         "constraint_count": int(sketch.ConstraintCount),
         "fully_constrained": bool(sketch.FullyConstrained),
-        "solver_dof": int(sketch.SolverMessages.get("dof", -1))
+        "solver_dof": int(
+            sketch.SolverMessages.get("dof", getattr(sketch, "DoF", -1))
+        )
         if isinstance(getattr(sketch, "SolverMessages", None), dict)
-        else None,
+        else int(getattr(sketch, "DoF", -1)) if hasattr(sketch, "DoF") else None,
         "constraints": constraints,
     }
 

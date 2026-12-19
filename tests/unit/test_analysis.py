@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from walter_bridge.analysis import audit_geometry
+from walter_bridge.inspector import tree_hygiene_warnings
 from walter_bridge.protocol import WalterRpcError
 
 
@@ -181,3 +182,66 @@ def test_audit_geometry_requires_unique_existing_shapes() -> None:
         audit_geometry(document, 0, {"object_names": ["Missing"]})
     with pytest.raises(WalterRpcError, match="no auditable shape"):
         audit_geometry(document, 0, {"object_names": ["Empty"]})
+
+
+def test_tree_hygiene_detects_duplicate_bodies_without_false_positives() -> None:
+    first = FakeObject("Body", FakeShape("First"))
+    first.TypeId = "PartDesign::Body"
+    duplicate = FakeObject("Body001", FakeShape("Duplicate"))
+    duplicate.TypeId = "PartDesign::Body"
+    distinct = FakeObject("Body002", FakeShape("Distinct"))
+    distinct.TypeId = "PartDesign::Body"
+    distinct.Shape.Volume = 1010.0
+    distinct.Shape.BoundBox.XMin = 0.2
+    document = FakeDocument([first, duplicate, distinct])
+
+    warnings = tree_hygiene_warnings(document)
+    duplicate_warnings = [
+        warning
+        for warning in warnings
+        if warning["code"] == "DUPLICATE_BODY_GEOMETRY"
+    ]
+
+    assert len(duplicate_warnings) == 1
+    assert duplicate_warnings[0]["object_names"] == ["Body", "Body001"]
+    assert duplicate_warnings == sorted(
+        duplicate_warnings,
+        key=lambda warning: warning["object_names"],
+    )
+    assert all(
+        warning["recommended_delete_object_names"][-1] != "Body"
+        for warning in duplicate_warnings
+    )
+    assert all(
+        warning["metrics"]["volume_ratio"] <= 0.001
+        and warning["metrics"]["max_bounding_box_delta_mm"] <= 0.1
+        for warning in duplicate_warnings
+    )
+
+
+def test_tree_hygiene_detects_empty_bodies_and_duplicate_varsets() -> None:
+    empty = FakeObject("Body", None)
+    empty.TypeId = "PartDesign::Body"
+    first_varset = SimpleNamespace(
+        Name="Parameters",
+        Label="Parameters",
+        TypeId="App::VarSet",
+        PropertiesList=["Wall", "Label", "Shape"],
+        Wall=1.5,
+    )
+    first_varset.getExpression = lambda _name: None
+    second_varset = SimpleNamespace(
+        Name="Parameters001",
+        Label="Parameters",
+        TypeId="App::VarSet",
+        PropertiesList=["Wall", "Label", "Shape"],
+        Wall=1.5,
+    )
+    second_varset.getExpression = lambda _name: None
+    document = FakeDocument([empty, first_varset, second_varset])  # type: ignore[list-item]
+
+    warnings = tree_hygiene_warnings(document)
+
+    assert {"EMPTY_BODY", "ORPHANED_BODY", "DUPLICATE_VARSET"} <= {
+        warning["code"] for warning in warnings
+    }

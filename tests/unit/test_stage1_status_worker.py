@@ -438,8 +438,10 @@ def test_fem_child_writes_structured_snapshot_result(
         encoding="utf-8",
     )
     closed: list[str] = []
+    original = SimpleNamespace(Name="Beam")
     child_document = SimpleNamespace(
         Name="SnapshotDocument",
+        Objects=[original],
         recompute=lambda: True,
         saveCopy=lambda path: Path(path).write_bytes(b"solved"),
     )
@@ -452,10 +454,15 @@ def test_fem_child_writes_structured_snapshot_result(
     monkeypatch.setitem(sys.modules, "FreeCAD", child_app)
     monkeypatch.setattr(
         "walter_bridge.fem.run_fem_analysis",
-        lambda _app, _document, revision, _params: {
-            "state_revision": revision,
-            "solved": True,
-        },
+        lambda _app, document, revision, _params: (
+            document.Objects.append(
+                SimpleNamespace(Name="FEMResult", TypeId="Fem::FemResultObject")
+            ),
+            {
+                "state_revision": revision,
+                "solved": True,
+            },
+        )[1],
     )
 
     child_main(str(request_path), str(result_path))
@@ -463,8 +470,228 @@ def test_fem_child_writes_structured_snapshot_result(
     child_result = json.loads(result_path.read_text(encoding="utf-8"))
     assert child_result["state_revision"] == 7
     assert child_result["solved"] is True
+    assert child_result["fem_object_names"] == ["FEMResult"]
     assert Path(child_result["solved_document_path"]).read_bytes() == b"solved"
     assert closed == ["SnapshotDocument"]
+
+
+def test_fem_child_rejects_new_protected_source_objects(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    snapshot = workspace / "snapshot.FCStd"
+    snapshot.write_bytes(b"snapshot")
+    request_path = workspace / "request.json"
+    result_path = workspace / "result.json"
+    request_path.write_text(
+        json.dumps(
+            {
+                "document_path": str(snapshot),
+                "state_revision": 1,
+                "params": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    child_document = SimpleNamespace(
+        Name="SnapshotDocument",
+        Objects=[SimpleNamespace(Name="Beam", TypeId="PartDesign::Feature")],
+        recompute=lambda: True,
+        saveCopy=lambda _path: pytest.fail("protected artifact must not be saved"),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "FreeCAD",
+        SimpleNamespace(
+            openDocument=lambda _path: child_document,
+            closeDocument=lambda _name: None,
+        ),
+    )
+    monkeypatch.setattr(
+        "walter_bridge.fem.run_fem_analysis",
+        lambda _app, document, _revision, _params: (
+            document.Objects.append(
+                SimpleNamespace(
+                    Name="ImportedGeometry",
+                    TypeId="PartDesign::Body",
+                )
+            ),
+            {"solved": True},
+        )[1],
+    )
+
+    child_main(str(request_path), str(result_path))
+
+    error = json.loads(result_path.read_text(encoding="utf-8"))["worker_error"]
+    assert error["error_code"] == "SOLVER_FAILED"
+    assert error["data"]["object_names"] == ["ImportedGeometry"]
+
+
+def test_fem_child_excludes_non_fem_diagnostics_from_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    snapshot = workspace / "snapshot.FCStd"
+    snapshot.write_bytes(b"snapshot")
+    request_path = workspace / "request.json"
+    result_path = workspace / "result.json"
+    request_path.write_text(
+        json.dumps(
+            {
+                "document_path": str(snapshot),
+                "state_revision": 1,
+                "params": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    child_document = SimpleNamespace(
+        Name="SnapshotDocument",
+        Objects=[SimpleNamespace(Name="Beam", TypeId="PartDesign::Feature")],
+        recompute=lambda: True,
+        saveCopy=lambda path: Path(path).write_bytes(b"solved"),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "FreeCAD",
+        SimpleNamespace(
+            openDocument=lambda _path: child_document,
+            closeDocument=lambda _name: None,
+        ),
+    )
+    monkeypatch.setattr(
+        "walter_bridge.fem.run_fem_analysis",
+        lambda _app, document, _revision, _params: (
+            document.Objects.extend(
+                [
+                    SimpleNamespace(
+                        Name="FEMResult",
+                        TypeId="Fem::FemResultObject",
+                    ),
+                    SimpleNamespace(
+                        Name="ccx_dat_file",
+                        TypeId="App::TextDocument",
+                    ),
+                ]
+            ),
+            {"solved": True},
+        )[1],
+    )
+
+    child_main(str(request_path), str(result_path))
+
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    assert result["fem_object_names"] == ["FEMResult"]
+
+
+def test_repeated_fem_result_imports_do_not_duplicate_source_dag_objects(
+    tmp_path: Path,
+) -> None:
+    class ImportedObject:
+        def __init__(
+            self,
+            name: str,
+            type_id: str,
+            *,
+            label: str | None = None,
+        ) -> None:
+            self.Name = name
+            self.Label = label or name
+            self.TypeId = type_id
+            self.PropertiesList: list[str] = []
+
+        def isDerivedFrom(self, type_id: str) -> bool:
+            return self.TypeId == type_id
+
+    class FemResult(ImportedObject):
+        def __init__(self, source: ImportedObject) -> None:
+            super().__init__("FEMResult", "Fem::FemResultObject")
+            self.Source = source
+            self.PropertiesList = ["Source"]
+
+        def getTypeIdOfProperty(self, name: str) -> str:
+            assert name == "Source"
+            return "App::PropertyLink"
+
+    class Document:
+        def __init__(self) -> None:
+            self.Objects = [
+                ImportedObject("Body", "PartDesign::Body"),
+                ImportedObject("Sketch", "Sketcher::SketchObject"),
+                ImportedObject("Parameters", "App::VarSet"),
+            ]
+
+        def getObject(self, name: str) -> ImportedObject | None:
+            return next((obj for obj in self.Objects if obj.Name == name), None)
+
+        def removeObject(self, name: str) -> None:
+            self.Objects = [obj for obj in self.Objects if obj.Name != name]
+
+        def mergeProject(self, _path: str) -> None:
+            body_copy = ImportedObject(
+                "Body001",
+                "PartDesign::Body",
+                label="Body",
+            )
+            sketch_copy = ImportedObject(
+                "Sketch001",
+                "Sketcher::SketchObject",
+                label="Sketch",
+            )
+            varset_copy = ImportedObject(
+                "Parameters001",
+                "App::VarSet",
+                label="Parameters",
+            )
+            self.Objects.extend(
+                [
+                    body_copy,
+                    sketch_copy,
+                    varset_copy,
+                    ImportedObject(
+                        "FEMAnalysisMaterial",
+                        "App::MaterialObjectPython",
+                    ),
+                    FemResult(body_copy),
+                ]
+            )
+
+    artifact = tmp_path / "solved.FCStd"
+    artifact.write_bytes(b"artifact")
+    document = Document()
+
+    for _ in range(2):
+        BridgeDispatcher._merge_fem_artifact(
+            document,
+            artifact,
+            fem_object_names=["FEMAnalysisMaterial", "FEMResult"],
+        )
+        assert [
+            obj.Name
+            for obj in document.Objects
+            if obj.TypeId == "PartDesign::Body"
+        ] == ["Body"]
+        assert [
+            obj.Name
+            for obj in document.Objects
+            if obj.TypeId == "Sketcher::SketchObject"
+        ] == ["Sketch"]
+        assert [
+            obj.Name
+            for obj in document.Objects
+            if obj.TypeId == "App::VarSet"
+        ] == ["Parameters"]
+        result = document.getObject("FEMResult")
+        assert isinstance(result, FemResult)
+        assert result.Source is document.getObject("Body")
+        assert (
+            document.getObject("FEMAnalysisMaterial").TypeId
+            == "App::MaterialObjectPython"
+        )
 
 
 def test_fem_child_rejects_document_outside_snapshot_workspace(
