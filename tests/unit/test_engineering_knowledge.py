@@ -76,6 +76,49 @@ def test_fts5_search_returns_exact_structured_provenance(tmp_path: Path) -> None
     assert anti_pattern["data"]["recommended_default"]
 
 
+@pytest.mark.parametrize(
+    ("query", "expected_id"),
+    [
+        (
+            "countersunk M5 flat L bracket FDM",
+            "fdm-bracket-thin-double-rib-countersink",
+        ),
+        (
+            "L bracket upright bend crease print Z layers",
+            "fdm-l-bracket-xy-orientation",
+        ),
+        (
+            "monolithic XYZ corner [1 1 1] tetrahedral gussets",
+            "fdm-three-way-corner-orientation",
+        ),
+        (
+            "2020 extrusion wrap around socket 4 screw L bracket",
+            "fdm-extrusion-wraparound-socket",
+        ),
+        (
+            "PLA bolted clamping preload creep compression limiter",
+            "fdm-pla-sustained-load-creep",
+        ),
+    ],
+)
+def test_fts5_bracket_rules_return_exact_provenance(
+    tmp_path: Path,
+    query: str,
+    expected_id: str,
+) -> None:
+    with EngineeringKnowledgeIndex(
+        lessons_path=tmp_path / "walter-cad" / "lessons_learned.json"
+    ) as index:
+        results = index.search(query, process="fdm", limit=10)
+
+    match = next(item for item in results if item["entry_id"] == expected_id)
+    assert match["kind"] == "anti_pattern"
+    assert match["source_file"] == "knowledge/anti_patterns.json"
+    assert match["version"] == 1
+    assert match["data"]["id"] == expected_id
+    assert match["data"]["recommended_default"]
+
+
 def test_lesson_persistence_is_atomic_private_and_reloadable(tmp_path: Path) -> None:
     lessons_path = tmp_path / "walter-cad" / "lessons_learned.json"
     with EngineeringKnowledgeIndex(lessons_path=lessons_path) as index:
@@ -104,6 +147,108 @@ def test_lesson_persistence_is_atomic_private_and_reloadable(tmp_path: Path) -> 
     assert matches[0]["data"] == recorded["data"]
 
 
+def test_project_memory_and_markdown_are_retrievable_with_provenance(
+    tmp_path: Path,
+) -> None:
+    from walter_mcp.project_memory import ProjectMemoryStore
+
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    store = ProjectMemoryStore(project_root)
+    recorded = store.append(
+        "decision",
+        "Use satin anodized 6061 aluminum for the enclosure.",
+        document_ref="01_parts/enclosure.FCStd",
+    )
+    notes_dir = project_root / "walter_docs"
+    notes_dir.mkdir(exist_ok=True)
+    (notes_dir / "notes.md").write_text(
+        "# Supplier note\nThe approved anodizer requires masking coupons.\n",
+        encoding="utf-8",
+    )
+
+    with EngineeringKnowledgeIndex(
+        project_dir=project_root,
+        scope="project",
+    ) as index:
+        memory = index.search("satin anodized 6061 enclosure")
+        document = index.search("approved anodizer masking coupons")
+        generated = index.search("Canonical data lives in project")
+
+    assert memory[0]["kind"] == "project_memory"
+    assert memory[0]["entry_id"] == recorded["entry_id"]
+    assert memory[0]["document_ref"] == "01_parts/enclosure.FCStd"
+    assert memory[0]["source_file"] == str(store.path)
+    assert document[0]["kind"] == "project_doc"
+    assert document[0]["source_file"].endswith("notes.md")
+    assert all(
+        Path(item["source_file"]).name != "MEMORY.md"
+        for item in generated
+    )
+
+
+def test_project_lesson_recording_uses_visible_document_memory(tmp_path: Path) -> None:
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+
+    with EngineeringKnowledgeIndex(
+        project_dir=project_root,
+        scope="project",
+    ) as index:
+        recorded = index.record_lesson(
+            "Bracket wall trial",
+            "fdm",
+            "PETG",
+            "A reinforced wall survived the clamp load.",
+            ["petg", "wall"],
+            document_ref="01_parts/bracket.FCStd",
+        )
+        matches = index.search("clamp load PETG")
+
+    assert recorded["kind"] == "project_memory"
+    assert recorded["document_ref"] == "01_parts/bracket.FCStd"
+    assert matches[0]["kind"] == "project_memory"
+    assert matches[0]["source_file"].endswith(".walter/project_memory.json")
+
+
+def test_project_memory_results_rank_ahead_of_global_matches(tmp_path: Path) -> None:
+    from walter_mcp.project_memory import ProjectMemoryStore
+
+    global_lessons = tmp_path / "lessons_learned.json"
+    global_lessons.write_text(
+        json.dumps(
+            [
+                {
+                    "id": "11111111-1111-4111-8111-111111111111",
+                    "title": "Global PETG lesson",
+                    "process": "fdm",
+                    "material": "PETG",
+                    "lesson": "Use PETG for durable enclosure work.",
+                    "tags": ["petg"],
+                    "version": 1,
+                    "created_at": "2026-12-18T00:00:00Z",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    project_root = tmp_path / "project"
+    ProjectMemoryStore(project_root).append(
+        "decision",
+        "Use PETG for this enclosure because service support is available.",
+    )
+
+    with EngineeringKnowledgeIndex(
+        lessons_path=global_lessons,
+        project_dir=project_root,
+        scope="project",
+    ) as index:
+        matches = index.search("PETG enclosure")
+
+    assert matches[0]["kind"] == "project_memory"
+    assert {match["kind"] for match in matches} >= {"project_memory", "lesson"}
+
+
 def test_lesson_validation_happens_before_creating_storage(tmp_path: Path) -> None:
     lessons_path = tmp_path / "walter-cad" / "lessons_learned.json"
     with (
@@ -120,9 +265,13 @@ def test_mcp_knowledge_tools_have_exact_profiles_and_no_orphans() -> None:
     from walter_mcp.toolsets import resolve_toolsets, toolset_membership
 
     membership = toolset_membership()
-    knowledge_tools = {"search_engineering_knowledge", "record_engineering_lesson"}
-    assert knowledge_tools.issubset(set(membership["core"]))
-    assert knowledge_tools.issubset(set(membership["local"]))
+    assert {
+        "search_engineering_knowledge",
+        "record_engineering_lesson",
+    }.issubset(set(membership["core"]))
+    assert "search_engineering_knowledge" in membership["local"]
+    assert "record_engineering_lesson" not in membership["local"]
+    assert "create_document" in membership["local"]
     assert len(membership["local"]) == 16
     assert "get_background_job_status" not in membership["local"]
     assert "cancel_background_job" not in membership["local"]

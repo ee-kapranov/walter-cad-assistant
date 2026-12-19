@@ -20,6 +20,33 @@ from walter_bridge.viewport import _restore_camera, _snapshot_camera, capture_vi
 
 DEFAULT_TIMEOUT_SECONDS = 45.0
 DEFAULT_MESH_SIZE_MM = 5.0
+PROTECTED_FEM_IMPORT_TYPE_IDS = frozenset(
+    {
+        "PartDesign::Body",
+        "Sketcher::SketchObject",
+        "App::VarSet",
+    }
+)
+FEM_ARTIFACT_TYPE_IDS = frozenset({"App::MaterialObjectPython"})
+
+
+def is_fem_artifact_object(obj: Any) -> bool:
+    """Return whether an object is valid inside the solved FEM artifact graph."""
+    type_id = str(getattr(obj, "TypeId", ""))
+    if type_id.startswith("Fem::") or type_id in FEM_ARTIFACT_TYPE_IDS:
+        return True
+    derived_from = getattr(obj, "isDerivedFrom", None)
+    return bool(
+        callable(derived_from)
+        and any(
+            derived_from(candidate)
+            for candidate in (
+                "Fem::FemAnalysis",
+                "Fem::FemMeshObject",
+                "Fem::FemResultObject",
+            )
+        )
+    )
 DEFAULT_YOUNGS_MODULUS_MPA = 210_000.0
 DEFAULT_POISSON_RATIO = 0.3
 DEFAULT_DENSITY_KG_M3 = 7_850.0
@@ -1132,6 +1159,9 @@ def child_main(request_path: str, result_path: str) -> None:
         if snapshot.parent != workspace or snapshot.suffix.lower() != ".fcstd":
             raise ValueError("FEM worker document must be an FCStd snapshot in its workspace")
         document = child_app.openDocument(str(snapshot))
+        original_object_names = {
+            obj.Name for obj in getattr(document, "Objects", [])
+        }
         result = run_fem_analysis(
             child_app,
             document,
@@ -1139,6 +1169,25 @@ def child_main(request_path: str, result_path: str) -> None:
             params,
         )
         document.recompute()
+        added_objects = [
+            obj
+            for obj in getattr(document, "Objects", [])
+            if obj.Name not in original_object_names
+        ]
+        protected_objects = sorted(
+            obj.Name
+            for obj in added_objects
+            if obj.TypeId in PROTECTED_FEM_IMPORT_TYPE_IDS
+        )
+        if protected_objects:
+            raise WalterRpcError(
+                "SOLVER_FAILED",
+                "FEM solve created protected source-DAG objects",
+                data={"object_names": protected_objects},
+            )
+        fem_object_names = sorted(
+            obj.Name for obj in added_objects if is_fem_artifact_object(obj)
+        )
         solved_document_path = output_file.with_name("solved.FCStd")
         document.saveCopy(str(solved_document_path))
         output_file.write_text(
@@ -1146,6 +1195,7 @@ def child_main(request_path: str, result_path: str) -> None:
                 {
                     **result,
                     "solved_document_path": str(solved_document_path),
+                    "fem_object_names": fem_object_names,
                 },
                 ensure_ascii=False,
                 allow_nan=False,

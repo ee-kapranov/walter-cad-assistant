@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import sys
+from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from walter_bridge.inspector import (
     MAX_METADATA_LENGTH,
@@ -10,6 +14,14 @@ from walter_bridge.inspector import (
     sanitize_model_string,
 )
 from walter_bridge.snapshot import semantic_object
+
+
+@pytest.fixture(autouse=True)
+def stub_project_memory_scaffold(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "walter_bridge.inspector.ensure_project_memory_scaffold",
+        lambda _path: Path("/tmp/walter_docs"),
+    )
 
 
 class FakeShape:
@@ -73,6 +85,68 @@ def test_inspect_document_tags_and_sanitizes_untrusted_metadata() -> None:
     assert "\x00" not in result["Label"]
     assert len(result["objects"][0]["Label"]) == MAX_METADATA_LENGTH
     assert result["objects"][0]["Status"] == ["ready"]
+    assert result["in_edit_mode"] is False
+    assert result["project_root"] == "/tmp"
+    assert result["project_memory_dir"] == "/tmp/walter_docs"
+
+
+def test_inspect_document_reports_gui_edit_mode(monkeypatch) -> None:
+    gui_document = SimpleNamespace(getInEdit=lambda: object())
+    monkeypatch.setitem(
+        sys.modules,
+        "FreeCADGui",
+        SimpleNamespace(
+            getDocument=lambda _name: gui_document,
+            ActiveDocument=gui_document,
+            Control=SimpleNamespace(activeDialog=lambda: False),
+        ),
+    )
+    app = FakeApp()
+    app.GuiUp = True
+
+    assert inspect_document(app, 4)["in_edit_mode"] is True
+
+
+def test_inspect_document_allows_passive_assembly_editor(monkeypatch) -> None:
+    gui_document = SimpleNamespace(
+        getInEdit=lambda: SimpleNamespace(
+            TypeId="AssemblyGui::ViewProviderAssembly",
+        )
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "FreeCADGui",
+        SimpleNamespace(
+            getDocument=lambda _name: gui_document,
+            ActiveDocument=gui_document,
+            Control=SimpleNamespace(activeDialog=lambda: False),
+        ),
+    )
+    app = FakeApp()
+    app.GuiUp = True
+
+    assert inspect_document(app, 4)["in_edit_mode"] is False
+
+
+def test_inspect_document_reports_active_task_dialog(monkeypatch) -> None:
+    gui_document = SimpleNamespace(
+        getInEdit=lambda: SimpleNamespace(
+            TypeId="AssemblyGui::ViewProviderAssembly",
+        )
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "FreeCADGui",
+        SimpleNamespace(
+            getDocument=lambda _name: gui_document,
+            ActiveDocument=gui_document,
+            Control=SimpleNamespace(activeDialog=lambda: object()),
+        ),
+    )
+    app = FakeApp()
+    app.GuiUp = True
+
+    assert inspect_document(app, 4)["in_edit_mode"] is True
 
 
 def test_selection_tags_and_sanitizes_untrusted_metadata() -> None:

@@ -16,18 +16,26 @@ from walter_bridge.protocol import request_message
 from walter_bridge.server import WalterBridgeServer
 from walter_mcp.audit import AuditMiddleware, McpAuditLog
 from walter_mcp.client import WalterClient, WalterClientError
+from walter_mcp.project_memory import ProjectMemoryError
 from walter_mcp.server import ClipPlaneInput
 from walter_mcp.server import activate_document as activate_document_tool
+from walter_mcp.server import append_project_memory as append_project_memory_tool
 from walter_mcp.server import attach_reference_image as attach_reference_image_tool
 from walter_mcp.server import audit_dfm as audit_dfm_tool
 from walter_mcp.server import capture_viewport as capture_viewport_tool
+from walter_mcp.server import create_document as create_document_tool
 from walter_mcp.server import create_techdraw_page as create_techdraw_page_tool
 from walter_mcp.server import export_manufacturing as export_manufacturing_tool
 from walter_mcp.server import export_semantic_snapshot as export_semantic_snapshot_tool
+from walter_mcp.server import get_project_memory as get_project_memory_tool
 from walter_mcp.server import open_document as open_document_tool
 from walter_mcp.server import query_document as query_document_tool
+from walter_mcp.server import record_engineering_lesson as record_lesson_tool
 from walter_mcp.server import run_fem_analysis as run_fem_analysis_tool
 from walter_mcp.server import save_document_as as save_document_as_tool
+from walter_mcp.server import (
+    search_engineering_knowledge as search_knowledge_tool,
+)
 from walter_mcp.server import server as mcp_server
 from walter_mcp.server import set_object_property as set_object_property_tool
 
@@ -51,7 +59,14 @@ class EchoDispatcher:
     def recent_transactions(self) -> list[dict[str, object]]:
         return []
 
-    def submit(self, method: str, params: dict[str, object]) -> Future[dict[str, object]]:
+    def submit(
+        self,
+        method: str,
+        params: dict[str, object],
+        *,
+        session_mode: str = "write",
+    ) -> Future[dict[str, object]]:
+        assert session_mode in {"read_only", "write"}
         self.submitted.append((method, params))
         future: Future[dict[str, object]] = Future()
         future.set_result(
@@ -548,6 +563,7 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert "not observable in the MCP audit log" in mcp_server.instructions
     assert "get_project_memory" in mcp_server.instructions
     assert "append_project_memory" in mcp_server.instructions
+    assert "show the returned active-document project_memory_path" in mcp_server.instructions
     assert "start the W.A.L.T.E.R. bridge" in mcp_server.instructions
 
     tools = {tool.name: tool for tool in asyncio.run(mcp_server.list_tools())}
@@ -557,6 +573,7 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "list_toolsets",
         "open_document",
         "activate_document",
+        "create_document",
         "save_document_as",
         "get_request_status",
         "set_agent_status",
@@ -638,6 +655,14 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     }
     assert tools["open_document"].input_schema["required"] == ["file_path"]
     assert tools["activate_document"].input_schema["required"] == ["doc_name"]
+    assert tools["create_document"].input_schema.get("required", []) == []
+    assert tools["create_document"].input_schema["properties"][
+        "use_file_dialog"
+    ] == {
+        "default": False,
+        "title": "Use File Dialog",
+        "type": "boolean",
+    }
     assert all(tool.input_schema["additionalProperties"] is False for tool in tools.values())
     assert tools["query_document"].annotations.read_only_hint is True
     assert tools["query_document"].input_schema["properties"]["limit"]["maximum"] == 200
@@ -665,6 +690,12 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert tools["cleanup_model_tree"].annotations.read_only_hint is False
     assert tools["cleanup_model_tree"].annotations.destructive_hint is True
     assert tools["append_project_memory"].annotations.open_world_hint is True
+    assert tools["append_project_memory"].input_schema["properties"][
+        "confirmation_token"
+    ]["anyOf"] == [
+        {"minLength": 1, "type": "string"},
+        {"type": "null"},
+    ]
     assert tools["search_engineering_knowledge"].annotations.read_only_hint is True
     assert tools["search_engineering_knowledge"].input_schema["required"] == ["query"]
     assert tools["search_engineering_knowledge"].input_schema["properties"]["limit"][
@@ -737,12 +768,34 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert modeling["required"] == ["object_name", "expected_revision", "geometry", "constraints"]
     assert modeling["properties"]["geometry"]["items"]["discriminator"] == {
         "mapping": {
+            "arc": "#/$defs/ArcGeometry",
             "circle": "#/$defs/CircleGeometry",
             "line": "#/$defs/LineGeometry",
             "point": "#/$defs/PointGeometry",
         },
         "propertyName": "type",
     }
+    assert modeling["properties"]["constraints"]["items"]["discriminator"]["mapping"][
+        "tangent"
+    ] == "#/$defs/TangentConstraint"
+    tangent_schema = modeling["$defs"]["TangentConstraint"]
+    assert tangent_schema["required"] == ["type", "first_geometry", "second_geometry"]
+    assert tangent_schema["properties"]["first_position"] == {
+        "anyOf": [
+            {"maximum": 3, "minimum": 1, "type": "integer"},
+            {"type": "null"},
+        ],
+        "default": None,
+        "title": "First Position",
+    }
+    arc_schema = modeling["$defs"]["ArcGeometry"]
+    assert arc_schema["required"] == [
+        "type",
+        "center",
+        "radius",
+        "start_angle",
+        "end_angle",
+    ]
     assert tools["create_sketch"].input_schema["properties"]["allow_generated_face"] == {
         "default": False,
         "title": "Allow Generated Face",
@@ -955,6 +1008,135 @@ def test_mcp_document_tools_forward_controlled_paths(
         ("open_document", {"file_path": "/tmp/bracket-copy.FCStd"}),
         ("activate_document", {"doc_name": "BracketCopy"}),
     ]
+
+
+def test_mcp_create_document_uses_extended_dialog_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, dict[str, Any], float | None]] = []
+
+    def call(
+        method: str,
+        params: dict[str, Any],
+        *,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        calls.append((method, params, timeout))
+        return {"created": True}
+
+    monkeypatch.setattr("walter_mcp.server.client.call", call)
+
+    assert create_document_tool(
+        name="NewModel",
+        use_file_dialog=True,
+    ) == {"created": True}
+    assert create_document_tool(
+        file_path="/tmp/new-model",
+    ) == {"created": True}
+    assert calls == [
+        (
+            "create_document",
+            {"name": "NewModel", "use_file_dialog": True},
+            190.0,
+        ),
+        (
+            "create_document",
+            {"file_path": "/tmp/new-model", "use_file_dialog": False},
+            None,
+        ),
+    ]
+
+
+def test_project_memory_requires_active_path_confirmation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = tmp_path / "active" / "Bracket.FCStd"
+    document.parent.mkdir()
+    document.write_bytes(b"saved")
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda method: {"file_path": str(document)}
+        if method == "inspect_document"
+        else {},
+    )
+
+    staged = append_project_memory_tool(
+        category="decision",
+        content="Use a common manufacturing datum strategy.",
+    )
+
+    assert staged["status"] == "confirmation_required"
+    assert staged["requires_engineer_confirmation"] is True
+    assert staged["active_document_path"] == str(document)
+    assert staged["project_memory_path"] == str(
+        document.parent / ".walter" / "project_memory.json"
+    )
+    assert not Path(staged["project_memory_path"]).exists()
+
+    appended = append_project_memory_tool(
+        category="decision",
+        content="Use a common manufacturing datum strategy.",
+        confirmation_token=staged["confirmation_token"],
+    )
+
+    assert appended["status"] == "appended"
+    assert appended["document_ref"] == "Bracket.FCStd"
+    assert Path(appended["path"]).is_file()
+
+
+def test_project_memory_reads_from_active_document_not_mcp_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = tmp_path / "cad" / "Active.FCStd"
+    document.parent.mkdir()
+    document.write_bytes(b"saved")
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda method: {"file_path": str(document)}
+        if method == "inspect_document"
+        else {},
+    )
+
+    memory = get_project_memory_tool()
+
+    assert memory["path"] == str(
+        document.parent / ".walter" / "project_memory.json"
+    )
+
+
+def test_project_memory_rejects_confirmation_after_active_document_changes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = tmp_path / "first" / "First.FCStd"
+    second = tmp_path / "second" / "Second.FCStd"
+    for document in (first, second):
+        document.parent.mkdir()
+        document.write_bytes(b"saved")
+    active = {"path": first}
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda method: {"file_path": str(active["path"])}
+        if method == "inspect_document"
+        else {},
+    )
+
+    staged = append_project_memory_tool(
+        category="workflow",
+        content="Run manufacturing review after the native model is stable.",
+    )
+    active["path"] = second
+
+    with pytest.raises(ProjectMemoryError, match="changed"):
+        append_project_memory_tool(
+            category="workflow",
+            content="Run manufacturing review after the native model is stable.",
+            confirmation_token=staged["confirmation_token"],
+        )
+    assert not (first.parent / ".walter" / "project_memory.json").exists()
+    assert not (second.parent / ".walter" / "project_memory.json").exists()
 
 
 def test_mcp_viewport_preserves_image_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1349,3 +1531,47 @@ def test_client_applies_and_restores_per_call_timeout(
     assert client.call("run_fem_analysis", timeout=50.0) == {"solved": True}
     assert observed == [50.0]
     assert client._socket.gettimeout() == 10.0  # type: ignore[union-attr]
+
+
+def test_project_knowledge_tools_resolve_active_saved_document(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    document = tmp_path / "project" / "01_parts" / "bracket.FCStd"
+    document.parent.mkdir(parents=True)
+    calls: list[dict[str, Any]] = []
+
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda method, params=None, **_kwargs: (
+            {"file_path": str(document)}
+            if method == "inspect_document"
+            else pytest.fail((method, params))
+        ),
+    )
+
+    def search(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        assert args == ("bracket coating",)
+        calls.append(kwargs)
+        return []
+
+    monkeypatch.setattr(
+        "walter_mcp.server.search_local_engineering_knowledge",
+        search,
+    )
+
+    assert search_knowledge_tool("bracket coating", scope="project") == []
+    assert calls[0]["document_path"] == str(document)
+
+    monkeypatch.setattr(
+        "walter_mcp.server.record_local_engineering_lesson",
+        lambda **kwargs: calls.append(kwargs) or {"recorded": True},
+    )
+    assert record_lesson_tool(
+        "Coating choice",
+        "general",
+        "aluminum",
+        "Use the approved local coating supplier.",
+        scope="project",
+    ) == {"recorded": True}
+    assert calls[-1]["document_path"] == str(document)

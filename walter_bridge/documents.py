@@ -5,9 +5,41 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from knowledge.index import ensure_project_memory_scaffold
 from walter_bridge.protocol import WalterRpcError
 
 FCSTD_SUFFIX = ".fcstd"
+
+
+def _fcstd_create_path(value: Any) -> Path:
+    if not isinstance(value, str) or not value.strip():
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "file_path must be a non-empty string",
+        )
+    candidate = Path(value.strip()).expanduser()
+    if candidate.suffix.casefold() != FCSTD_SUFFIX:
+        candidate = Path(f"{candidate}.FCStd")
+    file_path = candidate.resolve()
+    if not file_path.parent.is_dir():
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "file_path parent directory does not exist",
+            data={"file_path": str(file_path)},
+        )
+    return file_path
+
+
+def _document_name(params: dict[str, Any], file_path: Path) -> str:
+    value = params.get("name")
+    if value is None:
+        return file_path.stem
+    if not isinstance(value, str) or not value.strip():
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "name must be a non-empty string when provided",
+        )
+    return value.strip()
 
 
 def _fcstd_output_path(params: dict[str, Any]) -> tuple[Path, bool]:
@@ -100,10 +132,104 @@ def save_document_as(document: Any, params: dict[str, Any]) -> dict[str, Any]:
                 "previous_file_path": previous_path,
             },
         )
+    ensure_project_memory_scaffold(document.FileName)
     return {
         "file_path": str(output_path),
         "previous_file_path": previous_path,
         "overwrite": overwrite,
+    }
+
+
+def create_document(
+    app: Any,
+    params: dict[str, Any],
+    state_revision: Any,
+) -> dict[str, Any]:
+    """Create, activate, and save a new native FreeCAD document."""
+    use_file_dialog = params.get("use_file_dialog", False)
+    if not isinstance(use_file_dialog, bool):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "use_file_dialog must be a boolean",
+        )
+    if use_file_dialog:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "The file dialog must be opened by the Qt dispatcher",
+        )
+    file_path = _fcstd_create_path(params.get("file_path"))
+    document_name = _document_name(params, file_path)
+    if document_name in app.listDocuments():
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Document {document_name!r} is already open",
+            data={"document_name": document_name},
+        )
+
+    previous_document = app.ActiveDocument
+    previous_name = previous_document.Name if previous_document is not None else None
+    document = None
+    transaction_open = False
+    cleanup_error: Exception | None = None
+    try:
+        document = app.newDocument(document_name)
+        if document is None:
+            raise RuntimeError("newDocument returned no document")
+        app.setActiveDocument(document.Name)
+        document.openTransaction("WALTER: Create and save document")
+        transaction_open = True
+        document.recompute()
+        document.saveAs(str(file_path))
+        ensure_project_memory_scaffold(document.FileName)
+        saved_path = Path(str(getattr(document, "FileName", "") or "")).resolve()
+        if saved_path != file_path or not file_path.is_file():
+            raise WalterRpcError(
+                "DOCUMENT_IO_FAILED",
+                "FreeCAD did not persist the requested document path",
+                data={
+                    "document_name": document.Name,
+                    "file_path": str(file_path),
+                    "reported_file_path": str(saved_path),
+                },
+            )
+        document.commitTransaction()
+        transaction_open = False
+    except BaseException as exc:
+        if document is not None and transaction_open:
+            document.abortTransaction()
+        if document is not None and hasattr(app, "closeDocument"):
+            try:
+                app.closeDocument(document.Name)
+            except Exception as error:
+                cleanup_error = error
+        if previous_name is not None and previous_name in app.listDocuments():
+            app.setActiveDocument(previous_name)
+        if isinstance(exc, WalterRpcError):
+            if cleanup_error is not None:
+                exc.data["cleanup_error"] = str(cleanup_error)
+            raise
+        raise WalterRpcError(
+            "DOCUMENT_IO_FAILED",
+            f"FreeCAD could not create and save the document: {exc}",
+            data={
+                "document_name": document_name,
+                "file_path": str(file_path),
+                **(
+                    {"cleanup_error": str(cleanup_error)}
+                    if cleanup_error is not None
+                    else {}
+                ),
+            },
+        ) from exc
+
+    return {
+        "status": "created",
+        "created": True,
+        "document_name": document.Name,
+        "doc_name": document.Name,
+        "file_path": str(file_path),
+        "active_document": document.Name,
+        "state_revision": state_revision(document),
     }
 
 

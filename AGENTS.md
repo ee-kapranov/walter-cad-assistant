@@ -21,7 +21,15 @@ Before modifying ANY repository file or mutating the live FreeCAD document:
 3. **STOP and wait for explicit approval** ("Go" / "Ок") before running write tools.
    _(Exception: tiny 1–3 line read-only queries or single-line typo fixes explicitly approved upfront.)_
 
-### 0.2 Context Hygiene & Agent Handoff (Token Efficiency)
+### 0.2 Git Branch Discipline (Mandatory)
+
+- **Never commit to `master`.** Every repository change must be made and committed on a separate work branch.
+- Before starting work, check the active branch. If it is `master`, create a descriptive branch from `master` (for example, `agents/git-branch-discipline`) before editing or committing.
+- Keep one coherent unit of work per branch. Do not mix unrelated tasks on the same branch.
+- Do not switch branches or abandon uncommitted work without the engineer's explicit approval.
+- For pull requests and final handoff, identify the work branch; never present `master` as the branch containing the task changes.
+
+### 0.3 Context Hygiene & Agent Handoff (Token Efficiency)
 
 Actively protect the context window. You MUST proactively suggest one of the following whenever it saves tokens or prevents context rot:
 
@@ -98,7 +106,7 @@ Violating any invariant below is considered a critical bug:
 
 - **Co-Editing & Optimistic Locking**: Assume the human engineer edits sketches, parameters, or features between AI turns. Maintain a monotonic `state_revision` via `DocumentObserver`. Write tools accept `expected_revision`; on mismatch, return a structured conflict error rather than silently overwriting human work.
 
-- **Modal Dialog Protection**: Before executing any mutation, check `Gui.ActiveDocument.getInEdit()`. If the engineer currently has a Sketch or Task Panel open, abort immediately with structured error code `BUSY_IN_EDIT_MODE`. Never force-close a human's active dialog.
+- **Modal Dialog Protection**: Before executing any mutation, use the shared semantic guard while `FreeCAD.GuiUp` is true. Any `Gui.Control.activeDialog()` or active Sketcher editor blocks with `BUSY_IN_EDIT_MODE`; a passive `AssemblyGui::ViewProviderAssembly` edit without a Task Dialog does not. Never force-close a human's active dialog.
 
 - **Native-First Modeling (No Dumb Solids)**: Primary design geometry MUST be built using native parametric workbenches (`PartDesign::Body`, `Sketcher::SketchObject`, `App::VarSet`, `Assembly`, `SheetMetal`). Do NOT use `Part.show(shape)` or raw build123d / CadQuery B-Rep dumps for primary design features.
 

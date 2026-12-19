@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Event, Thread, get_ident
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -136,8 +138,9 @@ class FakeDocument:
 
 
 class FakeGui:
-    def __init__(self, editor: Any = None) -> None:
+    def __init__(self, editor: Any = None, active_dialog: Any = False) -> None:
         self.ActiveDocument = FakeGuiDocument(editor)
+        self.Control = SimpleNamespace(activeDialog=lambda: active_dialog)
         self.update_count = 0
 
     def updateGui(self) -> None:
@@ -153,6 +156,8 @@ class FakeGuiDocument:
 
 
 class FakeApp:
+    GuiUp = False
+
     def __init__(self, document: FakeDocument | None) -> None:
         self.ActiveDocument = document
         self.Console = FakeConsole()
@@ -178,6 +183,20 @@ class FakeApp:
         self.ActiveDocument = document
         document.observer = self._observer
         return document
+
+    def newDocument(self, name: str) -> FakeDocument:
+        if name in self._documents:
+            raise RuntimeError(f"Document {name!r} already exists")
+        document = FakeDocument(Name=name, Label=name)
+        self._documents[name] = document
+        self.ActiveDocument = document
+        document.observer = self._observer
+        return document
+
+    def closeDocument(self, name: str) -> None:
+        document = self._documents.pop(name)
+        if self.ActiveDocument is document:
+            self.ActiveDocument = None
 
     def addDocumentObserver(self, observer: Any) -> None:
         self._observer = observer
@@ -374,6 +393,234 @@ def test_open_document_activates_fcstd_without_transaction(tmp_path: Path) -> No
     assert gui.update_count == 1
 
 
+def test_inspect_document_returns_clean_empty_session_state() -> None:
+    bridge = BridgeDispatcher(FakeApp(None), gui=None)
+    bridge.revisions.attach(bridge.app)
+
+    assert bridge.execute("inspect_document", {}) == {
+        "has_active_document": False,
+        "document_name": None,
+        "file_path": None,
+        "in_edit_mode": False,
+        "project_root": None,
+        "project_memory_dir": None,
+        "state_revision": 0,
+    }
+
+
+def test_inspect_saved_document_scaffolds_project_memory(
+    tmp_path: Path,
+) -> None:
+    file_path = tmp_path / "01_parts" / "Part.FCStd"
+    file_path.parent.mkdir()
+    file_path.write_bytes(b"saved FCStd")
+    document = FakeDocument(FileName=str(file_path))
+    bridge = BridgeDispatcher(FakeApp(document), gui=None)
+    bridge.revisions.attach(bridge.app)
+
+    result = bridge.execute("inspect_document", {})
+
+    memory_dir = tmp_path / ".walter"
+    assert result["project_memory_dir"] == str(memory_dir)
+    assert (memory_dir / "project_memory.json").is_file()
+    assert (memory_dir / "MEMORY.md").is_file()
+
+
+def test_create_document_with_explicit_path_saves_and_activates(
+    tmp_path: Path,
+) -> None:
+    app = FakeApp(None)
+    bridge = BridgeDispatcher(app, FakeGui())
+    bridge.revisions.attach(app)
+    output_path = tmp_path / "new-model"
+
+    result = bridge.execute(
+        "create_document",
+        {"name": "NewModel", "file_path": str(output_path)},
+    )
+
+    resolved_path = tmp_path / "new-model.FCStd"
+    assert result["status"] == "created"
+    assert result["created"] is True
+    assert result["document_name"] == "NewModel"
+    assert result["file_path"] == str(resolved_path)
+    assert result["state_revision"] == 0
+    assert app.ActiveDocument.Name == "NewModel"
+    assert resolved_path.is_file()
+    assert app.ActiveDocument.open_count == app.ActiveDocument.commit_count == 1
+    memory_dir = tmp_path / ".walter"
+    assert (memory_dir / "project_memory.json").is_file()
+    assert (memory_dir / "MEMORY.md").is_file()
+
+    inspected = bridge.execute("inspect_document", {})
+    assert inspected["project_memory_dir"] == str(memory_dir)
+
+
+def test_create_document_dialog_is_unavailable_headless() -> None:
+    bridge = BridgeDispatcher(FakeApp(None), gui=None)
+    bridge.revisions.attach(bridge.app)
+
+    assert bridge.execute(
+        "create_document",
+        {"name": "NewModel", "use_file_dialog": True},
+    ) == {
+        "status": "error",
+        "error_code": "GUI_DIALOG_UNAVAILABLE",
+        "created": False,
+    }
+
+
+class FakeSignal:
+    def __init__(self) -> None:
+        self.callbacks: list[Any] = []
+
+    def connect(self, callback: Any) -> None:
+        self.callbacks.append(callback)
+
+    def emit(self, value: Any = None) -> None:
+        for callback in list(self.callbacks):
+            if value is None:
+                callback()
+            else:
+                callback(value)
+
+
+class FakeFileDialog:
+    AcceptSave = object()
+    AnyFile = object()
+    instances: list[FakeFileDialog] = []
+
+    def __init__(self) -> None:
+        self.fileSelected = FakeSignal()
+        self.rejected = FakeSignal()
+        self.accept_mode: Any = None
+        self.file_mode: Any = None
+        self.name_filter: str | None = None
+        self.suffix: str | None = None
+        self.selected_file: str | None = None
+        self.opened = False
+        self.closed = False
+        self.deleted = False
+        self.instances.append(self)
+
+    def setAcceptMode(self, value: Any) -> None:
+        self.accept_mode = value
+
+    def setFileMode(self, value: Any) -> None:
+        self.file_mode = value
+
+    def setNameFilter(self, value: str) -> None:
+        self.name_filter = value
+
+    def setDefaultSuffix(self, value: str) -> None:
+        self.suffix = value
+
+    def selectFile(self, value: str) -> None:
+        self.selected_file = value
+
+    def open(self) -> None:
+        self.opened = True
+
+    def close(self) -> None:
+        self.closed = True
+
+    def deleteLater(self) -> None:
+        self.deleted = True
+
+
+def gui_dialog_bridge(monkeypatch: pytest.MonkeyPatch) -> tuple[BridgeDispatcher, FakeApp]:
+    FakeFileDialog.instances = []
+    monkeypatch.setitem(
+        sys.modules,
+        "PySide",
+        SimpleNamespace(
+            QtWidgets=SimpleNamespace(QFileDialog=FakeFileDialog),
+        ),
+    )
+    app = FakeApp(None)
+    app.GuiUp = True
+    bridge = BridgeDispatcher(app, FakeGui())
+    bridge.revisions.attach(app)
+    return bridge, app
+
+
+def dialog_params(bridge: BridgeDispatcher) -> dict[str, Any]:
+    return {
+        "name": "NewModel",
+        "use_file_dialog": True,
+        "request_id": "create-dialog",
+        "deadline_ms": bridge._now_ms() + 1_000_000,
+    }
+
+
+def test_create_document_dialog_accepts_selected_file_without_blocking(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    bridge, app = gui_dialog_bridge(monkeypatch)
+    future = bridge.submit("create_document", dialog_params(bridge))
+
+    assert bridge.drain() == 1
+    assert not future.done()
+    dialog = FakeFileDialog.instances[0]
+    assert dialog.opened is True
+    assert dialog.name_filter == "FreeCAD Document (*.FCStd)"
+    assert dialog.suffix == "FCStd"
+    assert dialog.selected_file == "NewModel.FCStd"
+    assert bridge.active_requests[0]["status"] == "running"
+
+    output_path = tmp_path / "selected"
+    dialog.fileSelected.emit(str(output_path))
+
+    result = future.result()
+    assert result["created"] is True
+    assert result["file_path"] == f"{output_path}.FCStd"
+    assert app.ActiveDocument.Name == "NewModel"
+    assert dialog.closed is True
+    assert dialog.deleted is True
+    assert bridge.active_requests == []
+
+
+def test_create_document_dialog_cancel_does_not_mutate_app(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bridge, app = gui_dialog_bridge(monkeypatch)
+    future = bridge.submit("create_document", dialog_params(bridge))
+    bridge.drain()
+    dialog = FakeFileDialog.instances[0]
+
+    dialog.rejected.emit()
+
+    assert future.result() == {
+        "status": "cancelled_by_user",
+        "created": False,
+    }
+    assert app.listDocuments() == {}
+    assert dialog.closed is True
+    assert dialog.deleted is True
+
+
+def test_create_document_dialog_timeout_cleans_up_without_mutation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bridge, app = gui_dialog_bridge(monkeypatch)
+    future = bridge.submit("create_document", dialog_params(bridge))
+    bridge.drain()
+    pending = next(iter(bridge._pending_create_dialogs.values()))
+    pending.deadline_ms = 0
+    dialog = pending.dialog
+
+    assert bridge.drain() == 1
+
+    with pytest.raises(WalterRpcError) as exc_info:
+        future.result()
+    assert exc_info.value.error_code == "TIMEOUT_EXCEEDED"
+    assert app.listDocuments() == {}
+    assert dialog.closed is True
+    assert dialog.deleted is True
+    assert bridge.active_requests == []
+
+
 def test_open_document_reuses_already_open_canonical_path(tmp_path: Path) -> None:
     bridge, document, gui = dispatcher()
     file_path = tmp_path / "already-open.FCStd"
@@ -436,7 +683,9 @@ def test_open_document_rejects_active_edit_mode(tmp_path: Path) -> None:
     file_path = tmp_path / "opened.FCStd"
     file_path.write_bytes(b"FCStd test")
     gui = FakeGui(editor=object())
-    bridge = BridgeDispatcher(FakeApp(document), gui)
+    app = FakeApp(document)
+    app.GuiUp = True
+    bridge = BridgeDispatcher(app, gui)
     bridge.revisions.attach(bridge.app)
 
     with pytest.raises(WalterRpcError, match="edit mode") as exc_info:
@@ -579,8 +828,42 @@ def test_query_document_rejects_unbounded_or_unsupported_requests(
 
 def test_busy_editor_prevents_transaction() -> None:
     document = FakeDocument()
-    bridge = BridgeDispatcher(FakeApp(document), FakeGui(editor="Sketch001"))
+    app = FakeApp(document)
+    app.GuiUp = True
+    bridge = BridgeDispatcher(app, FakeGui(editor="Sketch001"))
     bridge.revisions.attach(bridge.app)
+
+    with pytest.raises(WalterRpcError) as exc_info:
+        bridge.execute("create_box", {"expected_revision": 0})
+
+    assert exc_info.value.error_code == "BUSY_IN_EDIT_MODE"
+    assert document.open_count == 0
+
+
+def test_passive_assembly_editor_allows_transaction() -> None:
+    document = FakeDocument()
+    app = FakeApp(document)
+    app.GuiUp = True
+    assembly_editor = SimpleNamespace(TypeId="AssemblyGui::ViewProviderAssembly")
+    bridge = BridgeDispatcher(app, FakeGui(editor=assembly_editor))
+    bridge.revisions.attach(app)
+
+    result = bridge.execute("create_box", {"expected_revision": 0})
+
+    assert result["object"]["Name"] == "Box"
+    assert document.open_count == 1
+
+
+def test_assembly_task_dialog_prevents_transaction() -> None:
+    document = FakeDocument()
+    app = FakeApp(document)
+    app.GuiUp = True
+    assembly_editor = SimpleNamespace(TypeId="AssemblyGui::ViewProviderAssembly")
+    bridge = BridgeDispatcher(
+        app,
+        FakeGui(editor=assembly_editor, active_dialog=object()),
+    )
+    bridge.revisions.attach(app)
 
     with pytest.raises(WalterRpcError) as exc_info:
         bridge.execute("create_box", {"expected_revision": 0})

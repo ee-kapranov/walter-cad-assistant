@@ -1,0 +1,189 @@
+"""Trusted, user-profile-only swarm worker configuration."""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import tempfile
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from .errors import ConfigError
+from .permissions import restrict_private
+from .roles import get_role
+
+BACKENDS = frozenset(
+    {"claude_cli", "gemini_cli", "codex_cli", "lmstudio_api", "mock"}
+)
+
+
+@dataclass(frozen=True)
+class BackendSpec:
+    backend: str = "mock"
+    model: str | None = None
+    timeout_seconds: float = 300.0
+    command: tuple[str, ...] = ()
+    endpoint: str = "http://127.0.0.1:1234/v1"
+    extra_args: tuple[str, ...] = ()
+
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "default": {
+        "backend": "mock",
+        "model": None,
+        "timeout_seconds": 300,
+        "command": [],
+        "endpoint": "http://127.0.0.1:1234/v1",
+        "extra_args": [],
+    },
+    "roles": {},
+}
+
+
+def trusted_config_path() -> Path:
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+        return Path(base) / "walter-cad" / "swarm_config.json"
+    base = os.environ.get("XDG_CONFIG_HOME")
+    directory = Path(base).expanduser() if base else Path.home() / ".config"
+    return directory / "walter-cad" / "swarm_config.json"
+
+
+def _check_trusted_file(path: Path) -> None:
+    if path.is_symlink():
+        raise ConfigError("Swarm config must not be a symbolic link")
+    if os.name == "nt":
+        restrict_private(path)
+        return
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if mode & 0o077:
+        raise ConfigError("Swarm config permissions must be 0600 or stricter")
+    if hasattr(os, "getuid") and path.stat().st_uid != os.getuid():
+        raise ConfigError("Swarm config must be owned by the current user")
+
+
+def _parse_spec(value: Any, name: str) -> BackendSpec:
+    if not isinstance(value, Mapping):
+        raise ConfigError(f"{name} must be a JSON object")
+    allowed = {
+        "backend",
+        "model",
+        "timeout_seconds",
+        "command",
+        "endpoint",
+        "extra_args",
+    }
+    extra = set(value) - allowed
+    if extra:
+        raise ConfigError(f"{name} contains unknown fields", details=sorted(extra))
+    backend = value.get("backend", "mock")
+    if backend not in BACKENDS:
+        raise ConfigError(f"{name}.backend is unsupported", details=backend)
+    model = value.get("model")
+    if model is not None and not isinstance(model, str):
+        raise ConfigError(f"{name}.model must be a string or null")
+    timeout = value.get("timeout_seconds", 300)
+    if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
+        raise ConfigError(f"{name}.timeout_seconds must be positive")
+    endpoint = value.get("endpoint", "http://127.0.0.1:1234/v1")
+    if not isinstance(endpoint, str):
+        raise ConfigError(f"{name}.endpoint must be an HTTP(S) URL")
+    parsed_endpoint = urlsplit(endpoint)
+    if (
+        parsed_endpoint.scheme not in {"http", "https"}
+        or parsed_endpoint.hostname not in {"127.0.0.1", "localhost", "::1"}
+        or parsed_endpoint.username is not None
+        or parsed_endpoint.password is not None
+        or parsed_endpoint.query
+        or parsed_endpoint.fragment
+    ):
+        raise ConfigError(f"{name}.endpoint must stay on the local loopback interface")
+    arrays: dict[str, tuple[str, ...]] = {}
+    for key in ("command", "extra_args"):
+        raw = value.get(key, [])
+        if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+            raise ConfigError(f"{name}.{key} must be an array of strings")
+        arrays[key] = tuple(raw)
+    return BackendSpec(
+        backend=backend,
+        model=model,
+        timeout_seconds=float(timeout),
+        command=arrays["command"],
+        endpoint=endpoint.rstrip("/"),
+        extra_args=arrays["extra_args"],
+    )
+
+
+class SwarmConfig:
+    def __init__(self, *, default: BackendSpec, roles: Mapping[str, BackendSpec]):
+        self.default = default
+        self.roles = dict(roles)
+
+    @classmethod
+    def load(cls, path: str | Path | None = None) -> SwarmConfig:
+        trusted_path = trusted_config_path().absolute()
+        config_path = (
+            trusted_path
+            if path is None
+            else Path(path).expanduser().absolute()
+        )
+        if config_path != trusted_path:
+            raise ConfigError("Swarm config may only be loaded from the trusted user profile")
+        if config_path.is_symlink():
+            raise ConfigError("Swarm config must not be a symbolic link")
+        if not config_path.exists():
+            default = _parse_spec(DEFAULT_CONFIG["default"], "default")
+            return cls(default=default, roles={})
+        _check_trusted_file(config_path)
+        try:
+            value = json.loads(config_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ConfigError("Cannot read trusted swarm config") from exc
+        if not isinstance(value, Mapping) or set(value) != {"default", "roles"}:
+            raise ConfigError("swarm config requires exactly default and roles")
+        default = _parse_spec(value["default"], "default")
+        raw_roles = value["roles"]
+        if not isinstance(raw_roles, Mapping):
+            raise ConfigError("roles must be a JSON object")
+        roles: dict[str, BackendSpec] = {}
+        for role_id, spec in raw_roles.items():
+            if not isinstance(role_id, str):
+                raise ConfigError("role keys must be strings")
+            get_role(role_id)
+            roles[role_id] = _parse_spec(spec, f"roles.{role_id}")
+        return cls(default=default, roles=roles)
+
+    def for_role(self, role_id: str) -> BackendSpec:
+        get_role(role_id)
+        return self.roles.get(role_id, self.default)
+
+
+def write_trusted_default(path: str | Path | None = None) -> Path:
+    trusted_path = trusted_config_path().absolute()
+    target = trusted_path if path is None else Path(path).expanduser().absolute()
+    if target != trusted_path:
+        raise ConfigError("Swarm config may only be written to the trusted user profile")
+    if target.is_symlink():
+        raise ConfigError("Swarm config must not be a symbolic link")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    restrict_private(target.parent, directory=True)
+    descriptor, name = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
+    temporary = Path(name)
+    try:
+        if os.name != "nt":
+            os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(DEFAULT_CONFIG, stream, indent=2, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+        restrict_private(target)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+    return target

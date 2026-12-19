@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 from collections.abc import Iterator
+from math import pi
 from typing import Any
 
 import FreeCAD as App
@@ -191,6 +192,7 @@ def test_varset_driven_native_bracket_and_stress_sweep(
 
     assert document.BaseSketch.TypeId == "Sketcher::SketchObject"
     assert document.BaseSketch.FullyConstrained
+    assert bool(document.BaseSketch.Visibility) is False
     assert document.BasePad.TypeId == "PartDesign::Pad"
     assert ("Length", "Parameters.Depth") in document.BasePad.ExpressionEngine
     assert (".Constraints.Width", "Parameters.Width") in document.BaseSketch.ExpressionEngine
@@ -230,6 +232,102 @@ def test_varset_driven_native_bracket_and_stress_sweep(
         assert document.Body.Shape.BoundBox.XLength == pytest.approx(width)
         assert document.Body.Shape.BoundBox.YLength == pytest.approx(height)
         assert document.Body.Shape.BoundBox.ZLength == pytest.approx(depth)
+
+
+def test_arc_tangent_profile_uses_one_sketch_and_one_pad(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    model = Model(bridge)
+    model.call("create_body", {"body_name": "Body", "label": "Rounded Profile Body"})
+    model.call(
+        "create_sketch",
+        {
+            "body_name": "Body",
+            "object_name": "Profile",
+            "support_name": "XY_Plane",
+        },
+    )
+    sketch_result = model.call(
+        "add_sketch_geometry_and_constraints",
+        {
+            "object_name": "Profile",
+            "geometry": [
+                {"type": "line", "start": [0, 0], "end": [20, 0]},
+                {"type": "line", "start": [20, 0], "end": [20, 10]},
+                {"type": "line", "start": [20, 10], "end": [0, 10]},
+                {
+                    "type": "arc",
+                    "center": [0, 5],
+                    "radius": 5,
+                    "start_angle": pi / 2,
+                    "end_angle": 3 * pi / 2,
+                },
+            ],
+            "constraints": [
+                {
+                    "type": "coincident",
+                    "first_geometry": 0,
+                    "first_position": 2,
+                    "second_geometry": 1,
+                    "second_position": 1,
+                },
+                {
+                    "type": "coincident",
+                    "first_geometry": 1,
+                    "first_position": 2,
+                    "second_geometry": 2,
+                    "second_position": 1,
+                },
+                {"type": "horizontal", "geometry": 0},
+                {"type": "vertical", "geometry": 1},
+                {"type": "horizontal", "geometry": 2},
+                {
+                    "type": "tangent",
+                    "first_geometry": 2,
+                    "first_position": 2,
+                    "second_geometry": 3,
+                    "second_position": 1,
+                },
+                {
+                    "type": "tangent",
+                    "first_geometry": 3,
+                    "first_position": 2,
+                    "second_geometry": 0,
+                    "second_position": 1,
+                },
+                {"type": "distance_x", "geometry": 0, "position": 1, "value": 0},
+                {"type": "distance_y", "geometry": 0, "position": 1, "value": 0},
+                {"type": "length", "geometry": 0, "value": 20},
+                {"type": "length", "geometry": 1, "value": 10},
+            ],
+        },
+    )
+    pad_result = model.call(
+        "add_pad",
+        {
+            "body_name": "Body",
+            "sketch_name": "Profile",
+            "object_name": "ProfilePad",
+            "length": 3,
+        },
+    )
+
+    assert sketch_result["sketch"]["solver_ok"] is True
+    assert sketch_result["sketch"]["fully_constrained"] is True
+    assert sketch_result["sketch"]["dof"] == 0
+    assert pad_result["object"]["TypeId"] == "PartDesign::Pad"
+    assert [
+        obj.TypeId
+        for obj in document.Body.Group
+        if obj.TypeId == "Sketcher::SketchObject"
+    ] == ["Sketcher::SketchObject"]
+    assert [
+        obj.TypeId for obj in document.Body.Group if obj.TypeId == "PartDesign::Pad"
+    ] == ["PartDesign::Pad"]
+    assert len(document.Body.Shape.Solids) == 1
+    assert document.Body.Shape.isValid()
+    assert document.Body.Shape.check(True) is None
 
 
 def test_set_object_property_updates_expressions_values_and_profile_links(
@@ -454,6 +552,7 @@ def test_datum_plane_sketch_and_native_pocket(
     assert document.HolePlane.TypeId == "PartDesign::Plane"
     assert document.HoleSketch.State == ["Up-to-date"]
     assert document.ThroughHole.TypeId == "PartDesign::Pocket"
+    assert bool(document.HoleSketch.Visibility) is False
     assert len(document.Body.Shape.Solids) == 1
     assert document.Body.Shape.isValid()
     assert document.Body.Shape.Volume < 20 * 10 * 5
@@ -569,6 +668,7 @@ def test_native_revolution_from_fully_constrained_sketch(
 
     assert result["object"]["TypeId"] == "PartDesign::Revolution"
     assert document.Revolution.State == ["Up-to-date"]
+    assert bool(document.Profile.Visibility) is False
     assert document.Body.Tip is document.Revolution
     assert len(document.Body.Shape.Solids) == 1
     assert document.Body.Shape.isValid()

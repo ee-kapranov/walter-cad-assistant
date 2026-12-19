@@ -14,6 +14,16 @@ description: Create or change parametric FreeCAD bodies, VarSets, fully constrai
 7. Before adding a feature, verify its body and profile. A native Pad/Pocket must leave exactly one valid solid.
 8. Keep dress-up features after structural features. Reject unsupported or ambiguous operations explicitly; do not replace native features with B-Rep dumps.
 9. After a structural edit, inspect and recompute the live model, verify body validity, and rely on the live-workflow skill for transaction and visual checks.
+10. **Minimal feature tree for flat 2.5D profiles.** For plates, mounting
+    brackets, and flat compliant springs with rounded U-bends, prefer one clean
+    fully constrained profile sketch plus one Pad. Use a second hole sketch and
+    Pocket only when required; do not chain unnecessary intermediate additive
+    solids, pockets, or multi-pad workarounds.
+11. **Tree hygiene.** Before modifying an existing part, inspect
+    `tree_hygiene_warnings`. Reuse the intended existing `PartDesign::Body`;
+    never create a duplicate Body for an edit. If duplicate or empty Body and
+    `App::VarSet` clutter is reported, recommend the existing
+    `cleanup_model_tree` RPC before adding geometry.
 
 ## Multi-File Parametric Project Architecture
 

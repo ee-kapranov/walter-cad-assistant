@@ -242,7 +242,10 @@ W.A.L.T.E.R. орієнтований на локальну роботу:
 - bridge прослуховує лише `127.0.0.1:43871`;
 - FreeCAD і MCP-клієнт мають працювати на одному host;
 - телеметрія й хмарні сервіси не потрібні;
-- project memory зберігається в `.walter/project-memory.md`, MCP audit — локально на host;
+- канонічна project memory зберігається в `.walter/project_memory.json` поруч
+  з активним CAD-проєктом, має згенеровану версію `.walter/MEMORY.md`; перед
+  записом W.A.L.T.E.R. запитує підтвердження exact path, а MCP audit лишається
+  локально на host;
 - mutating calls потребують актуального `state_revision` і блокуються в modal edit mode;
 - невизначені mutating requests не повторюються автоматично.
 

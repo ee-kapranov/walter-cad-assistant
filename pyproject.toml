@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "walter-cad-assistant"
-version = "0.2.0"
+version = "0.2.1"
 description = "Live FreeCAD bridge and MCP proxy for collaborative native CAD editing"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -22,13 +22,19 @@ dev = [
 
 [project.scripts]
 walter-mcp = "walter_mcp.cli:main"
+walter-swarm = "walter_swarm.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["knowledge*", "walter_bridge*", "walter_mcp*", "walter_tools*"]
+include = ["knowledge*", "walter_bridge*", "walter_mcp*", "walter_swarm*", "walter_tools*"]
 
 [tool.setuptools.package-data]
 walter_bridge = ["*.xml", "*.ui", "*.png", "skills/**/*", "docs/**/*"]
 knowledge = ["*.json"]
+
+[tool.setuptools.data-files]
+"share/walter-cad/skills/swarm" = [
+    "skills/swarm/*.md",
+]
 
 [tool.pytest.ini_options]
 addopts = "-ra"

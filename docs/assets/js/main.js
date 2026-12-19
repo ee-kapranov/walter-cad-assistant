@@ -695,7 +695,7 @@ function initAdrTable() {
         return foundationalIds.has(adr.id);
       }
       if (activeFilter === "proposed") {
-        return adr.status.toLowerCase() === "proposed";
+        return (adr.status || "Accepted").toLowerCase() === "proposed";
       }
       return true;
     });
@@ -718,11 +718,12 @@ function initAdrTable() {
       const titleCell = document.createElement("td");
       titleCell.textContent = adr.title;
 
+      const status = adr.status || "Accepted";
       const statusCell = document.createElement("td");
       statusCell.className = "mono";
       const pill = document.createElement("span");
-      pill.className = `status-pill ${adr.status.toLowerCase()}`;
-      pill.textContent = adr.status;
+      pill.className = `status-pill ${status.toLowerCase()}`;
+      pill.textContent = status;
       statusCell.appendChild(pill);
 
       const dateCell = document.createElement("td");

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import FreeCAD as App
 import pytest
 
@@ -47,6 +49,60 @@ def test_fem_capabilities_include_bundled_solvers() -> None:
     assert capability["status"] == "available"
     assert capability["gmsh_path"]
     assert capability["calculix_path"]
+
+
+def test_repeated_solved_artifact_import_keeps_one_source_tree(
+    document,
+    tmp_path: Path,
+) -> None:
+    original_body = document.addObject("PartDesign::Body", "BeamBody")
+    original_body.newObject("PartDesign::Feature", "Beam")
+    original_sketch = document.addObject("Sketcher::SketchObject", "Sketch")
+    original_varset = document.addObject("App::VarSet", "Parameters")
+    document.recompute()
+
+    source_name = "WalterHeadlessFemArtifact"
+    if source_name in App.listDocuments():
+        App.closeDocument(source_name)
+    source = App.newDocument(source_name)
+    source.addObject("PartDesign::Body", "BeamBody").newObject(
+        "PartDesign::Feature",
+        "Beam",
+    )
+    source.addObject("Sketcher::SketchObject", "Sketch")
+    source.addObject("App::VarSet", "Parameters")
+    source.addObject("Fem::FemResultObject", "FEMResult")
+    source.recompute()
+    artifact = tmp_path / "solved.FCStd"
+    source.saveCopy(str(artifact))
+    App.closeDocument(source_name)
+
+    for _ in range(2):
+        BridgeDispatcher._merge_fem_artifact(
+            document,
+            artifact,
+            fem_object_names=["FEMResult"],
+        )
+        document.recompute()
+        assert [
+            obj.Name
+            for obj in document.Objects
+            if obj.TypeId == "PartDesign::Body"
+        ] == ["BeamBody"]
+        assert [
+            obj.Name
+            for obj in document.Objects
+            if obj.TypeId == "Sketcher::SketchObject"
+        ] == ["Sketch"]
+        assert [
+            obj.Name
+            for obj in document.Objects
+            if obj.TypeId == "App::VarSet"
+        ] == ["Parameters"]
+
+    assert original_body in document.Objects
+    assert original_sketch in document.Objects
+    assert original_varset in document.Objects
 
 
 def test_static_cantilever_matches_euler_bernoulli_and_undoes_atomically(

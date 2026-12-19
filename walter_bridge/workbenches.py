@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from walter_bridge.inspector import object_summary
+from walter_bridge.modeling import _hide_consumed_sketch
 from walter_bridge.protocol import WalterRpcError
 
 _JOINT_TYPES = {
@@ -698,6 +699,7 @@ def add_sheetmetal_base_wall(document: Any, params: dict[str, Any]) -> dict[str,
     _set_sheetmetal_expression(feature, "Length", params.get("length_expression"))
     body.Tip = feature
     _require_valid_single_solid(document, feature)
+    _hide_consumed_sketch(sketch)
     return {
         "object": object_summary(feature, include_visibility=False),
         "body": object_summary(body, include_visibility=False),

@@ -18,6 +18,11 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
    shell parsers, JSON scripts, or FreeCAD CLI commands to inspect, filter, or
    summarize either source. If a query cannot be represented by the typed MCP
    schema, stop and report the missing capability rather than bypassing MCP.
+   If `inspect_document` reports `has_active_document: false`, offer to create a
+   new `.FCStd` file. After the engineer agrees, call
+   `create_document(use_file_dialog=True, name=...)`; never create a file before
+   that confirmation. If the bridge reports `GUI_DIALOG_UNAVAILABLE`, ask for
+   an explicit `file_path` and call `create_document` with that path.
 2. When the requested `.FCStd` is not active, call `open_document`. A relative
    filename is resolved next to the active document; `open_document` also
    activates the opened file. Never ask the engineer to use File → Open merely
@@ -34,7 +39,9 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
 7. Prefer one atomic MCP operation for one engineering intent. Report the transaction and revision so one native Undo can revert the operation.
 8. After structural work, inspect the recomputed live DAG and use native viewport
    capture for visual verification. Append only engineer-confirmed durable facts
-   with `append_project_memory`; project memory never replaces the live DAG.
+   with `append_project_memory`. First show its exact `project_memory_path` and
+   ask whether that path is correct; submit the returned `confirmation_token`
+   only after explicit approval. Project memory never replaces the live DAG.
 9. Never reload a saved file, restart FreeCAD, or use a headless replacement document to apply an accepted live edit.
 10. Use `cleanup_model_tree` with explicit internal object names to hide reference
    geometry and delete confirmed temporary objects. Do not attempt direct

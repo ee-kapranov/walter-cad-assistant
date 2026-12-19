@@ -6,7 +6,7 @@ import math
 from itertools import combinations
 from typing import Any
 
-from walter_bridge.inspector import object_summary
+from walter_bridge.inspector import object_summary, tree_hygiene_warnings
 from walter_bridge.protocol import WalterRpcError
 
 DEFAULT_INTERFERENCE_THRESHOLD = 0.05
@@ -245,4 +245,5 @@ def audit_geometry(
         "pairs": pairs,
         "valid_geometry": all(item["valid_geometry"] for item in object_results),
         "interference": any(item["interference"] for item in pairs),
+        "tree_hygiene_warnings": tree_hygiene_warnings(document),
     }

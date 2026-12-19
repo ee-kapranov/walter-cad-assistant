@@ -95,6 +95,42 @@ def test_catalog_contains_no_forbidden_legacy_terms() -> None:
             "positive process-specific clearance",
         ),
         (
+            "Design a thin 3 mm flat FDM L-bracket with countersunk M5 screws in PLA.",
+            "fdm",
+            "PLA",
+            "fdm-bracket-thin-double-rib-countersink",
+            "flat-seat counterbores with steel washers",
+        ),
+        (
+            "Make a double-ribbed FDM L-bracket with an enclosed support-trapped pocket.",
+            "fdm",
+            None,
+            "fdm-bracket-thin-double-rib-countersink",
+            "full solid triangular prism",
+        ),
+        (
+            "Print a 2-way X-Y L-bracket upright on the Z-axis with layer seams "
+            "parallel to the bend crease.",
+            "fdm",
+            None,
+            "fdm-l-bracket-xy-orientation",
+            "sigma_perp = 0",
+        ),
+        (
+            "Print a monolithic 3-way XYZ corner bracket flat on the XY build plate.",
+            "fdm",
+            None,
+            "fdm-three-way-corner-orientation",
+            "[1, 1, 1]",
+        ),
+        (
+            "Join open-ended 2020 extrusions with an internal 4-screw L-bracket.",
+            "fdm",
+            None,
+            "fdm-extrusion-wraparound-socket",
+            "external wrap-around socket",
+        ),
+        (
             "Mill a CNC pocket with a sharp 90-degree internal corner.",
             "cnc",
             None,
@@ -168,6 +204,50 @@ def test_process_filter_excludes_other_manufacturing_processes() -> None:
 
     assert warnings
     assert all(warning["process"] in {"cnc", "general"} for warning in warnings)
+
+
+def test_cnc_aluminum_l_bracket_does_not_trigger_fdm_rules() -> None:
+    warnings = match_design_antipatterns(
+        "Mill a CNC aluminum L-bracket with countersunk M5 screws.",
+        process="cnc",
+        material="6061 aluminum",
+    )
+
+    assert all(not warning["id"].startswith("fdm-") for warning in warnings)
+
+
+def test_three_way_bracket_guidance_lists_all_required_conditions() -> None:
+    warnings = match_design_antipatterns(
+        "Print a monolithic XYZ tri-corner bracket flat on XY.",
+        process="fdm",
+    )
+    warning = next(
+        item for item in warnings if item["id"] == "fdm-three-way-corner-orientation"
+    )
+    default = warning["recommended_default"]
+
+    for required in (
+        "[1, 1, 1]",
+        "(1) tetrahedral gussets",
+        "(2) a truncated flat apex bed-contact pad",
+        "(3) the three bottom arm ridges",
+        "(4) use teardrop or diamond holes with steel washers",
+        "15-20 mm",
+        "h <= 0.16-0.20 mm",
+        "bolted multi-part XY-printed assembly",
+    ):
+        assert required in default
+
+
+def test_ukrainian_bracket_stems_trigger_fdm_guidance() -> None:
+    warnings = match_design_antipatterns(
+        "Надрукуй кронштейн-кутник з конічними гвинтами.",
+        process="fdm",
+    )
+
+    assert "fdm-bracket-thin-double-rib-countersink" in {
+        warning["id"] for warning in warnings
+    }
 
 
 def test_general_process_filter_returns_only_general_warnings() -> None:

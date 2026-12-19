@@ -15,6 +15,7 @@ from urllib.parse import quote
 from walter_bridge.runtime import ensure_bridge_token
 from walter_mcp.doctor import format_doctor, lmstudio_config_path, run_doctor
 from walter_mcp.toolsets import parse_toolsets
+from walter_swarm.roles import get_role
 
 SUPPORTED_CLIENTS = (
     "claude-code",
@@ -191,6 +192,7 @@ def configure_lmstudio(
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="walter-mcp", description="W.A.L.T.E.R. MCP CLI")
     parser.add_argument("--toolsets", help="Comma-separated MCP toolsets")
+    parser.add_argument("--role", help="W.A.L.T.E.R. swarm role identifier")
     parser.add_argument(
         "--pair-bridge",
         action="store_true",
@@ -227,6 +229,41 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    role_id = args.role or os.environ.get("WALTER_SWARM_ROLE")
+    if role_id:
+        try:
+            role = get_role(role_id)
+        except ValueError as exc:
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "error_code": "INVALID_SWARM_ROLE",
+                        "message": str(exc),
+                    },
+                    separators=(",", ":"),
+                ),
+                file=sys.stderr,
+            )
+            return 1
+        if role.access_mode == "none":
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "error_code": "SWARM_ROLE_MCP_DISABLED",
+                        "role": role.role_id,
+                        "message": (
+                            f"{role.role_id} has access_mode='none' and cannot "
+                            "start walter-mcp"
+                        ),
+                    },
+                    separators=(",", ":"),
+                ),
+                file=sys.stderr,
+            )
+            return 1
+        os.environ["WALTER_SWARM_ROLE"] = role.role_id
     if args.action == "doctor":
         print(format_doctor(run_doctor(port=43871)))
         return 0

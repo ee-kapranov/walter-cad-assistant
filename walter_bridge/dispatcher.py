@@ -14,6 +14,7 @@ from threading import Lock, get_ident
 from typing import Any
 from uuid import uuid4
 
+from knowledge.index import ensure_project_memory_scaffold
 from walter_bridge import __version__
 from walter_bridge.analysis import audit_geometry
 from walter_bridge.cam import (
@@ -26,7 +27,12 @@ from walter_bridge.cam import (
 )
 from walter_bridge.cleanup import cleanup_model_tree
 from walter_bridge.dfm import audit_dfm
-from walter_bridge.documents import activate_document, open_document, save_document_as
+from walter_bridge.documents import (
+    activate_document,
+    create_document,
+    open_document,
+    save_document_as,
+)
 from walter_bridge.drawing import create_techdraw_page, export_techdraw_pdf
 from walter_bridge.ecad import (
     export_kicad_board_outline,
@@ -41,11 +47,13 @@ from walter_bridge.fem import (
     _restore_visual_state,
     _snapshot_visual_state,
     get_fem_capabilities,
+    is_fem_artifact_object,
     run_fem_analysis,
 )
 from walter_bridge.inspector import (
     get_selection,
     inspect_document,
+    is_edit_mode_active,
     query_document,
     query_sub_elements,
     resolve_document,
@@ -68,6 +76,7 @@ from walter_bridge.worker import BackgroundWorker, resolve_freecadcmd
 from walter_tools.loader import ToolLoader, UsageToken
 
 _TIMER_INTERVAL_MS = 25
+_CREATE_DOCUMENT_DIALOG_TIMEOUT_MS = 180_000
 _READ_METHODS = {
     "walter.hello",
     "walter.get_request_status",
@@ -127,7 +136,7 @@ _WRITE_METHODS = (
     | set(WORKBENCH_WRITE_METHODS)
     | _CAM_WRITE_METHODS
 )
-_LIFECYCLE_METHODS = {"open_document", "activate_document"}
+_LIFECYCLE_METHODS = {"create_document", "open_document", "activate_document"}
 _EXTERNAL_SIDE_EFFECT_METHODS = {
     "export_manufacturing",
     "export_semantic_snapshot",
@@ -139,6 +148,35 @@ _EXTERNAL_SIDE_EFFECT_METHODS = {
     "export_kicad_board_outline",
 }
 _JOURNALED_METHODS = _WRITE_METHODS | _LIFECYCLE_METHODS | _EXTERNAL_SIDE_EFFECT_METHODS
+_SESSION_MUTATING_METHODS = _JOURNALED_METHODS | {
+    "set_agent_status",
+    "cancel_background_job",
+}
+SESSION_MODES = frozenset({"read_only", "write"})
+
+
+def is_mutating_method(method: str) -> bool:
+    """Return whether a bridge method can mutate the live document or environment."""
+    return method in _SESSION_MUTATING_METHODS
+
+
+def enforce_session_mode(
+    method: str,
+    session_mode: str = "write",
+) -> None:
+    """Reject a write before it can enter the main-thread execution queue."""
+    if session_mode not in SESSION_MODES:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "walter.hello session_mode must be 'read_only' or 'write'",
+            data={"session_mode": session_mode},
+        )
+    if session_mode == "read_only" and is_mutating_method(method):
+        raise WalterRpcError(
+            "READ_ONLY_SESSION_FORBIDDEN",
+            f"{method} is forbidden for a read-only bridge session",
+            data={"method": method, "session_mode": session_mode},
+        )
 
 
 @dataclass(slots=True)
@@ -148,6 +186,13 @@ class QueuedCall:
     future: Future[dict[str, Any]]
     request_id: str | None = None
     deadline_ms: int | None = None
+
+
+@dataclass(slots=True)
+class PendingCreateDialog:
+    call: QueuedCall
+    dialog: Any
+    deadline_ms: int
 
 
 def _number(params: dict[str, Any], name: str, default: float) -> float:
@@ -199,6 +244,7 @@ class BridgeDispatcher:
         self._active_request_lock = Lock()
         self._active_requests: OrderedDict[int, dict[str, Any]] = OrderedDict()
         self._background_calls: dict[str, QueuedCall] = {}
+        self._pending_create_dialogs: dict[int, PendingCreateDialog] = {}
 
     def start(self) -> None:
         self.revisions.attach(self.app)
@@ -213,6 +259,16 @@ class BridgeDispatcher:
         self._timer.start()
 
     def stop(self) -> None:
+        for pending in list(self._pending_create_dialogs.values()):
+            self._finish_create_dialog(pending.call, pending.dialog)
+            if not pending.call.future.done():
+                pending.call.future.set_exception(
+                    WalterRpcError(
+                        "BRIDGE_STOPPED",
+                        "FreeCAD bridge stopped while the Save File dialog was open",
+                    )
+                )
+            self._clear_active_request(pending.call)
         if self._timer is not None:
             self._timer.stop()
             self._timer = None
@@ -220,7 +276,14 @@ class BridgeDispatcher:
         self.worker.cancel_all()
         self.revisions.detach(self.app)
 
-    def submit(self, method: str, params: dict[str, Any]) -> Future[dict[str, Any]]:
+    def submit(
+        self,
+        method: str,
+        params: dict[str, Any],
+        *,
+        session_mode: str = "write",
+    ) -> Future[dict[str, Any]]:
+        enforce_session_mode(method, session_mode)
         future: Future[dict[str, Any]] = Future()
         request_id = None
         deadline_ms = None
@@ -264,6 +327,7 @@ class BridgeDispatcher:
             raise RuntimeError("QTimer dispatcher was invoked outside FreeCAD's main thread")
         processed = 0
         processed += self._poll_background_calls()
+        processed += self._poll_create_document_dialogs()
         for _ in range(limit):
             try:
                 call = self._queue.get_nowait()
@@ -297,6 +361,14 @@ class BridgeDispatcher:
             if call.request_id is not None:
                 self._journal_update(call.request_id, status="running")
             self._set_active_request(call, "running")
+            if (
+                call.method == "create_document"
+                and call.params.get("use_file_dialog") is True
+                and self._begin_create_document_dialog(call)
+            ):
+                self._queue.task_done()
+                processed += 1
+                continue
             if call.method == "run_fem_analysis" and self._timer is not None:
                 job = None
                 try:
@@ -451,6 +523,24 @@ class BridgeDispatcher:
             )
         if method == "run_kicad_checks":
             return run_kicad_checks(params)
+        if method == "inspect_document":
+            document = (
+                resolve_document(self.app, params.get("doc_name"))
+                if params.get("doc_name") is not None
+                else self.app.ActiveDocument
+            )
+            state_revision = (
+                self.revisions.revision(document) if document is not None else 0
+            )
+            return inspect_document(
+                self.app,
+                state_revision,
+                doc_name=params.get("doc_name"),
+                depth=params.get("depth", 2),
+                object_filter=params.get("filter"),
+                offset=params.get("offset", 0),
+                limit=params.get("limit", 200),
+            )
         document = resolve_document(self.app, params.get("doc_name"))
         if method == "audit_geometry":
             return audit_geometry(
@@ -464,16 +554,6 @@ class BridgeDispatcher:
                 document,
                 self.revisions.revision(document),
                 params,
-            )
-        if method == "inspect_document":
-            return inspect_document(
-                self.app,
-                self.revisions.revision(document),
-                doc_name=params.get("doc_name"),
-                depth=params.get("depth", 2),
-                object_filter=params.get("filter"),
-                offset=params.get("offset", 0),
-                limit=params.get("limit", 200),
             )
         if method == "query_document":
             return query_document(
@@ -597,17 +677,15 @@ class BridgeDispatcher:
 
     def _start_background_fem(self, call: QueuedCall) -> Any:
         document = resolve_document(self.app, call.params.get("doc_name"))
-        if self.gui is not None:
-            active_gui_document = self._gui_document(document.Name)
-            if active_gui_document is not None and active_gui_document.getInEdit() is not None:
-                self.agent_status.set(
-                    "paused_edit_mode",
-                    "Waiting for FreeCAD edit mode to close",
-                )
-                raise WalterRpcError(
-                    "BUSY_IN_EDIT_MODE",
-                    "FreeCAD has an active Task Panel or Sketch edit mode",
-                )
+        if is_edit_mode_active(self.app, document, self.gui):
+            self.agent_status.set(
+                "paused_edit_mode",
+                "Waiting for FreeCAD edit mode to close",
+            )
+            raise WalterRpcError(
+                "BUSY_IN_EDIT_MODE",
+                "FreeCAD has an active Task Panel or Sketch edit mode",
+            )
         self.revisions.check(document, call.params.get("expected_revision"))
         timeout = float(call.params.get("timeout_seconds", 45.0))
         workspace = Path(tempfile.mkdtemp(prefix="walter-fem-job-"))
@@ -725,6 +803,7 @@ class BridgeDispatcher:
     ) -> dict[str, Any]:
         document = resolve_document(self.app, call.params.get("doc_name"))
         artifact_value = result.pop("solved_document_path", None)
+        fem_object_names = result.pop("fem_object_names", None)
         if self.gui is None:
             if call.params.get("capture_heatmap") is True:
                 result["heatmap"] = {
@@ -736,11 +815,7 @@ class BridgeDispatcher:
                 **result,
                 "state_revision": self.revisions.revision(document),
             }
-        active_gui_document = self._gui_document(document.Name)
-        if (
-            active_gui_document is not None
-            and active_gui_document.getInEdit() is not None
-        ):
+        if is_edit_mode_active(self.app, document, self.gui):
             raise WalterRpcError(
                 "BUSY_IN_EDIT_MODE",
                 "FreeCAD has an active Task Panel or Sketch edit mode",
@@ -757,7 +832,11 @@ class BridgeDispatcher:
         with self.revisions.managed_write(document):
             document.openTransaction("WALTER: Run native FEM analysis")
             try:
-                self._merge_fem_artifact(document, artifact)
+                self._merge_fem_artifact(
+                    document,
+                    artifact,
+                    fem_object_names=fem_object_names,
+                )
                 document.recompute()
                 if self.gui is not None and call.params.get("capture_heatmap") is True:
                     mesh_name = str((result.get("mesh") or {}).get("Name") or "")
@@ -796,7 +875,42 @@ class BridgeDispatcher:
         }
 
     @staticmethod
-    def _merge_fem_artifact(document: Any, artifact: Path) -> None:
+    def _merge_fem_artifact(
+        document: Any,
+        artifact: Path,
+        *,
+        fem_object_names: Any = None,
+    ) -> None:
+        if (
+            not isinstance(fem_object_names, list)
+            or not fem_object_names
+            or any(
+                not isinstance(name, str) or not name.strip()
+                for name in fem_object_names
+            )
+            or len(set(fem_object_names)) != len(fem_object_names)
+        ):
+            raise WalterRpcError(
+                "SOLVER_FAILED",
+                "FEM background job did not provide a valid analysis object manifest",
+            )
+        manifest = {name.strip() for name in fem_object_names}
+        conflicts = [
+            name
+            for name in sorted(manifest)
+            if document.getObject(name) is not None
+            and not is_fem_artifact_object(document.getObject(name))
+        ]
+        if conflicts:
+            raise WalterRpcError(
+                "SOLVER_FAILED",
+                "FEM object names collide with non-FEM document objects",
+                data={"object_names": conflicts},
+            )
+        for name in sorted(manifest, reverse=True):
+            existing = document.getObject(name)
+            if existing is not None:
+                document.removeObject(name)
         existing_objects = list(document.Objects)
         merge_project = getattr(document, "mergeProject", None)
         if not callable(merge_project):
@@ -810,6 +924,17 @@ class BridgeDispatcher:
             for obj in document.Objects
             if all(obj is not existing for existing in existing_objects)
         ]
+        invalid_imports = sorted(
+            obj.Name
+            for obj in imported
+            if obj.Name in manifest and not is_fem_artifact_object(obj)
+        )
+        if invalid_imports:
+            raise WalterRpcError(
+                "SOLVER_FAILED",
+                "Solved FEM artifact contains non-FEM analysis objects",
+                data={"object_names": invalid_imports},
+            )
         replacements: dict[Any, Any] = {}
         for original in existing_objects:
             matches = [
@@ -823,6 +948,8 @@ class BridgeDispatcher:
                 replacements[matches[0]] = original
 
         for imported_object in imported:
+            if imported_object.Name not in manifest:
+                continue
             for property_name in imported_object.PropertiesList:
                 try:
                     property_type = imported_object.getTypeIdOfProperty(property_name)
@@ -849,8 +976,19 @@ class BridgeDispatcher:
                             "diagnostics": str(exc),
                         },
                     ) from exc
+        retained = [obj for obj in imported if obj.Name in manifest]
+        missing = sorted(manifest - {obj.Name for obj in retained})
+        if missing:
+            raise WalterRpcError(
+                "SOLVER_FAILED",
+                "Solved FEM artifact did not contain its declared analysis objects",
+                data={"object_names": missing},
+            )
         for duplicate in reversed(imported):
-            if duplicate in replacements and document.getObject(duplicate.Name) is not None:
+            if (
+                duplicate.Name not in manifest
+                and document.getObject(duplicate.Name) is not None
+            ):
                 document.removeObject(duplicate.Name)
 
     @staticmethod
@@ -954,16 +1092,12 @@ class BridgeDispatcher:
 
     def _execute_write(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         document = resolve_document(self.app, params.get("doc_name"))
-        if self.gui is not None:
-            active_gui_document = self._gui_document(document.Name)
-            if active_gui_document is not None:
-                editor = active_gui_document.getInEdit()
-                if editor is not None:
-                    raise WalterRpcError(
-                        "BUSY_IN_EDIT_MODE",
-                        "FreeCAD has an active Task Panel or Sketch edit mode",
-                        data={"state_revision": self.revisions.revision(document)},
-                    )
+        if is_edit_mode_active(self.app, document, self.gui):
+            raise WalterRpcError(
+                "BUSY_IN_EDIT_MODE",
+                "FreeCAD has an active Task Panel or Sketch edit mode",
+                data={"state_revision": self.revisions.revision(document)},
+            )
         self.revisions.check(document, params.get("expected_revision"))
         action = {
             "attach_reference_image": "Attach calibrated reference image",
@@ -1061,6 +1195,9 @@ class BridgeDispatcher:
         with self.revisions.managed_write(document), capture_console(self.app) as console:
             document.openTransaction(f"WALTER: {action}")
             try:
+                document_path = str(getattr(document, "FileName", "") or "")
+                if document_path:
+                    ensure_project_memory_scaffold(document_path)
                 result = self._mutate(method, params, document)
                 usage_token = result.pop("_walter_usage_token", None)
                 document.recompute()
@@ -1149,36 +1286,156 @@ class BridgeDispatcher:
     ) -> dict[str, Any]:
         if method not in _LIFECYCLE_METHODS:
             raise AssertionError(f"Unhandled lifecycle method {method}")
-        if self.gui is not None:
-            active_document = self.app.ActiveDocument
-            active_gui_document = self._gui_document(
-                active_document.Name if active_document is not None else None
+        active_document = self.app.ActiveDocument
+        if active_document is not None and is_edit_mode_active(
+            self.app,
+            active_document,
+            self.gui,
+        ):
+            raise WalterRpcError(
+                "BUSY_IN_EDIT_MODE",
+                "FreeCAD has an active Task Panel or Sketch edit mode",
+                data={
+                    "state_revision": self.revisions.revision(active_document),
+                },
             )
-            if active_gui_document is not None:
-                editor = active_gui_document.getInEdit()
-                if editor is not None:
-                    current_document = self.app.ActiveDocument
-                    raise WalterRpcError(
-                        "BUSY_IN_EDIT_MODE",
-                        "FreeCAD has an active Task Panel or Sketch edit mode",
-                        data={
-                            "state_revision": (
-                                self.revisions.revision(current_document)
-                                if current_document is not None
-                                else 0
-                            )
-                        },
-                    )
+        use_file_dialog = params.get("use_file_dialog", False)
+        if method == "create_document" and use_file_dialog:
+            return {
+                "status": "error",
+                "error_code": "GUI_DIALOG_UNAVAILABLE",
+                "created": False,
+            }
         with capture_console(self.app) as console:
-            result = (
-                open_document(self.app, params, self.revisions.revision)
-                if method == "open_document"
-                else activate_document(self.app, params, self.revisions.revision)
-            )
+            if method == "create_document":
+                result = create_document(
+                    self.app,
+                    params,
+                    self.revisions.revision,
+                )
+            elif method == "open_document":
+                result = open_document(self.app, params, self.revisions.revision)
+            else:
+                result = activate_document(self.app, params, self.revisions.revision)
             result["console"] = console.entries
         if self.gui is not None:
             self.gui.updateGui()
         return result
+
+    def _begin_create_document_dialog(self, call: QueuedCall) -> bool:
+        if not bool(getattr(self.app, "GuiUp", False)) or self.gui is None:
+            return False
+        from PySide import QtWidgets
+
+        dialog = QtWidgets.QFileDialog()
+        dialog.setAcceptMode(QtWidgets.QFileDialog.AcceptSave)
+        dialog.setFileMode(QtWidgets.QFileDialog.AnyFile)
+        dialog.setNameFilter("FreeCAD Document (*.FCStd)")
+        dialog.setDefaultSuffix("FCStd")
+        default_name = call.params.get("name")
+        if isinstance(default_name, str) and default_name.strip():
+            dialog.selectFile(f"{default_name.strip()}.FCStd")
+        token = id(call)
+        dialog.fileSelected.connect(
+            lambda file_path: self._complete_create_document_dialog(
+                token,
+                file_path,
+            )
+        )
+        dialog.rejected.connect(
+            lambda: self._cancel_create_document_dialog(token)
+        )
+        pending = PendingCreateDialog(
+            call=call,
+            dialog=dialog,
+            deadline_ms=self._now_ms() + _CREATE_DOCUMENT_DIALOG_TIMEOUT_MS,
+        )
+        self._pending_create_dialogs[token] = pending
+        self.agent_status.set("proposing", "Waiting for FreeCAD document path")
+        dialog.open()
+        return True
+
+    def _complete_create_document_dialog(self, token: int, file_path: Any) -> None:
+        pending = self._pending_create_dialogs.get(token)
+        if pending is None:
+            return
+        self._finish_create_dialog(pending.call, pending.dialog)
+        params = dict(pending.call.params)
+        params["use_file_dialog"] = False
+        params["file_path"] = file_path
+        try:
+            result = self.execute("create_document", params)
+            pending.call.future.set_result(result)
+            if pending.call.request_id is not None:
+                self._journal_update(
+                    pending.call.request_id,
+                    status="committed",
+                    state_revision=result.get("state_revision"),
+                )
+        except BaseException as exc:
+            pending.call.future.set_exception(exc)
+            if pending.call.request_id is not None:
+                self._journal_update(
+                    pending.call.request_id,
+                    status="aborted",
+                    error_code=getattr(exc, "error_code", "INTERNAL_ERROR"),
+                )
+        finally:
+            self._clear_active_request(pending.call)
+
+    def _cancel_create_document_dialog(self, token: int) -> None:
+        pending = self._pending_create_dialogs.get(token)
+        if pending is None:
+            return
+        self._finish_create_dialog(pending.call, pending.dialog)
+        result = {
+            "status": "cancelled_by_user",
+            "created": False,
+        }
+        pending.call.future.set_result(result)
+        if pending.call.request_id is not None:
+            self._journal_update(
+                pending.call.request_id,
+                status="committed",
+                outcome="cancelled_by_user",
+                state_revision=0,
+            )
+        self._clear_active_request(pending.call)
+        self.agent_status.idle()
+
+    def _poll_create_document_dialogs(self) -> int:
+        completed = 0
+        now = self._now_ms()
+        for _token, pending in list(self._pending_create_dialogs.items()):
+            if now < pending.deadline_ms:
+                continue
+            self._finish_create_dialog(pending.call, pending.dialog)
+            pending.call.future.set_exception(
+                WalterRpcError(
+                    "TIMEOUT_EXCEEDED",
+                    "Timed out waiting for the FreeCAD Save File dialog",
+                    data={"timeout_ms": _CREATE_DOCUMENT_DIALOG_TIMEOUT_MS},
+                )
+            )
+            if pending.call.request_id is not None:
+                self._journal_update(
+                    pending.call.request_id,
+                    status="aborted",
+                    error_code="TIMEOUT_EXCEEDED",
+                )
+            self._clear_active_request(pending.call)
+            self.agent_status.idle()
+            completed += 1
+        return completed
+
+    def _finish_create_dialog(self, call: QueuedCall, dialog: Any) -> None:
+        self._pending_create_dialogs.pop(id(call), None)
+        close = getattr(dialog, "close", None)
+        if callable(close):
+            close()
+        delete_later = getattr(dialog, "deleteLater", None)
+        if callable(delete_later):
+            delete_later()
 
     def _gui_document(self, doc_name: str | None) -> Any | None:
         direct = getattr(self.gui, "ActiveDocument", None)
