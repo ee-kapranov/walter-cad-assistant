@@ -54,6 +54,22 @@ class EngineeringKnowledgeError(ValueError):
     """Raised when local engineering knowledge is invalid or unavailable."""
 
 
+def ensure_project_memory_scaffold(doc_path: str | Path) -> Path | None:
+    """Ensure saved CAD projects have canonical, non-DAG project memory files."""
+    if isinstance(doc_path, str) and not doc_path.strip():
+        return None
+    if not isinstance(doc_path, (str, Path)):
+        return None
+    path = Path(doc_path).expanduser()
+    if not str(path):
+        return None
+    from walter_bridge.project import resolve_project_root
+    from walter_mcp.project_memory import ProjectMemoryStore
+
+    root = resolve_project_root(path)
+    return ProjectMemoryStore(root).ensure_scaffold()
+
+
 def _require_string(
     entry: dict[str, Any],
     field: str,
@@ -224,7 +240,12 @@ class EngineeringKnowledgeIndex:
         anti_patterns_path: str | Path | None = None,
         manufacturing_profiles_path: str | Path | None = None,
         lessons_path: str | Path | None = None,
+        project_dir: str | Path | None = None,
+        document_path: str | Path | None = None,
+        scope: str = "global",
     ) -> None:
+        if scope not in {"global", "project"}:
+            raise EngineeringKnowledgeError("scope must be global or project")
         self.anti_patterns_path = (
             Path(anti_patterns_path) if anti_patterns_path else ANTI_PATTERN_PATH
         ).resolve()
@@ -240,6 +261,23 @@ class EngineeringKnowledgeIndex:
             raise EngineeringKnowledgeError(
                 f"Lessons path must end in {LESSONS_FILENAME!r}"
             )
+        if document_path is not None:
+            from walter_bridge.project import resolve_project_root
+
+            self.project_root = resolve_project_root(document_path)
+            if (
+                project_dir is not None
+                and self.project_root != Path(project_dir).expanduser().resolve()
+            ):
+                raise EngineeringKnowledgeError(
+                    "project_dir does not match the root resolved from document_path"
+                )
+        elif project_dir is not None:
+            self.project_root = Path(project_dir).expanduser().resolve()
+        else:
+            configured = Path(os.environ.get("WALTER_PROJECT_ROOT", Path.cwd()))
+            self.project_root = configured.expanduser().resolve()
+        self.scope = scope
         self._connection: sqlite3.Connection | None = None
 
     def close(self) -> None:
@@ -269,6 +307,7 @@ class EngineeringKnowledgeIndex:
                     category UNINDEXED,
                     source_file UNINDEXED,
                     entry_id UNINDEXED,
+                    document_ref UNINDEXED,
                     version UNINDEXED,
                     payload UNINDEXED,
                     tokenize='unicode61'
@@ -280,12 +319,19 @@ class EngineeringKnowledgeIndex:
                 *self._manufacturing_profile_rows(),
                 *self._lesson_rows(),
             ]
+            if self.scope == "project":
+                rows.extend(
+                    [
+                        *self._project_memory_rows(),
+                        *self._project_document_rows(),
+                    ]
+                )
             connection.executemany(
                 """
                 INSERT INTO knowledge(
                     title, searchable, kind, process, category, source_file,
-                    entry_id, version, payload
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    entry_id, document_ref, version, payload
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 rows,
             )
@@ -308,6 +354,7 @@ class EngineeringKnowledgeIndex:
         process: str | None = None,
         category: str | None = None,
         limit: int = 5,
+        document_ref: str | None = None,
     ) -> list[dict[str, Any]]:
         """Return BM25-ranked structured knowledge with exact provenance."""
         if not isinstance(query, str) or not query.strip():
@@ -322,6 +369,16 @@ class EngineeringKnowledgeIndex:
             raise EngineeringKnowledgeError(
                 f"category must be one of: {', '.join(sorted(CATEGORIES))}"
             )
+        if document_ref is not None:
+            from walter_bridge.project import normalize_document_ref
+
+            try:
+                document_ref = normalize_document_ref(
+                    self.project_root,
+                    document_ref=document_ref,
+                )
+            except ValueError as exc:
+                raise EngineeringKnowledgeError(str(exc)) from exc
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
             raise EngineeringKnowledgeError(
                 f"limit must be an integer from 1 to {_MAX_SEARCH_RESULTS}"
@@ -340,15 +397,19 @@ class EngineeringKnowledgeIndex:
         if category is not None:
             clauses.append("category = ?")
             parameters.append(category)
+        if document_ref is not None:
+            clauses.append("document_ref = ?")
+            parameters.append(document_ref)
         parameters.append(limit)
         try:
             rows = self._connection.execute(
                 f"""
-                SELECT source_file, entry_id, version, kind, payload,
+                SELECT source_file, entry_id, document_ref, version, kind, payload,
+                       CASE WHEN kind = 'project_memory' THEN 0 ELSE 1 END AS priority,
                        bm25(knowledge) AS score
                 FROM knowledge
                 WHERE {' AND '.join(clauses)}
-                ORDER BY score ASC, entry_id ASC
+                ORDER BY priority ASC, score ASC, entry_id ASC
                 LIMIT ?
                 """,
                 parameters,
@@ -359,6 +420,7 @@ class EngineeringKnowledgeIndex:
             {
                 "source_file": row["source_file"],
                 "entry_id": row["entry_id"],
+                "document_ref": row["document_ref"] or None,
                 "version": int(row["version"]),
                 "kind": row["kind"],
                 "data": json.loads(row["payload"]),
@@ -374,6 +436,9 @@ class EngineeringKnowledgeIndex:
         material: str,
         lesson: str,
         tags: list[str] | None = None,
+        *,
+        document_path: str | Path | None = None,
+        document_ref: str | None = None,
     ) -> dict[str, Any]:
         """Atomically persist one validated lesson and refresh the index."""
         raw = {
@@ -387,6 +452,42 @@ class EngineeringKnowledgeIndex:
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         }
         entry = _validate_lesson(raw, 0)
+        if self.scope == "project":
+            from walter_mcp.project_memory import ProjectMemoryStore
+
+            content = "\n".join(
+                (
+                    f"**{entry['title']}**",
+                    f"Process: {entry['process']}",
+                    f"Material: {entry['material']}",
+                    entry["lesson"],
+                    (
+                        f"Tags: {', '.join(entry['tags'])}"
+                        if entry["tags"]
+                        else "Tags: none"
+                    ),
+                )
+            )
+            recorded = ProjectMemoryStore(self.project_root).append(
+                "decision",
+                content,
+                document_path=document_path,
+                document_ref=document_ref,
+            )
+            self.refresh()
+            return {
+                **recorded,
+                "version": 1,
+                "kind": "project_memory",
+                "data": {
+                    **recorded,
+                    "title": entry["title"],
+                    "process": entry["process"],
+                    "material": entry["material"],
+                    "lesson": entry["lesson"],
+                    "tags": entry["tags"],
+                },
+            }
         with _LESSON_LOCK:
             lessons = self._load_lessons()
             lessons.append(entry)
@@ -450,6 +551,72 @@ class EngineeringKnowledgeIndex:
             for entry in self._load_lessons()
         ]
 
+    def _project_memory_rows(self) -> list[tuple[Any, ...]]:
+        from walter_mcp.project_memory import ProjectMemoryStore
+
+        store = ProjectMemoryStore(self.project_root)
+        memory = store.read()
+        return [
+            self._row(
+                kind="project_memory",
+                process="",
+                category=entry["category"],
+                source_file=memory["path"],
+                entry_id=entry["id"],
+                document_ref=entry["document_ref"],
+                version=1,
+                title=f"{entry['category']} {entry['document_ref']}",
+                data=entry,
+            )
+            for entry in memory["entries"]
+        ]
+
+    def _project_document_rows(self) -> list[tuple[Any, ...]]:
+        directory = self.project_root / "walter_docs"
+        if not directory.exists():
+            return []
+        if directory.is_symlink() or not directory.is_dir():
+            raise EngineeringKnowledgeError(
+                f"Project document directory is invalid: {directory}"
+            )
+        rows = []
+        for path in sorted(directory.glob("*.md")):
+            if path.name == "MEMORY.md":
+                continue
+            if path.is_symlink() or not path.is_file():
+                raise EngineeringKnowledgeError(
+                    f"Project document must be a regular non-symlink file: {path}"
+                )
+            if path.stat().st_size > _MAX_LESSONS_BYTES:
+                raise EngineeringKnowledgeError(
+                    f"Project document exceeds the 2 MiB safety limit: {path}"
+                )
+            try:
+                content = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeError) as exc:
+                raise EngineeringKnowledgeError(
+                    f"Cannot read project document {path}: {exc}"
+                ) from exc
+            data = {
+                "content": content,
+                "document_ref": "*",
+                "source_file": str(path),
+            }
+            rows.append(
+                self._row(
+                    kind="project_doc",
+                    process="",
+                    category="",
+                    source_file=str(path),
+                    entry_id=path.name,
+                    document_ref="*",
+                    version=1,
+                    title=path.stem.replace("-", " "),
+                    data=data,
+                )
+            )
+        return rows
+
     @staticmethod
     def _row(
         *,
@@ -458,6 +625,7 @@ class EngineeringKnowledgeIndex:
         category: str,
         source_file: str,
         entry_id: str,
+        document_ref: str = "",
         version: int,
         title: str,
         data: dict[str, Any],
@@ -472,6 +640,7 @@ class EngineeringKnowledgeIndex:
             category,
             source_file,
             entry_id,
+            document_ref,
             version,
             serialized,
         )
@@ -579,10 +748,24 @@ def search_engineering_knowledge(
     process: str | None = None,
     category: str | None = None,
     limit: int = 5,
+    project_dir: str | Path | None = None,
+    document_path: str | Path | None = None,
+    document_ref: str | None = None,
+    scope: str = "global",
 ) -> list[dict[str, Any]]:
-    """Search local anti-patterns, manufacturing profiles, and recorded lessons."""
-    with EngineeringKnowledgeIndex() as index:
-        return index.search(query, process=process, category=category, limit=limit)
+    """Search global knowledge and, when requested, one project's visible memory."""
+    with EngineeringKnowledgeIndex(
+        project_dir=project_dir,
+        document_path=document_path,
+        scope=scope,
+    ) as index:
+        return index.search(
+            query,
+            process=process,
+            category=category,
+            limit=limit,
+            document_ref=document_ref,
+        )
 
 
 def record_engineering_lesson(
@@ -591,7 +774,24 @@ def record_engineering_lesson(
     material: str,
     lesson: str,
     tags: list[str] | None = None,
+    *,
+    project_dir: str | Path | None = None,
+    document_path: str | Path | None = None,
+    document_ref: str | None = None,
+    scope: str = "global",
 ) -> dict[str, Any]:
-    """Persist a validated lesson in the user-local engineering knowledge store."""
-    with EngineeringKnowledgeIndex() as index:
-        return index.record_lesson(title, process, material, lesson, tags)
+    """Persist a validated lesson in global or project engineering memory."""
+    with EngineeringKnowledgeIndex(
+        project_dir=project_dir,
+        document_path=document_path,
+        scope=scope,
+    ) as index:
+        return index.record_lesson(
+            title,
+            process,
+            material,
+            lesson,
+            tags,
+            document_path=document_path,
+            document_ref=document_ref,
+        )
