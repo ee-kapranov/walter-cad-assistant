@@ -2,22 +2,22 @@
   "project": {
     "name": "W.A.L.T.E.R.",
     "full_name": "Workbench Assistant for Live Topology, Engineering & Review",
-    "protocol_version": "0.2.0",
+    "protocol_version": "0.2.1",
     "bridge_host": "127.0.0.1",
     "bridge_port": 43871,
     "freecad_version": "1.1.1"
   },
   "counts": {
-    "mcp_tools": 72,
+    "mcp_tools": 73,
     "reusable_tools": 8,
-    "adrs": 57,
-    "unit_tests": 286,
-    "headless_tests": 52,
+    "adrs": 60,
+    "unit_tests": 437,
+    "headless_tests": 55,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
   "mcp_categories": {
-    "Inspection & Lifecycle": 24,
+    "Inspection & Lifecycle": 25,
     "Assembly & SheetMetal": 8,
     "CAM": 6,
     "FEM": 1,
@@ -34,6 +34,17 @@
       "description": "Check W.A.L.T.E.R. connectivity, protocol compatibility, and active document state.",
       "required_params": [],
       "optional_params": []
+    },
+    {
+      "name": "create_document",
+      "category": "Inspection & Lifecycle",
+      "description": "Create and save a new FCStd, optionally through FreeCAD's Save File dialog.",
+      "required_params": [],
+      "optional_params": [
+        "name",
+        "file_path",
+        "use_file_dialog"
+      ]
     },
     {
       "name": "save_document_as",
@@ -153,9 +164,12 @@
     {
       "name": "get_project_memory",
       "category": "Inspection & Lifecycle",
-      "description": "Read durable engineering memory from this project's .walter folder.",
+      "description": "Read visible engineering intent from one resolved CAD project.",
       "required_params": [],
-      "optional_params": []
+      "optional_params": [
+        "project_dir",
+        "document_path"
+      ]
     },
     {
       "name": "list_toolsets",
@@ -174,6 +188,9 @@
         "contains",
         "since",
         "until",
+        "project_dir",
+        "document_path",
+        "document_ref",
         "offset",
         "limit"
       ]
@@ -181,12 +198,16 @@
     {
       "name": "append_project_memory",
       "category": "Inspection & Lifecycle",
-      "description": "Append one durable, secret-free engineering fact to project memory.",
+      "description": "Append one non-DAG, secret-free engineering decision to project memory.",
       "required_params": [
         "category",
         "content"
       ],
-      "optional_params": []
+      "optional_params": [
+        "project_dir",
+        "document_path",
+        "document_ref"
+      ]
     },
     {
       "name": "get_workbench_capabilities",
@@ -1051,20 +1072,24 @@
     {
       "name": "search_engineering_knowledge",
       "category": "Tools & Python",
-      "description": "Search local manufacturing profiles, anti-patterns, and lessons with provenance.",
+      "description": "Search global knowledge and optional visible project memory with provenance.",
       "required_params": [
         "query"
       ],
       "optional_params": [
         "process",
         "category",
-        "limit"
+        "limit",
+        "project_dir",
+        "document_path",
+        "document_ref",
+        "scope"
       ]
     },
     {
       "name": "record_engineering_lesson",
       "category": "Tools & Python",
-      "description": "Persist one validated user-local engineering lesson and refresh the index.",
+      "description": "Persist one validated lesson in global or project-scoped memory.",
       "required_params": [
         "title",
         "process",
@@ -1072,7 +1097,11 @@
         "lesson"
       ],
       "optional_params": [
-        "tags"
+        "tags",
+        "project_dir",
+        "document_path",
+        "document_ref",
+        "scope"
       ]
     },
     {
@@ -2004,6 +2033,49 @@
       ]
     },
     {
+      "id": "ADR-0057",
+      "href": "adr/0057-nonblocking-empty-session-document-creation.md",
+      "title": "Non-Blocking Empty-Session Document Creation",
+      "status": "Accepted",
+      "date": "2026-12-17",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0058",
+      "href": "adr/0058-sketch-arc-and-tangent-contract.md",
+      "title": "Native Sketch Arc and Tangent Contract",
+      "status": "Accepted",
+      "date": "2026-12-17",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "tests",
+        "skills",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0059",
+      "href": "adr/0059-project-memory-tree-hygiene-and-fem-import-isolation.md",
+      "title": "Project Memory, Tree Hygiene, and FEM Import Isolation",
+      "status": "Accepted",
+      "date": "2026-12-17",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "knowledge",
+        "skills",
+        "tests",
+        "docs"
+      ]
+    },
+    {
       "id": "ADR-0060",
       "href": "adr/0060-semantic-edit-mode-guard.md",
       "title": "Semantic Modal Edit-Mode Guard",
@@ -2019,10 +2091,10 @@
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 286,
-    "unit_test_functions": 286,
+    "unit_tests": 437,
+    "unit_test_functions": 317,
     "unit_test_files": 29,
-    "headless_tests": 52,
+    "headless_tests": 55,
     "headless_test_files": 12,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",

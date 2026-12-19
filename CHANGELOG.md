@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1] - 2026-12-19
+
+### Fixed
+
+- Deterministically scaffold one `walter_docs` project-memory store for saved FreeCAD documents.
+- Hide consumed native sketches after Pad, Pocket, Revolution, countersunk-hole, and SheetMetal base-wall creation while preserving undo.
+
 ## [0.2.0] - 2026-12-10
 
 ### Added
