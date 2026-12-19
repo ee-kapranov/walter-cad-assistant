@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import base64
+import json
 import os
+import threading
+import time
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from uuid import uuid4
 
 from mcp.server.mcpserver import Image, MCPServer
+from mcp.server.mcpserver.tools.tool_manager import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -15,12 +20,75 @@ from knowledge.index import (
     record_engineering_lesson as record_local_engineering_lesson,
 )
 from knowledge.index import search_engineering_knowledge as search_local_engineering_knowledge
+from walter_bridge.project import normalize_document_ref
 from walter_mcp.audit import AuditMiddleware, audit_log
 from walter_mcp.client import WalterClient
 from walter_mcp.project_memory import ProjectMemoryError, ProjectMemoryStore
-from walter_mcp.toolsets import resolve_toolsets
+from walter_mcp.toolsets import ROLE_TOOLSETS, resolve_toolsets
+from walter_swarm.roles import get_role
 
-server = MCPServer(
+_SWARM_ROLE_ID = os.environ.get("WALTER_SWARM_ROLE")
+_SWARM_ROLE = get_role(_SWARM_ROLE_ID) if _SWARM_ROLE_ID else None
+
+
+class RoleMcpStartupRefused(ValueError):
+    """A role with no MCP access attempted to start walter-mcp."""
+
+    error_code = "SWARM_ROLE_MCP_DISABLED"
+
+    def __init__(self, role_id: str) -> None:
+        self.role_id = role_id
+        super().__init__(f"{role_id} has access_mode='none' and cannot start walter-mcp")
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "error_code": self.error_code,
+            "role": self.role_id,
+            "message": str(self),
+        }
+
+
+if _SWARM_ROLE is not None and _SWARM_ROLE.access_mode == "none":
+    raise RoleMcpStartupRefused(_SWARM_ROLE.role_id)
+
+
+class RoleWriteForbidden(ToolError):
+    """A read-only role attempted to invoke a mutating MCP tool."""
+
+    error_code = "ROLE_WRITE_FORBIDDEN"
+
+    def __init__(self, tool_name: str) -> None:
+        self.tool_name = tool_name
+        super().__init__(
+            json.dumps(self.as_dict(), separators=(",", ":"), sort_keys=True)
+        )
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "error_code": self.error_code,
+            "tool": self.tool_name,
+            "role": _SWARM_ROLE_ID or "",
+        }
+
+
+class WalterMCPServer(MCPServer):
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        context: Any | None = None,
+    ) -> Any:
+        if (
+            _SWARM_ROLE is not None
+            and _SWARM_ROLE.access_mode == "read_only"
+            and name in globals().get("_ALL_TOOL_NAMES", set())
+            and name not in globals().get("_READ_ONLY_TOOL_NAMES", set())
+        ):
+            raise RoleWriteForbidden(name)
+        return await super().call_tool(name, arguments, context)
+
+
+server = WalterMCPServer(
     "W.A.L.T.E.R.",
     version="0.2.1",
     middleware=[AuditMiddleware(audit_log)],
@@ -47,9 +115,13 @@ server = MCPServer(
         "or switch FCStd files manually; report a precise error only if the tool fails. "
         "Before multi-step or resumed project work, call get_project_memory and use "
         "durable entries as project-specific constraints, decisions, and preferences. "
-        "After an engineer confirms a durable project decision, call "
-        "append_project_memory; never store secrets, credentials, transient chat, "
-        "or geometry that belongs in the live FreeCAD document. "
+        "After an engineer confirms a durable project decision, stage it with "
+        "append_project_memory, show the returned active-document project_memory_path, "
+        "and ask the engineer to confirm that exact path. Call append_project_memory "
+        "again with the returned confirmation_token only after explicit approval; "
+        "never use a project directory from the MCP working directory. Never store "
+        "secrets, credentials, transient chat, or geometry that belongs in the live "
+        "FreeCAD document. "
         "Never bypass W.A.L.T.E.R. with client-side file, shell, Python, or FreeCAD "
         "reads: those external actions are not observable in the MCP audit log. "
         "The AI must not generate code for data inspection; if no read-only MCP tool "
@@ -63,8 +135,16 @@ server = MCPServer(
         "the engineer to start the W.A.L.T.E.R. bridge or finish the FreeCAD task panel."
     ),
 )
-client = WalterClient()
-project_memory = ProjectMemoryStore.from_environment()
+client = WalterClient(
+    session_mode=(
+        "read_only"
+        if _SWARM_ROLE is not None and _SWARM_ROLE.access_mode == "read_only"
+        else "write"
+    )
+)
+_PROJECT_MEMORY_CONFIRMATION_TTL_SECONDS = 10 * 60
+_project_memory_confirmations: dict[str, dict[str, Any]] = {}
+_project_memory_confirmations_lock = threading.Lock()
 
 
 def _project_memory_store(
@@ -73,7 +153,7 @@ def _project_memory_store(
     document_path: str | None = None,
 ) -> ProjectMemoryStore:
     if project_dir is None and document_path is None:
-        return project_memory
+        document_path = _active_project_document_path()
     if document_path is not None:
         store = ProjectMemoryStore.for_document(document_path)
         if (
@@ -86,6 +166,26 @@ def _project_memory_store(
         return store
     assert project_dir is not None
     return ProjectMemoryStore(Path(project_dir))
+
+
+def _active_project_document_path() -> str:
+    inspection = client.call("inspect_document")
+    document_path = inspection.get("file_path")
+    if not isinstance(document_path, str) or not document_path.strip():
+        raise ProjectMemoryError(
+            "A saved active FCStd document is required for project memory"
+        )
+    return str(Path(document_path).expanduser().resolve())
+
+
+def _active_project_memory_target() -> tuple[ProjectMemoryStore, str, str]:
+    document_path = _active_project_document_path()
+    store = ProjectMemoryStore.for_document(document_path)
+    return (
+        store,
+        str(Path(document_path).expanduser().resolve()),
+        normalize_document_ref(store.root, document_path=document_path),
+    )
 
 
 class _StrictModel(BaseModel):
@@ -103,6 +203,7 @@ class BridgeHelloResponse(_StrictModel):
     active_document: str | None
     state_revision: int = Field(ge=0)
     agent_status: dict[str, Any] | None = None
+    session_mode: Literal["read_only", "write"] = "write"
 
 
 class RequestStatusResponse(_StrictModel):
@@ -589,23 +690,72 @@ def query_project_memory(
 def append_project_memory(
     category: Literal["constraint", "decision", "note", "preference", "workflow"],
     content: Annotated[str, Field(min_length=1, max_length=8_000)],
-    project_dir: Annotated[str | None, Field(min_length=1)] = None,
-    document_path: Annotated[str | None, Field(min_length=1)] = None,
     document_ref: Annotated[str | None, Field(min_length=1)] = None,
+    confirmation_token: Annotated[str | None, Field(min_length=1)] = None,
 ) -> dict[str, Any]:
-    """Append one non-DAG, secret-free engineering decision to project memory."""
-    if project_dir is None and document_path is None:
+    """Stage or confirm one active-document, non-DAG project-memory entry."""
+    store, document_path, active_document_ref = _active_project_memory_target()
+    resolved_ref = document_ref or active_document_ref
+    pending = {
+        "category": category,
+        "content": content,
+        "document_path": document_path,
+        "document_ref": resolved_ref,
+        "memory_path": str(store.path),
+        "created_at": time.monotonic(),
+    }
+    if confirmation_token is None:
+        token = str(uuid4())
+        with _project_memory_confirmations_lock:
+            expired = [
+                key
+                for key, value in _project_memory_confirmations.items()
+                if time.monotonic() - value["created_at"]
+                > _PROJECT_MEMORY_CONFIRMATION_TTL_SECONDS
+            ]
+            for key in expired:
+                del _project_memory_confirmations[key]
+            _project_memory_confirmations[token] = pending
+        return {
+            "status": "confirmation_required",
+            "requires_engineer_confirmation": True,
+            "active_document_path": document_path,
+            "document_ref": resolved_ref,
+            "project_dir": str(store.root),
+            "project_memory_path": str(store.path),
+            "confirmation_token": token,
+            "message": (
+                f"Ask the engineer to confirm project memory path {store.path}. "
+                "Do not append until the engineer explicitly approves this exact path."
+            ),
+        }
+    with _project_memory_confirmations_lock:
+        expected = _project_memory_confirmations.pop(confirmation_token, None)
+    if expected is None:
         raise ProjectMemoryError(
-            "project_dir or document_path is required before writing project memory"
+            "Project memory confirmation is missing or expired; stage a new "
+            "confirmation request"
         )
-    return _project_memory_store(
-        project_dir=project_dir,
-        document_path=document_path,
-    ).append(
+    if (
+        time.monotonic() - expected["created_at"]
+        > _PROJECT_MEMORY_CONFIRMATION_TTL_SECONDS
+    ):
+        raise ProjectMemoryError(
+            "Project memory confirmation is expired; stage a new confirmation request"
+        )
+    if any(
+        expected[key] != pending[key]
+        for key in ("category", "content", "document_path", "document_ref", "memory_path")
+    ):
+        raise ProjectMemoryError(
+            "The active document or staged project-memory entry changed; request "
+            "a new path confirmation"
+        )
+    return store.append(
         category,
         content,
         document_path=document_path,
-        document_ref=document_ref,
+        document_ref=resolved_ref,
     )
 
 
@@ -2341,9 +2491,17 @@ for registered_tool in server._tool_manager._tools.values():
     registered_tool.fn_metadata.arg_model.model_rebuild(force=True)
     registered_tool.parameters["additionalProperties"] = False
 
+_ALL_TOOL_NAMES = frozenset(server._tool_manager._tools)
+
 
 def configure_toolsets(toolsets: str | None = None) -> set[str]:
     """Remove tools outside the requested profiles."""
+    if _SWARM_ROLE is not None:
+        selected = set(ROLE_TOOLSETS[_SWARM_ROLE.toolset])
+        for name in list(server._tool_manager._tools):
+            if name not in selected:
+                server.remove_tool(name)
+        return selected
     raw = toolsets if toolsets is not None else os.environ.get("WALTER_TOOLSETS")
     selected = resolve_toolsets("all" if raw is None else raw)
     for name in list(server._tool_manager._tools):

@@ -19,7 +19,7 @@ from walter_bridge.project import normalize_document_ref, resolve_project_root
 
 DEFAULT_MAX_PROJECT_MEMORY_BYTES = 1024 * 1024
 DEFAULT_MAX_ENTRY_CHARACTERS = 8_000
-PROJECT_MEMORY_DIRECTORY = "walter_docs"
+PROJECT_MEMORY_DIRECTORY = ".walter"
 PROJECT_MEMORY_FILENAME = "project_memory.json"
 PROJECT_MEMORY_MARKDOWN_FILENAME = "MEMORY.md"
 PROJECT_MEMORY_CATEGORIES = frozenset(
@@ -87,7 +87,7 @@ def render_project_memory(entries: list[dict[str, Any]]) -> str:
     lines = [
         "# W.A.L.T.E.R. Project Memory",
         "",
-        "> Canonical data lives in `walter_docs/project_memory.json`. The live "
+        "> Canonical data lives in `.walter/project_memory.json`. The live "
         "FreeCAD DAG remains the sole source of truth for geometry and feature "
         "trees. Put engineer-authored freeform notes in separate `.md` files, "
         "such as `notes.md`; this generated file excludes them.",

@@ -22,7 +22,7 @@ def test_nested_cad_subfolders_resolve_to_one_project_root(
     document.write_text("saved", encoding="utf-8")
 
     assert resolve_project_root(document) == root
-    assert (root / "walter_docs").is_dir() is False
+    assert (root / ".walter").is_dir() is False
 
 
 def test_project_memory_writes_json_and_groups_visible_markdown(
@@ -56,7 +56,7 @@ def test_project_memory_writes_json_and_groups_visible_markdown(
     )
     assert file_entry["content"] in markdown
     assert memory["entry_count"] == 2
-    assert store.path.parent == tmp_path / "walter_docs"
+    assert store.path.parent == tmp_path / ".walter"
     if os.name != "nt":
         assert store.path.parent.stat().st_mode & 0o777 == 0o700
         assert store.path.stat().st_mode & 0o777 == 0o600
@@ -79,6 +79,22 @@ def test_project_memory_derives_file_reference_from_saved_document(
 
     assert entry["document_ref"] == "01_parts/PRJ-001.FCStd"
     assert store.root == root
+
+
+def test_project_memory_uses_active_file_directory_instead_of_git_root(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "repository"
+    (root / ".git").mkdir(parents=True)
+    (root / ".walter").mkdir()
+    document = root / "output" / "active.FCStd"
+    document.parent.mkdir()
+    document.write_text("saved", encoding="utf-8")
+
+    store = ProjectMemoryStore.for_document(document)
+
+    assert store.root == document.parent
+    assert store.path == document.parent / ".walter" / "project_memory.json"
 
 
 @pytest.mark.parametrize(
@@ -137,7 +153,7 @@ def test_project_memory_enforces_size_limit(tmp_path: Path) -> None:
 
 
 def test_project_memory_rejects_symlink_file(tmp_path: Path) -> None:
-    memory_directory = tmp_path / "walter_docs"
+    memory_directory = tmp_path / ".walter"
     memory_directory.mkdir()
     target = tmp_path / "target.json"
     target.write_text("{}", encoding="utf-8")
@@ -192,7 +208,7 @@ def test_saved_document_scaffolds_project_memory_without_lesson(tmp_path: Path) 
 
     memory_dir = ensure_project_memory_scaffold(document)
 
-    assert memory_dir == document.parents[1] / "walter_docs"
+    assert memory_dir == document.parents[1] / ".walter"
     payload = json.loads((memory_dir / "project_memory.json").read_text("utf-8"))
     assert payload == {"entries": [], "schema_version": 1}
     assert (memory_dir / "MEMORY.md").read_text("utf-8").startswith(
@@ -222,7 +238,7 @@ def test_project_memory_scaffold_is_shared_and_idempotent(tmp_path: Path) -> Non
         (second / "project_memory.json").read_text("utf-8")
     )["entries"]
 
-    assert first == second == project_root / "walter_docs"
+    assert first == second == project_root / ".walter"
     assert [item["id"] for item in entries] == [entry["id"]]
     assert entry["content"] in (second / "MEMORY.md").read_text("utf-8")
 

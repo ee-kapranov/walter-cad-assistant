@@ -64,6 +64,8 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0058](0058-sketch-arc-and-tangent-contract.md) | Native Sketch Arc and Tangent Contract | Accepted | 2026-12-17 | `walter_bridge`, `walter_mcp`, `tests`, `skills`, `docs` |
 | [ADR-0059](0059-project-memory-tree-hygiene-and-fem-import-isolation.md) | Project Memory, Tree Hygiene, and FEM Import Isolation | Accepted | 2026-12-17 | `walter_bridge`, `walter_mcp`, `knowledge`, `skills`, `tests`, `docs` |
 | [ADR-0060](0060-semantic-edit-mode-guard.md) | Semantic Modal Edit-Mode Guard | Accepted | 2026-12-18 | `walter_bridge`, `tests`, `docs` |
+| [ADR-0061](0061-project-memory-active-document-confirmation.md) | Active-Document Project Memory Confirmation | Accepted | 2026-12-19 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
+| [ADR-0062](0062-ironclad-role-isolated-engineering-swarm.md) | Ironclad Role-Isolated Engineering Swarm | Accepted | 2026-12-19 | `walter_swarm`, `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
 
 ## Quick Rules
 

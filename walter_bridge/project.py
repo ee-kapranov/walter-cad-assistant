@@ -21,32 +21,16 @@ class ProjectPathError(ValueError):
     """A project-local path violates the containment contract."""
 
 
-def _ascent_boundary(start: Path) -> Path:
-    home = Path.home().resolve()
-    try:
-        start.relative_to(home)
-    except ValueError:
-        return Path(start.anchor)
-    return home
-
-
 def resolve_project_root(doc_path: str | Path) -> Path:
-    """Resolve one shared CAD project root from a saved document path."""
+    """Resolve project memory next to the active document's project."""
     path = Path(doc_path).expanduser()
     path = path.resolve() if path.is_absolute() else (Path.cwd() / path).resolve()
     start = path.parent
-    boundary = _ascent_boundary(start)
     candidate = start
     for _ in range(5):
-        if (candidate / ".walter").is_dir():
-            return candidate
-        if (candidate / "walter_docs").is_dir():
-            return candidate
-        if (candidate / ".git").exists():
-            return candidate
         if candidate.name in KNOWN_CAD_SUBFOLDERS:
             return candidate.parent
-        if candidate == boundary or candidate.parent == candidate:
+        if candidate.parent == candidate:
             break
         candidate = candidate.parent
     return start
