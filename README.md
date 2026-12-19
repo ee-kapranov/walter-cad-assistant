@@ -252,7 +252,9 @@ W.A.L.T.E.R. is local-first:
 - the FreeCAD bridge binds only to `127.0.0.1:43871`;
 - FreeCAD and the MCP client are intended to run on the same host;
 - no telemetry or cloud service is required;
-- project memory stays in `.walter/project-memory.md`; MCP audit data remains host-local;
+- canonical project memory stays in `.walter/project_memory.json` beside the active CAD
+  project, with a generated `.walter/MEMORY.md` view; its path requires engineer
+  confirmation before append, and MCP audit data remains host-local;
 - mutating calls require the latest `state_revision` and are blocked in modal edit mode;
 - uncertain mutating requests are not retried automatically.
 

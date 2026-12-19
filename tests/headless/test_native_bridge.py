@@ -251,7 +251,7 @@ def test_create_document_from_empty_session_saves_fcstd(
         assert created["state_revision"] == 0
         assert App.ActiveDocument.Name == "WalterCreatedDocument"
         assert resolved_path.is_file()
-        memory_dir = tmp_path / "walter_docs"
+        memory_dir = tmp_path / ".walter"
         assert (memory_dir / "project_memory.json").is_file()
         assert (memory_dir / "MEMORY.md").is_file()
 

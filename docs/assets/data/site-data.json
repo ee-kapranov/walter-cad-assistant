@@ -10,8 +10,8 @@
   "counts": {
     "mcp_tools": 73,
     "reusable_tools": 8,
-    "adrs": 60,
-    "unit_tests": 437,
+    "adrs": 62,
+    "unit_tests": 491,
     "headless_tests": 55,
     "gui_scripts": 13,
     "e2e_scripts": 4
@@ -198,15 +198,14 @@
     {
       "name": "append_project_memory",
       "category": "Inspection & Lifecycle",
-      "description": "Append one non-DAG, secret-free engineering decision to project memory.",
+      "description": "Stage or confirm one active-document, non-DAG project-memory entry.",
       "required_params": [
         "category",
         "content"
       ],
       "optional_params": [
-        "project_dir",
-        "document_path",
-        "document_ref"
+        "document_ref",
+        "confirmation_token"
       ]
     },
     {
@@ -2086,14 +2085,43 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0061",
+      "href": "adr/0061-project-memory-active-document-confirmation.md",
+      "title": "Active-Document Project Memory Confirmation",
+      "status": "Accepted",
+      "date": "2026-12-19",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0062",
+      "href": "adr/0062-ironclad-role-isolated-engineering-swarm.md",
+      "title": "Ironclad Role-Isolated Engineering Swarm",
+      "status": "Accepted",
+      "date": "2026-12-19",
+      "affected_modules": [
+        "walter_swarm",
+        "walter_bridge",
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 437,
-    "unit_test_functions": 317,
-    "unit_test_files": 29,
+    "unit_tests": 491,
+    "unit_test_functions": 358,
+    "unit_test_files": 31,
     "headless_tests": 55,
     "headless_test_files": 12,
     "gui_scripts": [

@@ -101,7 +101,7 @@ printf '\n==> Pure Python unit tests\n'
 uv run pytest tests/unit/ -q
 
 printf '\n==> Ruff\n'
-uv run ruff check walter_bridge walter_mcp walter_tools tests scripts
+uv run ruff check walter_bridge walter_mcp walter_swarm walter_tools tests scripts
 
 printf '\n==> ADR append-only contract\n'
 python3 scripts/check_adr_append_only.py
@@ -109,6 +109,7 @@ python3 scripts/check_adr_append_only.py
 printf '\n==> CLI and release smoke checks\n'
 uv run python -m walter_mcp --help >/dev/null
 uv run python -m walter_mcp configure claude-code --port 43871 >/dev/null
+uv run python -m walter_swarm.cli doctor >/dev/null
 
 printf '\n==> Staged ADR local hook\n'
 if [ -x .githooks/pre-commit ]; then

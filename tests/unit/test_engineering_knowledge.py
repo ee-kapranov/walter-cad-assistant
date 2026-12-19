@@ -208,7 +208,7 @@ def test_project_lesson_recording_uses_visible_document_memory(tmp_path: Path) -
     assert recorded["kind"] == "project_memory"
     assert recorded["document_ref"] == "01_parts/bracket.FCStd"
     assert matches[0]["kind"] == "project_memory"
-    assert matches[0]["source_file"].endswith("walter_docs/project_memory.json")
+    assert matches[0]["source_file"].endswith(".walter/project_memory.json")
 
 
 def test_project_memory_results_rank_ahead_of_global_matches(tmp_path: Path) -> None:

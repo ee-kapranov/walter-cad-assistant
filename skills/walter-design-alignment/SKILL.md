@@ -54,11 +54,14 @@ description: Align ambiguous or multi-step FreeCAD work before mutation by groun
    `append_project_memory`; after the engineer explicitly confirms a reusable
    manufacturing result, persist it with `record_engineering_lesson`. For
    multi-part work this includes the selected single-file or hybrid multi-file
-   structure. Resolve the shared project root from the active saved `.FCStd`
-   and persist agreed Step 2 non-DAG intent in
-   `<project_root>/walter_docs/project_memory.json` with `document_ref="*"`, or use
+   structure.    Resolve the memory location from the active saved `.FCStd`. Stage the entry
+   with `append_project_memory`, show the exact returned `project_memory_path`,
+   and ask the engineer to confirm that path before submitting the returned
+   `confirmation_token`. Persist agreed Step 2 non-DAG intent in
+   `<project_root>/.walter/project_memory.json` with `document_ref="*"`, or use
    the active POSIX-relative `.FCStd` path for part-specific intent. Never
-   write project memory for an unsaved document. Never copy transient chat,
+   write project memory for an unsaved document or infer a path from the MCP
+   working directory. Never copy transient chat,
    credentials, live geometry dimensions, feature trees, or sketches into this
    store. Treat the live FreeCAD DAG as the model's source of truth. After a
    major milestone, multi-image
