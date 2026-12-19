@@ -60,6 +60,9 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0054](0054-techdraw-layout-guard-and-dressup-rebase.md) | TechDraw Layout Guard and Clean Dress-Up Rebase | Accepted | 2026-12-16 | `walter_bridge`, `walter_mcp`, `tests`, `scripts`, `docs` |
 | [ADR-0055](0055-assembly-solver-and-fem-convergence-guard.md) | Assembly Solver and FEM Convergence Guard | Accepted | 2026-12-16 | `walter_bridge`, `walter_mcp`, `tests`, `scripts`, `docs` |
 | [ADR-0056](0056-local-engineering-knowledge-fts5-rag.md) | Local Engineering Knowledge and SQLite FTS5 Retrieval | Accepted | 2026-12-16 | `knowledge`, `walter_mcp`, `skills`, `tests`, `docs` |
+| [ADR-0057](0057-nonblocking-empty-session-document-creation.md) | Non-Blocking Empty-Session Document Creation | Accepted | 2026-12-17 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
+| [ADR-0058](0058-sketch-arc-and-tangent-contract.md) | Native Sketch Arc and Tangent Contract | Accepted | 2026-12-17 | `walter_bridge`, `walter_mcp`, `tests`, `skills`, `docs` |
+| [ADR-0059](0059-project-memory-tree-hygiene-and-fem-import-isolation.md) | Project Memory, Tree Hygiene, and FEM Import Isolation | Accepted | 2026-12-17 | `walter_bridge`, `walter_mcp`, `knowledge`, `skills`, `tests`, `docs` |
 | [ADR-0060](0060-semantic-edit-mode-guard.md) | Semantic Modal Edit-Mode Guard | Accepted | 2026-12-18 | `walter_bridge`, `tests`, `docs` |
 
 ## Quick Rules
