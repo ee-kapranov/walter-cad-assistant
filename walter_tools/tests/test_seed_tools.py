@@ -169,6 +169,8 @@ def test_all_seed_tools_are_stable_searchable_and_deduplicated(
         "verified_dxf_sheet_export",
         "orca_slice_check",
         "blender_render",
+        "mesh_section_inspector",
+        "mesh_to_brep_deviation",
     }
     registry = json.loads((root / "registry.json").read_text(encoding="utf-8"))
 

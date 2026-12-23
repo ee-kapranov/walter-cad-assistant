@@ -337,12 +337,20 @@ def test_capture_viewport_restores_plane_after_image_failure(
         lambda active_view, _clip: setattr(active_view, "active_clip", True),
     )
 
-    with pytest.raises(RuntimeError, match="save failed"):
+    with pytest.raises(
+        WalterRpcError,
+        match="All viewport capture methods failed|fallback is unavailable",
+    ) as exc_info:
         capture_viewport(
             _Gui(view),
             clip_plane={"point": [0, 0, 0], "normal": [0, 0, 1]},
         )
 
+    assert exc_info.value.error_code == "EXPORT_FAILED"
+    assert any(
+        attempt.get("exception_message") == "save failed"
+        for attempt in exc_info.value.data["attempts"]
+    )
     assert view.active_clip is False
     assert view.clip_calls == [0]
     assert restored == [{"camera": "original"}]

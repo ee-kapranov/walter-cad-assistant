@@ -9,10 +9,10 @@
   },
   "counts": {
     "mcp_tools": 73,
-    "reusable_tools": 8,
-    "adrs": 62,
-    "unit_tests": 491,
-    "headless_tests": 55,
+    "reusable_tools": 10,
+    "adrs": 63,
+    "unit_tests": 495,
+    "headless_tests": 59,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
@@ -1294,6 +1294,45 @@
         "input_path",
         "output_path"
       ]
+    },
+    {
+      "id": "mesh_section_inspector",
+      "category": "analysis",
+      "description": "Slice a native Mesh::Feature into compact bounded section-loop and circular-hole summaries.",
+      "tags": [
+        "mesh",
+        "section",
+        "hole",
+        "inspection",
+        "native"
+      ],
+      "test_status": "passing",
+      "verified_freecad_version": "26.3.0",
+      "native_objects_created": [],
+      "required_params": [
+        "object_name",
+        "planes"
+      ]
+    },
+    {
+      "id": "mesh_to_brep_deviation",
+      "category": "analysis",
+      "description": "Measure sampled PartDesign Body Tip surface deviations against a native Mesh::Feature.",
+      "tags": [
+        "mesh",
+        "brep",
+        "deviation",
+        "inspection",
+        "native"
+      ],
+      "test_status": "passing",
+      "verified_freecad_version": "26.3.0",
+      "native_objects_created": [],
+      "required_params": [
+        "body_name",
+        "mesh_object_name",
+        "tolerance_mm"
+      ]
     }
   ],
   "adrs": [
@@ -2114,16 +2153,29 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0063",
+      "href": "adr/0063-freecad-263-read-only-mesh-foundation.md",
+      "title": "FreeCAD 26.3 Compatibility and Read-Only Mesh Foundation",
+      "status": "Accepted",
+      "date": "2026-12-23",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_tools",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 491,
-    "unit_test_functions": 358,
+    "unit_tests": 495,
+    "unit_test_functions": 362,
     "unit_test_files": 31,
-    "headless_tests": 55,
-    "headless_test_files": 12,
+    "headless_tests": 59,
+    "headless_test_files": 14,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",
       "tests/gui/run_phase5_launch_smoke.py",

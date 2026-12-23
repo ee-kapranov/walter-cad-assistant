@@ -333,6 +333,19 @@ def render_outputs(data: dict[str, Any]) -> tuple[str, str]:
     json_text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     compact_data = {
         **data,
+        "reusable_tools": [
+            [
+                tool["id"],
+                tool["category"],
+                tool["description"],
+                tool["tags"],
+                tool["test_status"],
+                tool["verified_freecad_version"],
+                tool["native_objects_created"],
+                tool["required_params"],
+            ]
+            for tool in data["reusable_tools"]
+        ],
         "adrs": [
             {key: value for key, value in adr.items() if key != "status" or value != "Accepted"}
             for adr in data["adrs"]

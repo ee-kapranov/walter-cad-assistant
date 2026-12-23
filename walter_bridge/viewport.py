@@ -141,6 +141,14 @@ def _snapshot_camera(view: Any) -> dict[str, Any]:
 
 
 def _restore_camera(view: Any, state: dict[str, Any]) -> None:
+    import FreeCAD as App
+
+    if not bool(getattr(App, "GuiUp", False)):
+        raise WalterRpcError(
+            "EXPORT_FAILED",
+            "Camera restoration requires FreeCAD GUI mode",
+            data={"phase": "camera_restore"},
+        )
     camera = view.getCameraNode()
     for _pass in range(2):
         for name, value in state.items():
@@ -173,6 +181,161 @@ def _restore_camera(view: Any, state: dict[str, Any]) -> None:
     for name in ("nearDistance", "farDistance"):
         if name in state:
             getattr(camera, name).setValue(state[name])
+
+
+def _viewport_failure(
+    message: str,
+    exc: BaseException,
+    *,
+    phase: str,
+    view_name: str | None = None,
+    attempts: list[dict[str, Any]] | None = None,
+    path: Path | None = None,
+) -> WalterRpcError:
+    data: dict[str, Any] = {
+        "phase": phase,
+        "exception_type": type(exc).__name__,
+        "exception_message": str(exc),
+    }
+    if view_name is not None:
+        data["view"] = view_name
+    if attempts is not None:
+        data["attempts"] = attempts
+    if path is not None:
+        data["path"] = str(path)
+    return WalterRpcError("EXPORT_FAILED", message, data=data)
+
+
+def _capture_png(
+    gui: Any,
+    view: Any,
+    path: Path,
+    width: int,
+    height: int,
+    view_name: str,
+) -> bytes:
+    attempts: list[dict[str, Any]] = []
+    save_image = getattr(view, "saveImage", None)
+    if callable(save_image):
+        for label, arguments in (
+            ("saveImage_4arg", (str(path), width, height, "White")),
+            ("saveImage_3arg", (str(path), width, height)),
+        ):
+            try:
+                result = save_image(*arguments)
+                payload = path.read_bytes() if path.exists() else b""
+                if payload:
+                    attempts.append(
+                        {"method": label, "status": "ok", "result": repr(result)}
+                    )
+                    return payload
+                attempts.append(
+                    {
+                        "method": label,
+                        "status": "invalid_output",
+                        "byte_size": len(payload),
+                        "result": repr(result),
+                    }
+                )
+            except (AttributeError, OSError, RuntimeError, TypeError) as exc:
+                attempts.append(
+                    {
+                        "method": label,
+                        "status": "error",
+                        "exception_type": type(exc).__name__,
+                        "exception_message": str(exc),
+                    }
+                )
+
+    try:
+        import FreeCAD as App
+    except ImportError as exc:
+        if attempts:
+            original = next(
+                (
+                    attempt
+                    for attempt in reversed(attempts)
+                    if attempt.get("exception_message")
+                ),
+                attempts[-1],
+            )
+            attempts.append(
+                {
+                    "method": "import FreeCAD",
+                    "status": "unavailable",
+                    "root_cause": original.get("exception_message"),
+                }
+            )
+        raise _viewport_failure(
+            "Viewport save failed and GUI fallback is unavailable",
+            exc,
+            phase="offscreen_capture",
+            view_name=view_name,
+            attempts=attempts,
+            path=path,
+        ) from exc
+
+    if not bool(getattr(App, "GuiUp", False)):
+        failure = attempts[-1] if attempts else {}
+        raise _viewport_failure(
+            "Viewport capture failed and framebuffer fallback requires GUI mode",
+            RuntimeError(failure.get("exception_message", "no GUI-safe capture method")),
+            phase="offscreen_capture",
+            view_name=view_name,
+            attempts=attempts,
+            path=path,
+        )
+    try:
+        try:
+            from PySide6 import QtCore, QtWidgets
+        except ImportError:
+            from PySide2 import QtCore, QtWidgets
+        application = QtCore.QCoreApplication.instance()
+        if application is not None:
+            application.processEvents()
+        viewer_getter = getattr(view, "getViewer", None)
+        viewer = viewer_getter() if callable(viewer_getter) else None
+        render_to_image = getattr(viewer, "renderToImage", None)
+        if callable(render_to_image):
+            image = render_to_image(width, height)
+            if image is not None and image.save(str(path), "PNG"):
+                payload = path.read_bytes()
+                attempts.append({"method": "renderToImage", "status": "ok"})
+                return payload
+            attempts.append({"method": "renderToImage", "status": "invalid_output"})
+
+        main_window = gui.getMainWindow()
+        mdi_area = main_window.findChild(QtWidgets.QMdiArea)
+        sub_window = mdi_area.activeSubWindow() if mdi_area is not None else None
+        widget = sub_window.widget() if sub_window is not None else main_window
+        pixmap = widget.grab()
+        image = pixmap.toImage()
+        aspect = getattr(
+            getattr(QtCore.Qt, "AspectRatioMode", QtCore.Qt),
+            "IgnoreAspectRatio",
+            getattr(QtCore.Qt, "IgnoreAspectRatio", 1),
+        )
+        transform = getattr(
+            getattr(QtCore.Qt, "TransformationMode", QtCore.Qt),
+            "SmoothTransformation",
+            getattr(QtCore.Qt, "SmoothTransformation", 0),
+        )
+        image = image.scaled(width, height, aspect, transform)
+        if image.isNull() or not image.save(str(path), "PNG"):
+            raise RuntimeError("QWidget.grab() produced no saveable PNG")
+        attempts.append({"method": "QWidget.grab", "status": "ok"})
+        return path.read_bytes()
+    except BaseException as exc:
+        if isinstance(exc, WalterRpcError):
+            raise
+        raise _viewport_failure(
+            "All viewport capture methods failed",
+            exc,
+            phase="offscreen_capture",
+            view_name=view_name,
+            attempts=attempts,
+            path=path,
+        ) from exc
 
 
 def _frame_calibrated_plane(
@@ -349,9 +512,33 @@ def capture_viewport(
         output_directory = Path(output_dir).expanduser().resolve()
         if not output_directory.is_dir():
             raise WalterRpcError(
-                "INVALID_REQUEST",
-                "output_dir must already exist",
-                data={"output_dir": str(output_directory)},
+                "EXPORT_FAILED",
+                "Viewport output directory is not visible to the FreeCAD process",
+                data={
+                    "phase": "output_validation",
+                    "output_dir": str(output_directory),
+                    "root_cause": "directory_missing_or_sandbox_inaccessible",
+                    "flatpak_hint": (
+                        "Use a host path exposed by the FreeCAD Flatpak, or grant "
+                        "the requested directory with Flatseal/filesystem override."
+                    ),
+                },
+            )
+        if not os.access(
+            output_directory,
+            os.R_OK | os.W_OK | os.X_OK,
+        ):
+            raise WalterRpcError(
+                "EXPORT_FAILED",
+                "Viewport output directory is not accessible to the FreeCAD process",
+                data={
+                    "phase": "output_validation",
+                    "output_dir": str(output_directory),
+                    "flatpak_hint": (
+                        "Grant this path to the FreeCAD Flatpak or select a "
+                        "directory inside an exposed filesystem."
+                    ),
+                },
             )
     if frame_object_name is not None and (
         not isinstance(frame_object_name, str) or not frame_object_name
@@ -457,12 +644,30 @@ def capture_viewport(
             if display_mode == "wireframe":
                 for reference_image in reference_images:
                     reference_image.Visibility = False
-            fd, filename = tempfile.mkstemp(prefix=f"walter-{name}-", suffix=".png")
-            os.close(fd)
-            path = Path(filename)
             try:
-                view.saveImage(str(path), width_height[0], width_height[1], "White")
-                payload = path.read_bytes()
+                fd, filename = tempfile.mkstemp(
+                    prefix=f"walter-{name}-",
+                    suffix=".png",
+                )
+                os.close(fd)
+                path = Path(filename)
+                path.unlink()
+            except OSError as exc:
+                raise _viewport_failure(
+                    "Viewport temporary file could not be allocated",
+                    exc,
+                    phase="temporary_file",
+                    view_name=name,
+                ) from exc
+            try:
+                payload = _capture_png(
+                    gui,
+                    view,
+                    path,
+                    width_height[0],
+                    width_height[1],
+                    name,
+                )
             finally:
                 path.unlink(missing_ok=True)
             image = {
@@ -482,7 +687,23 @@ def capture_viewport(
             else:
                 image["data_base64"] = base64.b64encode(payload).decode("ascii")
             images.append(image)
-        _publish_viewport_batch(staged, overwrite=overwrite)
+        try:
+            _publish_viewport_batch(staged, overwrite=overwrite)
+        except WalterRpcError:
+            raise
+        except BaseException as exc:
+            raise _viewport_failure(
+                "Viewport assets could not be published",
+                exc,
+                phase="publish",
+                attempts=[
+                    {
+                        "output_path": str(output_path),
+                        "status": "pending",
+                    }
+                    for output_path in destination_paths.values()
+                ],
+            ) from exc
         result = {
             "doc_name": target_name,
             "display_mode": display_mode,
@@ -515,11 +736,16 @@ def capture_viewport(
                         gui.setActiveDocument(active_document_name)
                 finally:
                     try:
-                        from PySide import QtCore
+                        try:
+                            import FreeCAD as App
+                        except ImportError:
+                            App = None
+                        if App is not None and bool(getattr(App, "GuiUp", False)):
+                            from PySide import QtCore
 
-                        application = QtCore.QCoreApplication.instance()
-                        if application is not None:
-                            application.processEvents()
+                            application = QtCore.QCoreApplication.instance()
+                            if application is not None:
+                                application.processEvents()
                     finally:
                         try:
                             _restore_camera(view, original_camera)

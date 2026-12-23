@@ -211,6 +211,19 @@ def _pair_result(
     }
 
 
+def _same_body_target(document: Any, obj: Any) -> tuple[Any, Any] | None:
+    for body in document.Objects:
+        if getattr(body, "TypeId", "") != "PartDesign::Body":
+            continue
+        members = list(getattr(body, "Group", [])) or list(
+            getattr(body, "OutList", [])
+        )
+        if obj is body or obj in members or body in getattr(obj, "InList", []):
+            tip = getattr(body, "Tip", None)
+            return body, tip if tip is not None else body
+    return None
+
+
 def audit_geometry(
     document: Any,
     state_revision: int,
@@ -231,11 +244,59 @@ def audit_geometry(
                 data={"object_name": name},
             )
         objects.append(obj)
-    world_objects = [(obj, world_shape_copy(obj)) for obj in objects]
-    object_results = [_shape_result(obj, shape) for obj, shape in world_objects]
+    groups: dict[str, list[tuple[Any, Any, Any | None]]] = {}
+    warnings: list[dict[str, Any]] = []
+    for obj in objects:
+        body_target = _same_body_target(document, obj)
+        if body_target is None:
+            groups[f"object:{obj.Name}"] = [(obj, obj, None)]
+            continue
+        body, target = body_target
+        groups.setdefault(f"body:{body.Name}", []).append((obj, target, body))
+    canonical_objects: list[Any] = []
+    for members in groups.values():
+        body = members[0][2]
+        target = members[0][1]
+        if body is not None:
+            requested_names = sorted(member[0].Name for member in members)
+            history_names = [
+                name
+                for name in requested_names
+                if name != getattr(target, "Name", None) and name != body.Name
+            ]
+            if len(members) > 1 or history_names:
+                warnings.append(
+                    {
+                        "code": "SAME_BODY_HISTORY_SKIPPED",
+                        "body_name": body.Name,
+                        "tip_name": getattr(target, "Name", body.Name),
+                        "requested_object_names": requested_names,
+                        "skipped_object_names": history_names,
+                        "message": (
+                            "PartDesign feature history in one Body is represented "
+                            "by its Tip for collision checks"
+                        ),
+                    }
+                )
+        canonical_objects.append(target)
+    pair_world_objects = [
+        (obj, world_shape_copy(obj))
+        for obj in canonical_objects
+    ]
+    selected_world_objects = [
+        (obj, world_shape_copy(obj))
+        for obj in objects
+    ]
+    object_results = [
+        _shape_result(obj, shape)
+        for obj, shape in selected_world_objects
+    ]
     pairs = [
         _pair_result(first, first_shape, second, second_shape, threshold)
-        for (first, first_shape), (second, second_shape) in combinations(world_objects, 2)
+        for (first, first_shape), (second, second_shape) in combinations(
+            pair_world_objects,
+            2,
+        )
     ]
     return {
         "doc_name": document.Name,
@@ -246,4 +307,8 @@ def audit_geometry(
         "valid_geometry": all(item["valid_geometry"] for item in object_results),
         "interference": any(item["interference"] for item in pairs),
         "tree_hygiene_warnings": tree_hygiene_warnings(document),
+        "warnings": sorted(
+            warnings,
+            key=lambda warning: (warning["code"], warning["body_name"]),
+        ),
     }

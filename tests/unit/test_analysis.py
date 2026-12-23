@@ -154,6 +154,43 @@ def test_audit_geometry_computes_compound_center_of_mass_from_solids() -> None:
     assert result["state_revision"] == 9
 
 
+def test_audit_geometry_uses_body_tip_for_sequential_history() -> None:
+    sketch = FakeObject("PadSketch", FakeShape("PadSketch", common_volume=40.0))
+    pad = FakeObject("Pad", FakeShape("Pad", common_volume=40.0))
+    pocket = FakeObject("Pocket", FakeShape("Pocket", common_volume=0.0))
+    body = FakeObject("Body", pocket.Shape)
+    body.TypeId = "PartDesign::Body"
+    body.Group = [sketch, pad, pocket]
+    body.OutList = [sketch, pad, pocket]
+    body.Tip = pocket
+    sketch.InList = [body]
+    pad.InList = [body]
+    pocket.InList = [body]
+    document = FakeDocument([body, sketch, pad, pocket])
+
+    result = audit_geometry(
+        document,
+        11,
+        {"object_names": ["Pad", "Pocket"], "interference_threshold": 0.05},
+    )
+
+    assert [item["Name"] for item in result["objects"]] == ["Pad", "Pocket"]
+    assert result["pairs"] == []
+    assert result["warnings"] == [
+        {
+            "code": "SAME_BODY_HISTORY_SKIPPED",
+            "body_name": "Body",
+            "tip_name": "Pocket",
+            "requested_object_names": ["Pad", "Pocket"],
+            "skipped_object_names": ["Pad"],
+            "message": (
+                "PartDesign feature history in one Body is represented by its "
+                "Tip for collision checks"
+            ),
+        }
+    ]
+
+
 @pytest.mark.parametrize("threshold", [-1, True, float("inf"), float("nan"), "0.05"])
 def test_audit_geometry_rejects_invalid_threshold(threshold: Any) -> None:
     document = FakeDocument([FakeObject("First", FakeShape("First"))])

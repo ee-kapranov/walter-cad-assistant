@@ -66,6 +66,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0060](0060-semantic-edit-mode-guard.md) | Semantic Modal Edit-Mode Guard | Accepted | 2026-12-18 | `walter_bridge`, `tests`, `docs` |
 | [ADR-0061](0061-project-memory-active-document-confirmation.md) | Active-Document Project Memory Confirmation | Accepted | 2026-12-19 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
 | [ADR-0062](0062-ironclad-role-isolated-engineering-swarm.md) | Ironclad Role-Isolated Engineering Swarm | Accepted | 2026-12-19 | `walter_swarm`, `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
+| [ADR-0063](0063-freecad-263-read-only-mesh-foundation.md)    | FreeCAD 26.3 Compatibility and Read-Only Mesh Foundation | Accepted | 2026-12-23 | `walter_bridge`, `walter_tools`, `tests`, `docs` |
 
 ## Quick Rules
 

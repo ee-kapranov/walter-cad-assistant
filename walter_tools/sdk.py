@@ -17,6 +17,7 @@ _ALLOWED_IMPORT_ROOTS = {
     "Draft",
     "Fem",
     "FreeCAD",
+    "Mesh",
     "Part",
     "Sketcher",
     "TechDraw",
