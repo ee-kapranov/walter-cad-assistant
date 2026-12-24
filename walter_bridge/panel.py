@@ -319,7 +319,7 @@ if getattr(App, "GuiUp", False):
                     self.integration_status_label.setText(
                         "LM Studio link could not be opened. "
                         "Install LM Studio 0.4+ or run "
-                        "walter-mcp configure lmstudio."
+                        "walter mcp configure lmstudio."
                     )
                     return
                 self.integration_status_label.setText(

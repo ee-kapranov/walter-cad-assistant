@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 from walter_bridge.runtime import available_ai_clis, mcp_command, register_mcp
+from walter_mcp.help import WalterHelpFormatter
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_SOURCE = ROOT / "skills"
@@ -83,7 +84,7 @@ def sync_skills(source: Path = SKILL_SOURCE, destination: Path = SKILL_DESTINATI
 def refresh_mcp_tool(root: Path = ROOT) -> Path:
     uv = shutil.which("uv")
     if uv is None:
-        raise RuntimeError("uv is required; install uv before running walter-update")
+        raise RuntimeError("uv is required; install uv before running walter update")
     _run([uv, "tool", "install", "--editable", "--force", str(root)])
     executable = mcp_command()
     if not executable.is_file():
@@ -148,18 +149,31 @@ def update_installed(*, check: bool = False, port: int = 43871) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="walter-update",
+        prog="walter update",
         description=(
-            "Refresh the local W.A.L.T.E.R. MCP executable, skills, addon, "
-            "and client registrations"
+            "Refresh the local W.A.L.T.E.R. MCP executable, skills, FreeCAD addon, "
+            "and supported AI-client registrations."
         ),
+        epilog=(
+            "Examples:\n"
+            "  walter update\n"
+            "  walter update --check\n"
+            "  walter update --port 43871"
+        ),
+        formatter_class=WalterHelpFormatter,
     )
     parser.add_argument(
         "--check",
         action="store_true",
-        help="verify the installed assets without changing them",
+        help="Verify installed assets and exit without changing them",
     )
-    parser.add_argument("--port", type=int, default=43871)
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=43871,
+        metavar="PORT",
+        help="W.A.L.T.E.R. FreeCAD bridge TCP port (default: 43871)",
+    )
     args = parser.parse_args(argv)
     try:
         return update_installed(check=args.check, port=args.port)

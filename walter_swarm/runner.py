@@ -90,8 +90,8 @@ class SwarmRunner:
         config = {
             "mcpServers": {
                 "walter": {
-                    "command": "walter-mcp",
-                    "args": ["--role", role.mcp_role_id],
+                    "command": "walter",
+                    "args": ["mcp", "--role", role.mcp_role_id],
                 }
             }
         }

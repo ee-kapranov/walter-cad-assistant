@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 from walter_bridge.runtime import ensure_bridge_token
 from walter_mcp.doctor import format_doctor, lmstudio_config_path, run_doctor
+from walter_mcp.help import WalterHelpFormatter
 from walter_mcp.toolsets import parse_toolsets
 from walter_swarm.roles import get_role
 
@@ -34,11 +35,11 @@ DEFAULT_BRIDGE_PORT = 43871
 
 
 def _config_for_client(client: str, command: str, port: int) -> dict[str, object]:
-    args = [command, "--stdio"]
+    args = ["mcp", "--stdio"]
     if client in {"claude-code", "codex"}:
         return {
             "command": command,
-            "args": ["--stdio"],
+            "args": ["mcp", "--stdio"],
             "env": {"WALTER_BRIDGE_PORT": str(port)},
         }
     if client == "gemini-cli":
@@ -46,7 +47,7 @@ def _config_for_client(client: str, command: str, port: int) -> dict[str, object
             "mcpServers": {
                 "walter": {
                     "command": command,
-                    "args": ["--stdio"],
+                    "args": ["mcp", "--stdio"],
                     "env": {"WALTER_BRIDGE_PORT": str(port)},
                 }
             }
@@ -71,7 +72,7 @@ def configure_client(
         )
     if client == "lmstudio":
         return lmstudio_server_config(command=command, port=port)
-    executable = command or str(Path(sys.executable).with_name("walter-mcp"))
+    executable = command or str(Path(sys.executable).with_name("walter"))
     return _config_for_client(client, executable, port)
 
 
@@ -83,10 +84,10 @@ def resolve_walter_mcp_command(command: str | None = None) -> str:
             if resolved
             else str(Path(command).expanduser().resolve())
         )
-    resolved = shutil.which("walter-mcp")
+    resolved = shutil.which("walter")
     if resolved:
         return str(Path(resolved).resolve())
-    executable = "walter-mcp.exe" if sys.platform == "win32" else "walter-mcp"
+    executable = "walter.exe" if sys.platform == "win32" else "walter"
     return str(Path(sys.executable).resolve().with_name(executable))
 
 
@@ -114,9 +115,9 @@ def lmstudio_server_config(
     if command and use_uvx:
         raise ValueError("--command and --use-uvx cannot be used together")
     executable = "uvx" if use_uvx else resolve_walter_mcp_command(command)
-    args = ["--toolsets", toolsets]
+    args = ["mcp", "--toolsets", toolsets]
     if use_uvx:
-        args.insert(0, "walter-mcp")
+        args = ["--from", "walter-cad-assistant", "walter", "mcp", "--toolsets", toolsets]
     return {
         "command": executable,
         "args": args,
@@ -190,38 +191,125 @@ def configure_lmstudio(
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="walter-mcp", description="W.A.L.T.E.R. MCP CLI")
-    parser.add_argument("--toolsets", help="Comma-separated MCP toolsets")
-    parser.add_argument("--role", help="W.A.L.T.E.R. swarm role identifier")
+    parser = argparse.ArgumentParser(
+        prog="walter mcp",
+        description=(
+            "Start the W.A.L.T.E.R. MCP server or run a local setup and diagnostic command."
+        ),
+        epilog=(
+            "Examples:\n"
+            "  walter mcp --stdio --toolsets local\n"
+            "  walter mcp doctor\n"
+            "  walter mcp configure claude-code\n"
+            "  walter mcp configure lmstudio --use-uvx --toolsets local\n"
+            "  walter mcp install-addon --target auto --force"
+        ),
+        formatter_class=WalterHelpFormatter,
+    )
+    parser.add_argument(
+        "--toolsets",
+        metavar="PROFILES",
+        help="Comma-separated MCP toolsets to expose (for example: core,modeling,dfm)",
+    )
+    parser.add_argument(
+        "--role",
+        metavar="ROLE",
+        help="Swarm role identifier that restricts MCP access",
+    )
     parser.add_argument(
         "--pair-bridge",
         action="store_true",
-        help="Generate or validate bridge pairing",
+        help="Generate the local bridge pairing token and exit",
     )
     subparsers = parser.add_subparsers(dest="action")
 
-    subparsers.add_parser("doctor", help="Run local diagnostics")
+    doctor = subparsers.add_parser(
+        "doctor",
+        help="Run local diagnostics",
+        description="Check the FreeCAD bridge, MCP executable, and local configuration.",
+        epilog="Example:\n  walter mcp doctor",
+        formatter_class=WalterHelpFormatter,
+    )
+    doctor.set_defaults(action="doctor")
 
-    install = subparsers.add_parser("install-addon", help="Install WalterBridge into FreeCAD")
-    install.add_argument("--target", default="auto")
-    install.add_argument("--force", action="store_true")
+    install = subparsers.add_parser(
+        "install-addon",
+        help="Install WalterBridge into FreeCAD",
+        description="Install or update the WalterBridge FreeCAD addon.",
+        epilog=(
+            "Examples:\n"
+            "  walter mcp install-addon --target auto\n"
+            "  walter mcp install-addon --target all --force"
+        ),
+        formatter_class=WalterHelpFormatter,
+    )
+    install.add_argument(
+        "--target",
+        choices=(
+            "auto",
+            "all",
+            "appimage",
+            "freecad-26-3",
+            "appimage-legacy",
+            "flatpak",
+            "flatpak-26-3",
+            "flatpak-legacy",
+            "system",
+            "windows",
+        ),
+        default="auto",
+        help="FreeCAD addon location to inspect or install (default: auto)",
+    )
+    install.add_argument(
+        "--force",
+        action="store_true",
+        help="Replace an existing unrelated file or symlink",
+    )
+    install.set_defaults(action="install-addon")
 
-    configure = subparsers.add_parser("configure", help="Configure an MCP client")
-    configure.add_argument("client", choices=SUPPORTED_CLIENTS)
+    configure = subparsers.add_parser(
+        "configure",
+        help="Configure an MCP client",
+        description="Print or write MCP server configuration for a supported AI client.",
+        epilog=(
+            "Examples:\n"
+            "  walter mcp configure claude-code\n"
+            "  walter mcp configure lmstudio --use-uvx --toolsets local\n"
+            "  walter mcp configure codex --port 43871"
+        ),
+        formatter_class=WalterHelpFormatter,
+    )
+    configure.add_argument(
+        "client",
+        choices=SUPPORTED_CLIENTS,
+        help="AI client whose MCP configuration should be generated",
+    )
     command_group = configure.add_mutually_exclusive_group()
-    command_group.add_argument("--command")
+    command_group.add_argument(
+        "--command",
+        metavar="PATH",
+        help="Explicit walter executable path to configure",
+    )
     command_group.add_argument(
         "--use-uvx",
         action="store_true",
-        help="Configure uvx walter-mcp instead of a resolved local executable",
+        help="Configure uvx to launch walter mcp instead of a local executable",
     )
-    configure.add_argument("--port", type=int, default=43871)
+    configure.add_argument(
+        "--port",
+        type=int,
+        default=43871,
+        metavar="PORT",
+        help="TCP port used by the W.A.L.T.E.R. FreeCAD bridge (default: 43871)",
+    )
     configure.add_argument(
         "--toolsets",
         dest="configure_toolsets",
         default=DEFAULT_LMSTUDIO_TOOLSETS,
-        help="Comma-separated MCP toolsets for LM Studio",
+        metavar="PROFILES",
+        help="Comma-separated MCP toolsets for LM Studio (default: local)",
     )
+    configure.set_defaults(action="configure")
 
     parser.add_argument("--stdio", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args(argv)
@@ -255,7 +343,7 @@ def main(argv: list[str] | None = None) -> int:
                         "role": role.role_id,
                         "message": (
                             f"{role.role_id} has access_mode='none' and cannot "
-                            "start walter-mcp"
+                            "start walter mcp"
                         ),
                     },
                     separators=(",", ":"),

@@ -32,13 +32,13 @@ _SWARM_ROLE = get_role(_SWARM_ROLE_ID) if _SWARM_ROLE_ID else None
 
 
 class RoleMcpStartupRefused(ValueError):
-    """A role with no MCP access attempted to start walter-mcp."""
+    """A role with no MCP access attempted to start walter mcp."""
 
     error_code = "SWARM_ROLE_MCP_DISABLED"
 
     def __init__(self, role_id: str) -> None:
         self.role_id = role_id
-        super().__init__(f"{role_id} has access_mode='none' and cannot start walter-mcp")
+        super().__init__(f"{role_id} has access_mode='none' and cannot start walter mcp")
 
     def as_dict(self) -> dict[str, str]:
         return {

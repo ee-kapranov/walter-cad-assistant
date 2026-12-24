@@ -305,6 +305,8 @@ def create_backend(name: str) -> WorkerBackend:
         "claude_cli": ClaudeBackend,
         "gemini_cli": GeminiBackend,
         "codex_cli": CodexBackend,
+        "agy_cli": GeminiBackend,
+        "copilot_cli": GeminiBackend,
         "lmstudio_api": LMStudioBackend,
     }
     try:

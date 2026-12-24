@@ -105,7 +105,7 @@ def test_mcp_registration_includes_oscar_when_configured(
     oscar_bin = tmp_path / "oscar-cad-vision" / ".venv" / "bin" / "oscar-mcp"
     oscar_bin.parent.mkdir(parents=True)
     oscar_bin.write_text("#!/bin/sh\n", encoding="utf-8")
-    walter_bin = tmp_path / "workspace" / ".venv" / "bin" / "walter-mcp"
+    walter_bin = tmp_path / "workspace" / ".venv" / "bin" / "walter"
     walter_bin.parent.mkdir(parents=True)
     walter_bin.write_text("#!/bin/sh\n", encoding="utf-8")
     monkeypatch.setattr(
@@ -348,7 +348,7 @@ def test_mcp_registration_command_is_non_interactive(
         lambda name: f"/usr/bin/{name}" if name == cli else None,
     )
 
-    walter_bin = tmp_path / "walter-mcp"
+    walter_bin = tmp_path / "walter"
     walter_bin.write_text("#!/bin/sh\n", encoding="utf-8")
     commands = mcp_registration_commands(
         ai_cli_command=cli,
@@ -400,7 +400,7 @@ def test_mcp_registration_commands_include_oscar_when_available(
     oscar_bin = tmp_path / "oscar-cad-vision" / ".venv" / "bin" / "oscar-mcp"
     oscar_bin.parent.mkdir(parents=True)
     oscar_bin.write_text("#!/bin/sh\n", encoding="utf-8")
-    walter_bin = tmp_path / "workspace" / ".venv" / "bin" / "walter-mcp"
+    walter_bin = tmp_path / "workspace" / ".venv" / "bin" / "walter"
     walter_bin.parent.mkdir(parents=True)
     walter_bin.write_text("#!/bin/sh\n", encoding="utf-8")
     commands = mcp_registration_commands(
@@ -428,7 +428,7 @@ def test_mcp_registration_rejects_unknown_cli(
         "walter_bridge.runtime.shutil.which",
         lambda name: f"/usr/bin/{name}" if name == "custom-agent" else None,
     )
-    walter_bin = tmp_path / "walter-mcp"
+    walter_bin = tmp_path / "walter"
     walter_bin.write_text("#!/bin/sh\n", encoding="utf-8")
 
     with pytest.raises(ValueError, match="Automatic MCP setup is not supported"):
@@ -442,7 +442,7 @@ def test_register_mcp_refreshes_duplicate_entry(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    walter_bin = tmp_path / "walter-mcp"
+    walter_bin = tmp_path / "walter"
     walter_bin.write_text("#!/bin/sh\n", encoding="utf-8")
     calls: list[list[str]] = []
     results = iter(

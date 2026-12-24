@@ -388,7 +388,7 @@ def test_resumable_mock_step_cleans_private_mcp_config_and_leaks_no_history(
     assert backend.directory_mode == 0o700
     assert backend.config_document == {
         "mcpServers": {
-            "walter": {"args": ["--role", "qa"], "command": "walter-mcp"}
+            "walter": {"args": ["mcp", "--role", "qa"], "command": "walter"}
         }
     }
     assert "prior chat transcript" not in backend.role_prompt

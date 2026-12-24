@@ -29,7 +29,7 @@ def test_configure_lmstudio_creates_config(
         "mcpServers": {
             "walter": {
                 "command": "/opt/walter/bin/walter-mcp",
-                "args": ["--toolsets", "local"],
+                "args": ["mcp", "--toolsets", "local"],
                 "env": {"WALTER_BRIDGE_PORT": "43871"},
             }
         }
@@ -69,7 +69,7 @@ def test_configure_lmstudio_preserves_other_servers_and_top_level_values(
     }
     assert document["mcpServers"]["walter"] == {
         "command": "/opt/walter-mcp",
-        "args": ["--toolsets", "core,modeling"],
+        "args": ["mcp", "--toolsets", "core,modeling"],
         "env": {"WALTER_BRIDGE_PORT": "44999"},
     }
 
@@ -98,7 +98,7 @@ def test_lmstudio_config_path_resolution() -> None:
 
 def test_lmstudio_deeplink_round_trips_exact_config() -> None:
     command = "uvx"
-    args = ["walter-mcp", "--toolsets", "local"]
+    args = ["mcp", "--toolsets", "local"]
     env = {"WALTER_BRIDGE_PORT": "43871"}
 
     deeplink = build_lmstudio_deeplink(command, args, env)
@@ -123,7 +123,10 @@ def test_configure_lmstudio_supports_uvx(tmp_path: Path) -> None:
     walter = json.loads(path.read_text(encoding="utf-8"))["mcpServers"]["walter"]
     assert walter["command"] == "uvx"
     assert walter["args"] == [
-        "walter-mcp",
+        "--from",
+        "walter-cad-assistant",
+        "walter",
+        "mcp",
         "--toolsets",
         "local",
     ]
@@ -133,7 +136,7 @@ def test_doctor_reports_missing_lmstudio_as_info(tmp_path: Path) -> None:
     check = check_lmstudio(tmp_path)
 
     assert check["status"] == "INFO"
-    assert check["fix"] == "walter-mcp configure lmstudio"
+    assert check["fix"] == "walter mcp configure lmstudio"
 
 
 def test_doctor_reports_configured_lmstudio_as_pass(
@@ -146,15 +149,15 @@ def test_doctor_reports_configured_lmstudio_as_pass(
             {
                 "mcpServers": {
                     "walter": {
-                        "command": "walter-mcp",
-                        "args": ["--toolsets", "local"],
+                        "command": "walter",
+                        "args": ["mcp", "--toolsets", "local"],
                     }
                 }
             }
         ),
         encoding="utf-8",
     )
-    binaries = {"walter-mcp": "/opt/bin/walter-mcp", "lms": "/opt/bin/lms"}
+    binaries = {"walter": "/opt/bin/walter", "lms": "/opt/bin/lms"}
     monkeypatch.setattr(
         "walter_mcp.doctor.shutil.which",
         lambda binary: binaries.get(binary),
@@ -163,7 +166,7 @@ def test_doctor_reports_configured_lmstudio_as_pass(
     check = check_lmstudio(config_path=config_path)
 
     assert check["status"] == "PASS"
-    assert "/opt/bin/walter-mcp" in check["detail"]
+    assert "/opt/bin/walter" in check["detail"]
     assert "lms" in check["detail"]
 
 
@@ -184,7 +187,7 @@ def test_doctor_reports_broken_lmstudio_command_as_warn(
 
     assert check["status"] == "WARN"
     assert "/missing/walter-mcp" in check["detail"]
-    assert check["fix"] == "walter-mcp configure lmstudio"
+    assert check["fix"] == "walter mcp configure lmstudio"
 
 
 def test_cli_parser_accepts_lmstudio_options() -> None:

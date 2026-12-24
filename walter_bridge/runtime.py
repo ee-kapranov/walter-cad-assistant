@@ -288,7 +288,7 @@ def mcp_command(config: dict[str, Any] | None = None) -> Path:
     raw = settings.get("mcp_command")
     if raw is None:
         scripts_dir = "Scripts" if sys.platform == "win32" else "bin"
-        executable = "walter-mcp.exe" if sys.platform == "win32" else "walter-mcp"
+        executable = "walter.exe" if sys.platform == "win32" else "walter"
         return workspace_path(settings) / ".venv" / scripts_dir / executable
     elif not isinstance(raw, str) or not raw.strip():
         raise ValueError("mcp_command must be a non-empty string")

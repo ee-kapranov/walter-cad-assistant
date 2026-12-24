@@ -7,10 +7,19 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
-from .config import trusted_config_path, write_trusted_default
+from walter_mcp.help import WalterHelpFormatter
+
+from .config import (
+    BACKENDS,
+    SwarmConfig,
+    trusted_config_path,
+    write_trusted_config,
+    write_trusted_default,
+)
 from .contracts import TaskPacket, decode_json_object
 from .errors import SwarmError
 from .lock import release_lease
+from .roles import ROLE_REGISTRY
 from .runner import SwarmRunner, doctor
 
 
@@ -29,31 +38,213 @@ def _packet_from_args(
     return TaskPacket.from_dict(decode_json_object(arguments.packet, "TaskPacket"))
 
 
+BACKEND_ALIASES = {
+    "agy": "agy_cli",
+    "claude": "claude_cli",
+    "codex": "codex_cli",
+    "copilot": "copilot_cli",
+    "gemini": "gemini_cli",
+    "lmstudio": "lmstudio_api",
+    "mock": "mock",
+}
+
+BACKEND_CLI_DEFAULTS = {
+    "agy_cli": "agy",
+    "claude_cli": "claude",
+    "codex_cli": "codex",
+    "copilot_cli": "copilot",
+    "gemini_cli": "gemini",
+}
+
+
+def _normalize_backend(value: str | None) -> str | None:
+    if value is None:
+        return None
+    return BACKEND_ALIASES.get(value, value)
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="walter-swarm")
+    parser = argparse.ArgumentParser(
+        prog="walter swarm",
+        description="Run structured W.A.L.T.E.R. swarm workflows against a saved FreeCAD document.",
+        epilog=(
+            "Examples:\n"
+            "  walter swarm status --document-path /models/part.FCStd\n"
+            "  walter swarm init --document-path /models/part.FCStd\n"
+            "  walter swarm run --document-path /models/part.FCStd --max-steps 20\n"
+            "  walter swarm setup --backend claude_cli --model sonnet\n"
+            "  walter swarm doctor --init-config"
+        ),
+        formatter_class=WalterHelpFormatter,
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
-        "--document-path", required=True, help="Saved active FreeCAD document path"
+        "--document-path",
+        required=True,
+        metavar="PATH",
+        help="Path to the saved FreeCAD document used for this swarm state",
     )
 
-    init = commands.add_parser("init", parents=[common])
-    init.add_argument("--packet", help="Strict TaskPacket JSON or ordered array")
+    init = commands.add_parser(
+        "init",
+        parents=[common],
+        help="Initialize swarm state, optionally with an initial task packet",
+        description="Initialize swarm state, optionally with an initial task packet.",
+        epilog="Example:\n  walter swarm init --document-path /models/part.FCStd",
+        formatter_class=WalterHelpFormatter,
+    )
+    init.add_argument(
+        "--packet",
+        metavar="JSON",
+        help="Strict TaskPacket JSON or an ordered JSON array of packets",
+    )
 
-    step = commands.add_parser("step", parents=[common])
-    step.add_argument("--packet", help="Strict TaskPacket JSON; defaults to pending state")
-    step.add_argument("--stage", default="default")
+    step = commands.add_parser(
+        "step",
+        parents=[common],
+        help="Advance one checkpoint in the swarm workflow",
+        description="Advance one checkpoint in the swarm workflow.",
+        epilog="Example:\n  walter swarm step --document-path /models/part.FCStd --stage qa",
+        formatter_class=WalterHelpFormatter,
+    )
+    step.add_argument(
+        "--packet",
+        metavar="JSON",
+        help="Strict TaskPacket JSON; omit it to continue the pending state",
+    )
+    step.add_argument(
+        "--stage",
+        default="default",
+        metavar="NAME",
+        help="Checkpoint stage name (default: default)",
+    )
 
-    run = commands.add_parser("run", parents=[common])
-    run.add_argument("--packet", help="Initial TaskPacket JSON")
-    run.add_argument("--max-steps", type=int, default=100)
+    run = commands.add_parser(
+        "run",
+        parents=[common],
+        help="Run a swarm workflow until completion or its step limit",
+        description="Run a swarm workflow until completion or its step limit.",
+        epilog="Example:\n  walter swarm run --document-path /models/part.FCStd --max-steps 20",
+        formatter_class=WalterHelpFormatter,
+    )
+    run.add_argument(
+        "--packet",
+        metavar="JSON",
+        help="Optional initial TaskPacket JSON",
+    )
+    run.add_argument(
+        "--max-steps",
+        type=int,
+        default=100,
+        metavar="COUNT",
+        help="Maximum workflow checkpoints to execute (default: 100)",
+    )
 
-    commands.add_parser("status", parents=[common])
-    release = commands.add_parser("release-lease", parents=[common])
-    release.add_argument("--force", action="store_true")
+    commands.add_parser(
+        "status",
+        parents=[common],
+        help="Print the current swarm state as JSON",
+        description="Print the current swarm state as JSON.",
+        epilog="Example:\n  walter swarm status --document-path /models/part.FCStd",
+        formatter_class=WalterHelpFormatter,
+    )
+    release = commands.add_parser(
+        "release-lease",
+        parents=[common],
+        help="Release this document's worker lease",
+        description="Release this document's worker lease.",
+        epilog="Example:\n  walter swarm release-lease --document-path /models/part.FCStd",
+        formatter_class=WalterHelpFormatter,
+    )
+    release.add_argument(
+        "--force",
+        action="store_true",
+        help="Release the lease even when it belongs to another active worker",
+    )
 
-    doctor_parser = commands.add_parser("doctor")
-    doctor_parser.add_argument("--init-config", action="store_true")
+    doctor_parser = commands.add_parser(
+        "doctor",
+        help="Inspect trusted swarm configuration and runtime prerequisites",
+        description="Inspect the trusted swarm configuration and runtime prerequisites.",
+        epilog=(
+            "Examples:\n"
+            "  walter swarm doctor\n"
+            "  walter swarm doctor --init-config"
+        ),
+        formatter_class=WalterHelpFormatter,
+    )
+    doctor_parser.add_argument(
+        "--init-config",
+        action="store_true",
+        help="Create the trusted default configuration before running diagnostics",
+    )
+
+    setup_parser = commands.add_parser(
+        "setup",
+        help="Configure the AI backend used by swarm workers",
+        description=(
+            "Write AI worker settings to the trusted user-profile swarm configuration."
+        ),
+        epilog=(
+            "Examples:\n"
+            "  walter swarm setup --backend claude_cli --model sonnet\n"
+            "  walter swarm setup --backend gemini_cli --command gemini "
+            "--extra-arg {prompt}\n"
+            "  walter swarm setup --ai agy\n"
+            "  walter swarm setup --ai copilot\n"
+            "  walter swarm setup --backend lmstudio_api "
+            "--endpoint http://127.0.0.1:1234/v1 --model local-model\n"
+            "  walter swarm setup --role qa --backend claude_cli --model sonnet"
+        ),
+        formatter_class=WalterHelpFormatter,
+    )
+    setup_parser.add_argument(
+        "--backend",
+        choices=sorted(set(BACKENDS) | set(BACKEND_ALIASES)),
+        help="Worker AI backend to use",
+    )
+    setup_parser.add_argument(
+        "--ai",
+        choices=sorted(BACKEND_ALIASES),
+        help="Friendly AI CLI or API name (shortcut for --backend)",
+    )
+    setup_parser.add_argument(
+        "--model",
+        metavar="NAME",
+        help="Model name passed to the selected backend",
+    )
+    setup_parser.add_argument(
+        "--command",
+        dest="worker_command",
+        nargs="+",
+        metavar="ARG",
+        help="Executable and arguments for CLI backends",
+    )
+    setup_parser.add_argument(
+        "--extra-arg",
+        action="append",
+        default=None,
+        metavar="ARG",
+        help="Additional CLI argument; repeat for multiple arguments",
+    )
+    setup_parser.add_argument(
+        "--timeout",
+        type=float,
+        metavar="SECONDS",
+        help="Positive backend timeout in seconds",
+    )
+    setup_parser.add_argument(
+        "--endpoint",
+        metavar="URL",
+        help="Local loopback API endpoint for LM Studio",
+    )
+    setup_parser.add_argument(
+        "--role",
+        choices=sorted(ROLE_REGISTRY),
+        metavar="ROLE",
+        help="Apply settings only to this swarm role instead of the default",
+    )
     return parser
 
 
@@ -67,6 +258,83 @@ def main(argv: Sequence[str] | None = None) -> int:
                 _emit({"config_path": str(path), "doctor": doctor()})
             else:
                 _emit({"config_path": str(trusted_config_path()), "doctor": doctor()})
+            return 0
+        if arguments.command == "setup":
+            config = SwarmConfig.load()
+            base = (
+                config.roles.get(arguments.role, config.default)
+                if arguments.role
+                else config.default
+            )
+            if arguments.backend and arguments.ai:
+                raise ValueError("--backend and --ai cannot be used together")
+            backend_name = _normalize_backend(arguments.ai or arguments.backend)
+            if backend_name is not None and backend_name not in BACKENDS:
+                raise ValueError(f"Unsupported swarm backend: {backend_name}")
+            default = config.default
+            roles = dict(config.roles)
+            spec = base
+            worker_command = (
+                tuple(arguments.worker_command)
+                if arguments.worker_command is not None
+                else None
+            )
+            if (
+                worker_command is None
+                and backend_name in BACKEND_CLI_DEFAULTS
+                and backend_name != spec.backend
+            ):
+                worker_command = (BACKEND_CLI_DEFAULTS[backend_name],)
+            if (
+                worker_command is None
+                and not spec.command
+                and spec.backend in BACKEND_CLI_DEFAULTS
+            ):
+                worker_command = (BACKEND_CLI_DEFAULTS[spec.backend],)
+            updates = {
+                "backend": backend_name,
+                "model": arguments.model,
+                "timeout_seconds": arguments.timeout,
+                "endpoint": arguments.endpoint,
+                "command": worker_command,
+                "extra_args": (
+                    tuple(arguments.extra_arg) if arguments.extra_arg is not None else None
+                ),
+            }
+            spec = type(spec)(
+                backend=updates["backend"] or spec.backend,
+                model=updates["model"] if updates["model"] is not None else spec.model,
+                timeout_seconds=(
+                    updates["timeout_seconds"]
+                    if updates["timeout_seconds"] is not None
+                    else spec.timeout_seconds
+                ),
+                command=updates["command"] if updates["command"] is not None else spec.command,
+                endpoint=updates["endpoint"] if updates["endpoint"] is not None else spec.endpoint,
+                extra_args=(
+                    updates["extra_args"]
+                    if updates["extra_args"] is not None
+                    else spec.extra_args
+                ),
+            )
+            if arguments.role:
+                roles[arguments.role] = spec
+            else:
+                default = spec
+            path = write_trusted_config(default, roles)
+            selected = spec
+            _emit(
+                {
+                    "config_path": str(path),
+                    "scope": arguments.role or "default",
+                    "backend": selected.backend,
+                    "model": selected.model,
+                    "timeout_seconds": selected.timeout_seconds,
+                    "command": list(selected.command),
+                    "endpoint": selected.endpoint,
+                    "extra_args": list(selected.extra_args),
+                }
+            )
             return 0
         runner = SwarmRunner(arguments.document_path)
         if arguments.command == "init":

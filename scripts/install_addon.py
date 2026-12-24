@@ -144,10 +144,29 @@ def uninstall(home: Path, target: str) -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        prog="install-addon",
+        description=__doc__,
+        epilog=(
+            "Examples:\n"
+            "  python3 scripts/install_addon.py --status\n"
+            "  python3 scripts/install_addon.py --target auto\n"
+            "  python3 scripts/install_addon.py --target all --force\n"
+            "  python3 scripts/install_addon.py --uninstall --target auto"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     action = parser.add_mutually_exclusive_group()
-    action.add_argument("--status", action="store_true", help="inspect addon links")
-    action.add_argument("--uninstall", action="store_true", help="remove managed links")
+    action.add_argument(
+        "--status",
+        action="store_true",
+        help="Inspect managed addon links and print their installation state",
+    )
+    action.add_argument(
+        "--uninstall",
+        action="store_true",
+        help="Remove managed W.A.L.T.E.R. addon links or copies",
+    )
     parser.add_argument(
         "--target",
         choices=(
@@ -163,8 +182,14 @@ def parse_args() -> argparse.Namespace:
             "windows",
         ),
         default="auto",
+        metavar="LOCATION",
+        help="FreeCAD addon location to inspect or modify (default: auto)",
     )
-    parser.add_argument("--force", action="store_true", help="replace an unrelated file/symlink")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Replace an existing unrelated file or symlink during installation",
+    )
     return parser.parse_args()
 
 

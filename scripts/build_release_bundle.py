@@ -81,16 +81,33 @@ def build_release_bundle(repository: Path, output_dir: Path) -> tuple[Path, Path
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(
+        prog="build_release_bundle",
+        description=(
+            "Build an immutable W.A.L.T.E.R. release ZIP only from a clean, "
+            "tagged Git commit."
+        ),
+        epilog=(
+            "Examples:\n"
+            "  python3 scripts/build_release_bundle.py\n"
+            "  python3 scripts/build_release_bundle.py --output-dir ./dist\n"
+            "  python3 scripts/build_release_bundle.py --repo /path/to/walter-cad-assistant"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument(
         "--repo",
         type=Path,
         default=Path(__file__).resolve().parents[1],
+        metavar="PATH",
+        help="W.A.L.T.E.R. repository root (default: detected repository)",
     )
     parser.add_argument(
         "--output-dir",
         type=Path,
         default=Path.cwd() / "dist",
+        metavar="PATH",
+        help="Directory for the release ZIP and SHA-256 checksum (default: ./dist)",
     )
     arguments = parser.parse_args()
     repository = arguments.repo.resolve()

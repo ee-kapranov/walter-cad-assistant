@@ -320,7 +320,7 @@ class WalterClient:
                 message = str(error.get("message") or "Walter bridge request failed")
                 if error_code == "UNAUTHORIZED_BRIDGE_CLIENT":
                     message = (
-                        f"{message}. Re-run 'walter-mcp --pair-bridge' from the "
+                        f"{message}. Re-run 'walter mcp --pair-bridge' from the "
                         "same user profile, then restart or rotate the FreeCAD "
                         "bridge pairing token."
                     )

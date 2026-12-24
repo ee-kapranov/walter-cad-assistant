@@ -17,7 +17,15 @@ from .permissions import restrict_private
 from .roles import get_role
 
 BACKENDS = frozenset(
-    {"claude_cli", "gemini_cli", "codex_cli", "lmstudio_api", "mock"}
+    {
+        "agy_cli",
+        "claude_cli",
+        "codex_cli",
+        "copilot_cli",
+        "gemini_cli",
+        "lmstudio_api",
+        "mock",
+    }
 )
 
 
@@ -178,6 +186,67 @@ def write_trusted_default(path: str | Path | None = None) -> Path:
             os.fchmod(descriptor, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             json.dump(DEFAULT_CONFIG, stream, indent=2, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+        restrict_private(target)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+    return target
+
+
+def write_trusted_config(
+    default: BackendSpec,
+    roles: Mapping[str, BackendSpec] | None = None,
+    path: str | Path | None = None,
+) -> Path:
+    """Write a validated swarm backend configuration to the trusted user profile."""
+    trusted_path = trusted_config_path().absolute()
+    target = trusted_path if path is None else Path(path).expanduser().absolute()
+    if target != trusted_path:
+        raise ConfigError("Swarm config may only be written to the trusted user profile")
+    if target.is_symlink():
+        raise ConfigError("Swarm config must not be a symbolic link")
+
+    role_specs = dict(roles or {})
+    for role_id in role_specs:
+        get_role(role_id)
+    document = {
+        "default": {
+            "backend": default.backend,
+            "model": default.model,
+            "timeout_seconds": default.timeout_seconds,
+            "command": list(default.command),
+            "endpoint": default.endpoint,
+            "extra_args": list(default.extra_args),
+        },
+        "roles": {
+            role_id: {
+                "backend": spec.backend,
+                "model": spec.model,
+                "timeout_seconds": spec.timeout_seconds,
+                "command": list(spec.command),
+                "endpoint": spec.endpoint,
+                "extra_args": list(spec.extra_args),
+            }
+            for role_id, spec in role_specs.items()
+        },
+    }
+    _parse_spec(document["default"], "default")
+    for role_id, raw_spec in document["roles"].items():
+        _parse_spec(raw_spec, f"roles.{role_id}")
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    restrict_private(target.parent, directory=True)
+    descriptor, name = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
+    temporary = Path(name)
+    try:
+        if os.name != "nt":
+            os.fchmod(descriptor, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(document, stream, indent=2, sort_keys=True)
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())

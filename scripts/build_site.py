@@ -359,7 +359,16 @@ def render_outputs(data: dict[str, Any]) -> tuple[str, str]:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        prog="build_site",
+        description=__doc__,
+        epilog=(
+            "Examples:\n"
+            "  python3 scripts/build_site.py\n"
+            "  python3 scripts/build_site.py --check"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument(
         "--check",
         action="store_true",

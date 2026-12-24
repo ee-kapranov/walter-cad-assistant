@@ -8,7 +8,7 @@ description: Coordinate role-isolated engineering workers through the standalone
 1. Use this skill for "Волтер, запусти інженерний рій", "start engineering swarm",
    "walter swarm", or an explicitly multi-role CAD request.
 2. The chat agent is the orchestrator. It may inspect, align, plan, call the
-   `walter-swarm` CLI, and report results. It must never call FreeCAD MCP tools
+   `walter swarm` CLI, and report results. It must never call FreeCAD MCP tools
    directly while coordinating a swarm.
 3. Begin with Engineering Alignment: inspect durable project context and the
    live document through the pre-mutation alignment workflow, then identify
@@ -20,9 +20,9 @@ description: Coordinate role-isolated engineering workers through the standalone
    worker owns each FreeCAD mutation.
 6. Stop for an explicit `Go`. Do not initialize state, create a lease, start a
    worker, or mutate FreeCAD before that approval.
-7. After `Go`, run `walter-swarm init` once with the approved task and route.
+7. After `Go`, run `walter swarm init` once with the approved task and route.
    Treat its JSON response as authoritative orchestration state.
-8. Run exactly one `walter-swarm step` at a time. Validate the structured JSON
+8. Run exactly one `walter swarm step` at a time. Validate the structured JSON
    status before selecting the next approved worker turn.
 9. Workers receive only their immutable role card and current TaskPacket.
    Never provide prior chat history, unrelated memory, hidden planning, or
