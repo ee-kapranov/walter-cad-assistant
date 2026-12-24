@@ -38,6 +38,7 @@ from walter_swarm.chat import (
     LiveStatus,
     LMStudioChatREPL,
     DEFAULT_TURN_TIMEOUT_SECONDS,
+    _lmstudio_request,
     _run_external_chat,
     build_copilot_chat_command,
     main as chat_main,
@@ -723,6 +724,34 @@ def test_lmstudio_chat_timeout_uses_config_unless_overridden(
     assert chat_main([]) == 0
     assert chat_main(["--request-timeout", "12.5"]) == 0
     assert observed == [45, 12.5]
+
+
+def test_lmstudio_request_uses_configured_turn_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured_timeout: list[float] = []
+
+    def fake_urlopen(_request: object, *, timeout: float) -> io.BytesIO:
+        captured_timeout.append(timeout)
+        return io.BytesIO(b'{"data":[]}')
+
+    monkeypatch.setattr("walter_swarm.chat.urllib.request.urlopen", fake_urlopen)
+    spec = BackendSpec(
+        backend="lmstudio_api",
+        timeout_seconds=600,
+        endpoint="http://127.0.0.1:1234/v1",
+    )
+
+    _lmstudio_request(
+        spec,
+        "chat/completions",
+        deadline=time.monotonic() + spec.timeout_seconds,
+        timeout_seconds=spec.timeout_seconds,
+        connect_timeout=15,
+    )
+
+    assert captured_timeout
+    assert captured_timeout[0] > 599
 
 
 def test_lmstudio_repl_stalled_stream_times_out_after_headers(
