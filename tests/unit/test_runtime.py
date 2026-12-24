@@ -269,11 +269,11 @@ def test_windows_connection_setup_builds_native_command(
                 "copilot.exe",
                 "mcp",
                 "add",
+                "walter",
                 "--env",
                 "WALTER_BRIDGE_PORT=43991",
                 "--env",
                 f"WALTER_BRIDGE_TOKEN_FILE={BRIDGE_TOKEN_PATH}",
-                "walter",
                 "--",
                 str(walter_bin),
             ],
@@ -362,17 +362,28 @@ def test_mcp_registration_command_is_non_interactive(
     assert len(commands) == 1
     assert commands[0][0] == "walter"
     command = commands[0][1]
-    assert command[:7] == [
-        cli,
-        "mcp",
-        "add",
-        "--env",
-        "WALTER_BRIDGE_PORT=43991",
-        "--env",
-        f"WALTER_BRIDGE_TOKEN_FILE={BRIDGE_TOKEN_PATH}",
-    ]
     if cli == "copilot":
-        assert command[7:9] == ["walter", "--"]
+        assert command[:9] == [
+            cli,
+            "mcp",
+            "add",
+            "walter",
+            "--env",
+            "WALTER_BRIDGE_PORT=43991",
+            "--env",
+            f"WALTER_BRIDGE_TOKEN_FILE={BRIDGE_TOKEN_PATH}",
+            "--",
+        ]
+    else:
+        assert command[:7] == [
+            cli,
+            "mcp",
+            "add",
+            "--env",
+            "WALTER_BRIDGE_PORT=43991",
+            "--env",
+            f"WALTER_BRIDGE_TOKEN_FILE={BRIDGE_TOKEN_PATH}",
+        ]
     assert command[-1] == str(walter_bin)
 
 

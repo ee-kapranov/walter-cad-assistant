@@ -148,6 +148,20 @@ support and at least a 16K–32K context window. If LM Studio's `lms` CLI is on
 
 See the [installation and connection guide](docs/user-guide/01-install-and-connect.md) for details.
 
+### Refresh an existing installation
+
+After updating this checkout, refresh the editable MCP tool, skill mirror,
+FreeCAD addon links and detected AI CLI registrations in one deterministic step:
+
+```bash
+walter-update
+```
+
+To verify the installed assets without changing them:
+
+```bash
+walter-update --check
+```
 ## 4. Engineering Workflow
 
 The normal workflow keeps FreeCAD, the AI client and the engineer in one live loop:
