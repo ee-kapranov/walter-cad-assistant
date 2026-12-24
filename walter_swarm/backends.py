@@ -5,11 +5,15 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
+import socket
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -23,6 +27,7 @@ from .mcp_stdio import MCPStdioClient, MCPStdioError
 from .roles import get_role
 
 MAX_TOOL_OUTPUT_CHARS = 24_000
+LMSTUDIO_CONNECT_TIMEOUT_SECONDS = 15.0
 
 
 def _role_verdict(packet: TaskPacket, status: str = "PASS") -> WorkerVerdict:
@@ -70,26 +75,54 @@ def _run_command(
     if env_overrides:
         environment.update(env_overrides)
     try:
-        completed = subprocess.run(
+        process = subprocess.Popen(
             command,
             cwd=cwd,
             env=environment,
-            input=prompt,
+            stdin=subprocess.PIPE if prompt is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            capture_output=True,
-            timeout=timeout,
-            check=False,
+            start_new_session=os.name != "nt",
         )
-    except subprocess.TimeoutExpired as exc:
-        raise BackendError("Worker backend timed out", details={"seconds": timeout}) from exc
     except OSError as exc:
         raise BackendError("Worker backend could not be started") from exc
-    if completed.returncode != 0:
+    try:
+        stdout, stderr = process.communicate(input=prompt, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        _terminate_process_tree(process)
+        raise BackendError(
+            "Worker backend timed out",
+            details={"seconds": timeout},
+        ) from exc
+    except BaseException:
+        _terminate_process_tree(process)
+        raise
+    if process.returncode != 0:
         raise BackendError(
             "Worker backend exited unsuccessfully",
-            details={"returncode": completed.returncode, "stderr": completed.stderr[-4000:]},
+            details={"returncode": process.returncode, "stderr": stderr[-4000:]},
         )
-    return completed.stdout
+    return stdout
+
+
+def _terminate_process_tree(process: subprocess.Popen[str]) -> None:
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        process.kill()
+        process.wait()
+        return
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    try:
+        process.wait(timeout=1.0)
+    except subprocess.TimeoutExpired:
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
 
 
 def _extract_verdict(raw: str, packet: TaskPacket) -> WorkerVerdict:
@@ -569,7 +602,7 @@ def _lmstudio_json_request(
     deadline: float,
     tool_calling: bool = False,
 ) -> dict[str, Any]:
-    timeout = _remaining_seconds(deadline)
+    timeout = min(LMSTUDIO_CONNECT_TIMEOUT_SECONDS, _remaining_seconds(deadline))
     data = None
     headers: dict[str, str] = {}
     method = "GET"
@@ -585,7 +618,18 @@ def _lmstudio_json_request(
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            payload = response.read().decode("utf-8")
+            watchdog = _ResponseReadDeadline(response, deadline)
+            watchdog.start()
+            try:
+                payload = response.read().decode("utf-8")
+            except BaseException as exc:
+                if watchdog.expired.is_set():
+                    raise TimeoutError("LM Studio worker deadline expired") from exc
+                raise
+            finally:
+                watchdog.cancel()
+            if watchdog.expired.is_set():
+                raise TimeoutError("LM Studio worker deadline expired")
     except urllib.error.HTTPError as exc:
         raw = exc.read().decode("utf-8", errors="replace")
         details = {
@@ -623,7 +667,13 @@ def _lmstudio_json_request(
             "LM Studio returned an HTTP error",
             details=details,
         ) from exc
-    except (OSError, urllib.error.URLError, TimeoutError) as exc:
+    except TimeoutError as exc:
+        raise _backend_lmstudio_error(
+            "LMSTUDIO_STEP_TIMEOUT",
+            "LM Studio worker step timed out",
+            details={"url": url, "exception": type(exc).__name__, "message": str(exc)},
+        ) from exc
+    except (OSError, urllib.error.URLError) as exc:
         raise _backend_lmstudio_error(
             "LMSTUDIO_UNREACHABLE",
             "LM Studio is unreachable on the configured local endpoint",
@@ -643,6 +693,34 @@ def _lmstudio_json_request(
             "LM Studio returned a non-object response",
         )
     return decoded
+
+
+class _ResponseReadDeadline:
+    def __init__(self, response: Any, deadline: float) -> None:
+        self.response = response
+        self.deadline = deadline
+        self.expired = threading.Event()
+        self._timer: threading.Timer | None = None
+
+    def start(self) -> None:
+        timer = threading.Timer(_remaining_seconds(self.deadline), self._expire)
+        timer.daemon = True
+        self._timer = timer
+        timer.start()
+
+    def cancel(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+
+    def _expire(self) -> None:
+        self.expired.set()
+        file_object = getattr(self.response, "fp", None)
+        raw = getattr(file_object, "raw", None)
+        response_socket = getattr(raw, "_sock", None)
+        if response_socket is not None:
+            with suppress(OSError):
+                response_socket.shutdown(socket.SHUT_RDWR)
+        self.response.close()
 
 
 def _backend_lmstudio_error(

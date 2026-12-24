@@ -339,6 +339,7 @@ def doctor(config: SwarmConfig | None = None) -> dict[str, Any]:
             completed = subprocess.run(
                 [lms_path, "server", "status"],
                 env=sanitize_launch_environment(os.environ),
+                input="",
                 capture_output=True,
                 text=True,
                 timeout=2,

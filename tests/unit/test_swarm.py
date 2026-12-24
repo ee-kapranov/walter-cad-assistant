@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,12 +30,16 @@ from walter_swarm.backends import (
     LMStudioBackend,
     MockBackend,
     WorkerBackend,
+    _run_command,
 )
 from walter_swarm.chat import (
     CHAT_TOOLS,
+    ChatDiagnostics,
+    LiveStatus,
     LMStudioChatREPL,
     _run_external_chat,
     build_copilot_chat_command,
+    main as chat_main,
 )
 from walter_swarm.cli import main as swarm_cli_main
 from walter_swarm.config import BackendSpec, SwarmConfig
@@ -141,6 +146,8 @@ class MockLMStudio:
         self.responses = list(responses)
         self.requests: list[dict[str, Any]] = []
         self.models = [{"id": "test-model"}]
+        self.response_delay = 0.0
+        self.delay_after_headers = False
 
 
 @contextmanager
@@ -166,7 +173,20 @@ def _mock_lmstudio(
                 self._respond(500, {"error": "unexpected request"})
                 return
             status, payload = state.responses.pop(0)
-            self._respond(status, payload)
+            if state.response_delay and not state.delay_after_headers:
+                time.sleep(state.response_delay)
+            if state.response_delay and state.delay_after_headers:
+                encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(encoded)))
+                self.end_headers()
+                self.wfile.flush()
+                time.sleep(state.response_delay)
+                self.wfile.write(encoded)
+                self.wfile.flush()
+            else:
+                self._respond(status, payload)
 
         def log_message(self, _format: str, *_args: object) -> None:
             return
@@ -485,6 +505,126 @@ def test_lmstudio_repl_dispatches_only_five_narrow_tools_over_loopback(
     ]
 
 
+def test_lmstudio_stream_accepts_usage_chunk_and_done(tmp_path: Path) -> None:
+    output = io.StringIO()
+    repl = LMStudioChatREPL(
+        BackendSpec(backend="lmstudio_api"),
+        SwarmRunner(
+            None,
+            project_root=tmp_path,
+            config=SwarmConfig(default=BackendSpec("mock"), roles={}),
+        ),
+        output=output,
+        diagnostics=ChatDiagnostics(tmp_path / "walter.log"),
+    )
+    response = io.BytesIO(
+        b": keep-alive\n\n"
+        b'data: {"choices":[{"delta":{"content":"Hello"}}]}\n\n'
+        b'data: {"choices":[],"usage":{"completion_tokens":1}}\n\n'
+        b"data: [DONE]\n\n"
+    )
+
+    message = repl._stream_response(
+        response,
+        time.monotonic() + 5,
+        LiveStatus(output, repl.diagnostics),
+    )
+
+    assert message == {"role": "assistant", "content": "Hello"}
+    assert output.getvalue() == "W.A.L.T.E.R.: Hello\n"
+
+
+def test_lmstudio_stream_accepts_role_and_finish_only_chunks(tmp_path: Path) -> None:
+    output = io.StringIO()
+    repl = LMStudioChatREPL(
+        BackendSpec(backend="lmstudio_api"),
+        SwarmRunner(
+            None,
+            project_root=tmp_path,
+            config=SwarmConfig(default=BackendSpec("mock"), roles={}),
+        ),
+        output=output,
+        diagnostics=ChatDiagnostics(tmp_path / "walter.log"),
+    )
+    response = io.BytesIO(
+        b'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'
+        b'data: {"choices":[{"delta":{"content":"Ready"}}]}\n\n'
+        b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+        b"data: [DONE]\n\n"
+    )
+
+    message = repl._stream_response(
+        response,
+        time.monotonic() + 5,
+        LiveStatus(output, repl.diagnostics),
+    )
+
+    assert message == {"role": "assistant", "content": "Ready"}
+    assert output.getvalue() == "W.A.L.T.E.R.: Ready\n"
+
+
+def test_lmstudio_broken_stream_logs_raw_payload_and_prints_clean_error(
+    tmp_path: Path,
+) -> None:
+    output = io.StringIO()
+    diagnostics = tmp_path / "walter.log"
+    repl = LMStudioChatREPL(
+        BackendSpec(backend="lmstudio_api"),
+        SwarmRunner(
+            None,
+            project_root=tmp_path,
+            config=SwarmConfig(default=BackendSpec("mock"), roles={}),
+        ),
+        output=output,
+        diagnostics=ChatDiagnostics(diagnostics),
+    )
+    raw_payload = '{"choices":[this is broken'
+    repl._completion = lambda _model, deadline, status: repl._stream_response(  # type: ignore[method-assign]
+        io.BytesIO(f"data: {raw_payload}\n\n".encode()),
+        deadline,
+        status,
+    )
+
+    repl._run_turn("test-model", "hello")
+
+    assert output.getvalue().endswith("\n[Error: LM Studio response is invalid]\n")
+    events = [
+        json.loads(line)
+        for line in diagnostics.read_text(encoding="utf-8").splitlines()
+    ]
+    parse_event = next(
+        event for event in events if event["stage"] == "lmstudio_parse_error"
+    )
+    assert parse_event["raw_payload"] == raw_payload
+    assert "JSONDecodeError" in parse_event["parse_error"]
+
+
+def test_lmstudio_go_advances_ready_workflow_without_llm_call(tmp_path: Path) -> None:
+    runner = SwarmRunner(
+        None,
+        project_root=tmp_path,
+        config=SwarmConfig(default=BackendSpec("mock"), roles={}),
+    )
+    runner.init(_packet())
+    output = io.StringIO()
+    prompts = iter([' "Go" ', "/exit"])
+    repl = LMStudioChatREPL(
+        BackendSpec(backend="lmstudio_api", model="test-model"),
+        runner,
+        input_func=lambda _prompt: next(prompts),
+        output=output,
+        diagnostics=ChatDiagnostics(tmp_path / "walter.log"),
+    )
+    repl._models = lambda: ["test-model"]
+    repl._completion = lambda *_args, **_kwargs: pytest.fail(  # type: ignore[method-assign]
+        "Go must not be sent to LM Studio"
+    )
+
+    assert repl.run() == 0
+    assert runner.status()["status"] == "DONE"
+    assert "Approval received; workflow status is DONE." in output.getvalue()
+
+
 def test_lmstudio_repl_offline_error_has_start_command(tmp_path: Path) -> None:
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
@@ -508,6 +648,157 @@ def test_lmstudio_repl_offline_error_has_start_command(tmp_path: Path) -> None:
     assert exc_info.value.details["hint"] == (
         "lms server start --bind 127.0.0.1 --port 1234"
     )
+
+
+def test_lmstudio_repl_stalled_backend_times_out_and_returns_to_prompt(
+    tmp_path: Path,
+) -> None:
+    runner = SwarmRunner(
+        None,
+        project_root=tmp_path,
+        config=SwarmConfig(default=BackendSpec("mock"), roles={}),
+    )
+    output = io.StringIO()
+    prompts = iter(["take too long", "/exit"])
+    diagnostics = tmp_path / "walter.log"
+    started_at = time.monotonic()
+
+    with _mock_lmstudio([(200, _completion("too late"))]) as (endpoint, server):
+        server.response_delay = 0.3
+        server.delay_after_headers = True
+        repl = LMStudioChatREPL(
+            BackendSpec(
+                backend="lmstudio_api",
+                model="test-model",
+                endpoint=endpoint,
+            ),
+            runner,
+            input_func=lambda _prompt: next(prompts),
+            output=output,
+            turn_timeout=0.15,
+            connect_timeout=0.15,
+            diagnostics=ChatDiagnostics(diagnostics),
+        )
+        assert repl.run() == 0
+
+    elapsed = time.monotonic() - started_at
+    rendered = output.getvalue()
+    assert elapsed < 1.0
+    assert "Waiting for response..." in rendered
+    assert "[Error: LM Studio request timed out after 0.15 seconds]" in rendered
+    assert "too late" not in rendered
+    events = [
+        json.loads(line)
+        for line in diagnostics.read_text(encoding="utf-8").splitlines()
+    ]
+    assert [event["stage"] for event in events].count("request_start") == 1
+    assert any(event["stage"] == "error" for event in events)
+
+
+def test_lmstudio_chat_timeout_uses_config_unless_overridden(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    configured = BackendSpec(backend="lmstudio_api", timeout_seconds=45)
+    observed: list[float] = []
+
+    class StubREPL:
+        def __init__(self, *_args: Any, turn_timeout: float, **_kwargs: Any) -> None:
+            observed.append(turn_timeout)
+
+        def run(self) -> int:
+            return 0
+
+    monkeypatch.setattr("walter_swarm.chat._chat_spec", lambda _backend: configured)
+    monkeypatch.setattr(
+        "walter_swarm.chat.resolve_swarm_context",
+        lambda *_args, **_kwargs: SimpleNamespace(project_root=tmp_path),
+    )
+    monkeypatch.setattr("walter_swarm.chat._runner", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr("walter_swarm.chat.LMStudioChatREPL", StubREPL)
+
+    assert chat_main([]) == 0
+    assert chat_main(["--request-timeout", "12.5"]) == 0
+    assert observed == [45, 12.5]
+
+
+def test_lmstudio_repl_stalled_stream_times_out_after_headers(
+    tmp_path: Path,
+) -> None:
+    runner = SwarmRunner(
+        None,
+        project_root=tmp_path,
+        config=SwarmConfig(default=BackendSpec("mock"), roles={}),
+    )
+    output = io.StringIO()
+    prompts = iter(["stall after headers", "/exit"])
+
+    with _mock_lmstudio([(200, _completion("too late"))]) as (endpoint, server):
+        server.response_delay = 0.5
+        server.delay_after_headers = True
+        repl = LMStudioChatREPL(
+            BackendSpec(
+                backend="lmstudio_api",
+                model="test-model",
+                endpoint=endpoint,
+            ),
+            runner,
+            input_func=lambda _prompt: next(prompts),
+            output=output,
+            turn_timeout=0.15,
+            connect_timeout=0.05,
+        )
+        assert repl.run() == 0
+
+    rendered = output.getvalue()
+    assert "Waiting for response..." in rendered
+    assert "[Error: LM Studio request timed out after 0.15 seconds]" in rendered
+    assert "too late" not in rendered
+
+
+def test_lmstudio_repl_ctrl_c_cancels_turn_and_returns_to_prompt(
+    tmp_path: Path,
+) -> None:
+    runner = SwarmRunner(
+        None,
+        project_root=tmp_path,
+        config=SwarmConfig(default=BackendSpec("mock"), roles={}),
+    )
+    output = io.StringIO()
+    prompts = iter(["cancel this", "/exit"])
+    repl = LMStudioChatREPL(
+        BackendSpec(
+            backend="lmstudio_api",
+            model="test-model",
+            endpoint="http://127.0.0.1:1/v1",
+        ),
+        runner,
+        input_func=lambda _prompt: next(prompts),
+        output=output,
+        diagnostics=ChatDiagnostics(tmp_path / "walter.log"),
+    )
+    repl._models = lambda: ["test-model"]
+    repl._completion = lambda *_args, **_kwargs: (_ for _ in ()).throw(KeyboardInterrupt())
+
+    assert repl.run() == 0
+    assert "[Cancelled]" in output.getvalue()
+
+
+def test_worker_command_closes_stdin_and_times_out_without_hanging(
+    tmp_path: Path,
+) -> None:
+    assert _run_command(
+        [sys.executable, "-c", "import sys; print(repr(sys.stdin.read()))"],
+        cwd=tmp_path,
+        timeout=1,
+    ).strip() == "''"
+
+    with pytest.raises(BackendError, match="timed out"):
+        _run_command(
+            [sys.executable, "-c", "import time; time.sleep(5)"],
+            cwd=tmp_path,
+            timeout=0.05,
+        )
 
 
 def test_swarm_steer_updates_pending_ledger_and_atomically_rewinds(
@@ -866,16 +1157,13 @@ def test_gemini_cli_builds_headless_isolated_command(
     )
     captured: dict[str, Any] = {}
 
-    def fake_run(
-        command: list[str],
-        **kwargs: Any,
-    ) -> subprocess.CompletedProcess[str]:
+    def fake_run(command: list[str], **kwargs: Any) -> str:
         captured["command"] = command
         captured["kwargs"] = kwargs
-        return subprocess.CompletedProcess(command, 0, output, "")
+        return output
 
     monkeypatch.setattr("walter_swarm.backends.shutil.which", lambda name: f"/bin/{name}")
-    monkeypatch.setattr("walter_swarm.backends.subprocess.run", fake_run)
+    monkeypatch.setattr("walter_swarm.backends._run_command", fake_run)
     settings = tmp_path / "settings.json"
     settings.write_text("{}", encoding="utf-8")
 
@@ -903,8 +1191,8 @@ def test_gemini_cli_builds_headless_isolated_command(
         "gemini-test",
     ]
     kwargs = captured["kwargs"]
-    assert kwargs["input"] is None
-    assert kwargs["env"]["GEMINI_CLI_HOME"] == str(tmp_path)
+    assert kwargs.get("prompt") is None
+    assert kwargs["env_overrides"]["GEMINI_CLI_HOME"] == str(tmp_path)
     assert verdict.role == item.role
 
 

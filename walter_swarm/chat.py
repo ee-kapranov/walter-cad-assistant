@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -45,6 +51,10 @@ CHAT_BACKEND_ALIASES = {
     "gemini": "gemini_cli",
     "lmstudio": "lmstudio_api",
 }
+
+DEFAULT_CONNECT_TIMEOUT_SECONDS = 15.0
+DEFAULT_TURN_TIMEOUT_SECONDS = 120.0
+SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 
 CHAT_TOOLS: tuple[dict[str, Any], ...] = (
     {
@@ -256,12 +266,152 @@ def _run_external_chat(
         shutil.rmtree(isolated_home)
 
 
+class ChatDiagnostics:
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path or Path("/tmp/walter.log")
+
+    def write(self, stage: str, **details: Any) -> None:
+        event = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "stage": stage,
+            **details,
+        }
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if os.name != "nt" and self.path.parent != Path("/tmp"):
+            self.path.parent.chmod(0o700)
+        with self.path.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(event, ensure_ascii=False, sort_keys=True) + "\n")
+        if os.name != "nt":
+            self.path.chmod(0o600)
+
+
+class LiveStatus:
+    def __init__(
+        self,
+        output: TextIO,
+        diagnostics: ChatDiagnostics,
+        *,
+        interval: float = 0.1,
+    ) -> None:
+        self.output = output
+        self.diagnostics = diagnostics
+        self.interval = interval
+        self.stage = "Sending request..."
+        self.started_at = 0.0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._visible = False
+        self._lock = threading.Lock()
+        self._frame = 0
+
+    def start(self) -> None:
+        self.started_at = time.monotonic()
+        self._render(0)
+        self._thread = threading.Thread(
+            target=self._run,
+            daemon=True,
+            name="walter-chat-status",
+        )
+        self._thread.start()
+
+    def update(self, stage: str) -> None:
+        with self._lock:
+            self.stage = stage
+            self._frame += 1
+            frame = self._frame
+        self.diagnostics.write(stage_transition=stage, stage="status")
+        self._render(frame)
+
+    def clear(self) -> None:
+        self._stop.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=self.interval * 3)
+        with self._lock:
+            if self._visible:
+                self.output.write("\r" + (" " * 100) + "\r")
+                self.output.flush()
+                self._visible = False
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.interval):
+            with self._lock:
+                self._frame += 1
+                frame = self._frame
+            self._render(frame)
+
+    def _render(self, frame: int) -> None:
+        elapsed = time.monotonic() - self.started_at
+        with self._lock:
+            stage = self.stage
+            text = (
+                f"\r{SPINNER_FRAMES[frame % len(SPINNER_FRAMES)]} "
+                f"[{elapsed:.1f}s] {stage}"
+            )
+            self.output.write(text)
+            self.output.flush()
+            self._visible = True
+
+
+def _remaining(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("request deadline exceeded")
+    return remaining
+
+
+def _request_timeout(deadline: float, connect_timeout: float) -> float:
+    return min(connect_timeout, _remaining(deadline))
+
+
+class _ResponseDeadline:
+    def __init__(self, response: Any, deadline: float) -> None:
+        self.response = response
+        self.deadline = deadline
+        self.expired = threading.Event()
+        self._timer: threading.Timer | None = None
+
+    def start(self) -> None:
+        remaining = _remaining(self.deadline)
+        timer = threading.Timer(remaining, self._expire)
+        timer.daemon = True
+        self._timer = timer
+        timer.start()
+
+    def cancel(self) -> None:
+        timer = self._timer
+        if timer is not None:
+            timer.cancel()
+
+    def _expire(self) -> None:
+        self.expired.set()
+        response_socket = _response_socket(self.response)
+        if response_socket is not None:
+            with suppress(OSError):
+                response_socket.shutdown(socket.SHUT_RDWR)
+        self.response.close()
+
+
+def _response_socket(response: Any) -> Any | None:
+    file_object = getattr(response, "fp", None)
+    raw = getattr(file_object, "raw", None)
+    return getattr(raw, "_sock", None)
+
+
 def _lmstudio_request(
     spec: BackendSpec,
     path: str,
     *,
     body: dict[str, Any] | None = None,
+    deadline: float | None = None,
+    timeout_seconds: float | None = None,
+    connect_timeout: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
+    stream_handler: Callable[[Any, float, LiveStatus], dict[str, Any]]
+    | None = None,
+    status: LiveStatus | None = None,
 ) -> dict[str, Any]:
+    request_deadline = deadline or (time.monotonic() + spec.timeout_seconds)
+    configured_timeout = timeout_seconds or spec.timeout_seconds
     data = None if body is None else json.dumps(body).encode("utf-8")
     request = urllib.request.Request(
         f"{spec.endpoint.rstrip('/')}/{path.lstrip('/')}",
@@ -270,14 +420,39 @@ def _lmstudio_request(
         method="POST" if data else "GET",
     )
     try:
-        with urllib.request.urlopen(request, timeout=spec.timeout_seconds) as response:
-            value = json.loads(response.read().decode("utf-8"))
+        with urllib.request.urlopen(
+            request,
+            timeout=_request_timeout(request_deadline, connect_timeout),
+        ) as response:
+            watchdog = _ResponseDeadline(response, request_deadline)
+            watchdog.start()
+            try:
+                if stream_handler is not None and status is not None:
+                    value = stream_handler(response, request_deadline, status)
+                else:
+                    value = json.loads(response.read().decode("utf-8"))
+            except BaseException as exc:
+                if watchdog.expired.is_set():
+                    raise TimeoutError("request deadline exceeded") from exc
+                raise
+            finally:
+                watchdog.cancel()
+            if watchdog.expired.is_set():
+                raise TimeoutError("request deadline exceeded")
     except urllib.error.HTTPError as exc:
         raise BackendError(
             "LM Studio returned an HTTP error",
             details={"status": exc.code, "response": exc.read().decode("utf-8", errors="replace")},
         ) from exc
-    except (OSError, TimeoutError, urllib.error.URLError) as exc:
+    except TimeoutError as exc:
+        raise BackendError(
+            f"LM Studio request timed out after {configured_timeout:g} seconds",
+            details={
+                "error_code": "LMSTUDIO_TIMEOUT",
+                "seconds": configured_timeout,
+            },
+        ) from exc
+    except (OSError, urllib.error.URLError) as exc:
         raise BackendError(
             "LM Studio is offline",
             details={
@@ -312,6 +487,8 @@ def dispatch_chat_tool(
     runner: SwarmRunner,
     name: str,
     arguments: Mapping[str, Any],
+    *,
+    deadline: float | None = None,
 ) -> dict[str, Any]:
     if name == "get_project_status":
         if arguments:
@@ -328,7 +505,21 @@ def dispatch_chat_tool(
     if name == "run_next_step":
         if arguments:
             raise ValueError("run_next_step accepts no arguments")
-        return runner.step()
+        if deadline is None:
+            return runner.step()
+        pending = runner.store.load().get("pending_packet")
+        role = pending.get("role") if isinstance(pending, Mapping) else None
+        configured_spec = (
+            runner.config.for_role(role)
+            if isinstance(role, str)
+            else runner.config.default
+        )
+        return runner.step(
+            spec_override=dataclasses.replace(
+                configured_spec,
+                timeout_seconds=_remaining(deadline),
+            )
+        )
     if name == "steer_constraints":
         note = arguments.get("note")
         if not isinstance(note, str):
@@ -351,18 +542,34 @@ class LMStudioChatREPL:
         debug: bool = False,
         input_func: Callable[[str], str] = input,
         output: TextIO = sys.stdout,
+        turn_timeout: float = DEFAULT_TURN_TIMEOUT_SECONDS,
+        connect_timeout: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
+        diagnostics: ChatDiagnostics | None = None,
     ) -> None:
+        if turn_timeout <= 0:
+            raise ValueError("turn_timeout must be positive")
+        if connect_timeout <= 0:
+            raise ValueError("connect_timeout must be positive")
         self.spec = spec
         self.runner = runner
         self.debug = debug
         self.input_func = input_func
         self.output = output
+        self.turn_timeout = turn_timeout
+        self.connect_timeout = connect_timeout
+        self.diagnostics = diagnostics or ChatDiagnostics()
         self.messages: list[dict[str, Any]] = [
             {"role": "system", "content": WALTER_SYSTEM_PROMPT},
         ]
 
     def _models(self) -> list[str]:
-        data = _lmstudio_request(self.spec, "models").get("data")
+        data = _lmstudio_request(
+            self.spec,
+            "models",
+            deadline=time.monotonic() + self.connect_timeout,
+            timeout_seconds=self.connect_timeout,
+            connect_timeout=self.connect_timeout,
+        ).get("data")
         if not isinstance(data, list):
             raise BackendError("LM Studio models response is invalid")
         return [
@@ -371,7 +578,13 @@ class LMStudioChatREPL:
             if isinstance(item, Mapping) and isinstance(item.get("id"), str)
         ]
 
-    def _completion(self, model: str) -> dict[str, Any]:
+    def _completion(
+        self,
+        model: str,
+        deadline: float,
+        status: LiveStatus,
+    ) -> dict[str, Any]:
+        status.update("Waiting for response...")
         response = _lmstudio_request(
             self.spec,
             "chat/completions",
@@ -381,31 +594,199 @@ class LMStudioChatREPL:
                 "tools": CHAT_TOOLS,
                 "tool_choice": "auto",
                 "temperature": 0,
+                "stream": True,
             },
+            deadline=deadline,
+            timeout_seconds=self.turn_timeout,
+            connect_timeout=self.connect_timeout,
+            stream_handler=self._stream_response,
+            status=status,
         )
-        try:
-            message = response["choices"][0]["message"]
-        except (KeyError, IndexError, TypeError) as exc:
-            raise BackendError("LM Studio response has no assistant message") from exc
-        if not isinstance(message, dict):
+        if not isinstance(response, dict):
             raise BackendError("LM Studio assistant message is invalid")
+        return response
+
+    def _stream_response(
+        self,
+        response: Any,
+        deadline: float,
+        status: LiveStatus,
+    ) -> dict[str, Any]:
+        message: dict[str, Any] = {"role": "assistant", "content": ""}
+        calls_by_index: dict[int, dict[str, Any]] = {}
+        streamed = False
+        saw_valid_payload = False
+        raw_lines: list[str] = []
+
+        def parse_stream_payload(raw_payload: str) -> None:
+            nonlocal message, saw_valid_payload, streamed
+            try:
+                payload = json.loads(raw_payload)
+                if not isinstance(payload, dict):
+                    raise TypeError("SSE payload must be a JSON object")
+                choices = payload.get("choices")
+                if not isinstance(choices, list):
+                    raise TypeError("SSE payload choices must be an array")
+                if not choices:
+                    saw_valid_payload = True
+                    return
+                choice = choices[0]
+                if not isinstance(choice, dict):
+                    raise TypeError("SSE choice must be an object")
+                delta = choice.get("delta", {})
+                if delta is None:
+                    delta = {}
+                if not isinstance(delta, dict):
+                    raise TypeError("SSE delta must be an object")
+            except (json.JSONDecodeError, TypeError) as exc:
+                self.diagnostics.write(
+                    "lmstudio_parse_error",
+                    raw_payload=raw_payload,
+                    parse_error=f"{type(exc).__name__}: {exc}",
+                )
+                raise BackendError("LM Studio response is invalid") from exc
+
+            saw_valid_payload = True
+            content = delta.get("content")
+            if isinstance(content, str) and content:
+                if not streamed:
+                    status.clear()
+                    self.diagnostics.write("first_token")
+                    self.output.write("W.A.L.T.E.R.: ")
+                    streamed = True
+                message["content"] += content
+                self.output.write(content)
+                self.output.flush()
+            tool_calls = delta.get("tool_calls")
+            if isinstance(tool_calls, list):
+                try:
+                    for part in tool_calls:
+                        if not isinstance(part, dict):
+                            raise TypeError("SSE tool call must be an object")
+                        index = int(part.get("index", 0))
+                        call = calls_by_index.setdefault(
+                            index,
+                            {
+                                "id": "",
+                                "type": "function",
+                                "function": {"name": "", "arguments": ""},
+                            },
+                        )
+                        if isinstance(part.get("id"), str):
+                            call["id"] += part["id"]
+                        function = part.get("function")
+                        if isinstance(function, dict):
+                            if isinstance(function.get("name"), str):
+                                call["function"]["name"] += function["name"]
+                            if isinstance(function.get("arguments"), str):
+                                call["function"]["arguments"] += function["arguments"]
+                except (TypeError, ValueError) as exc:
+                    self.diagnostics.write(
+                        "lmstudio_parse_error",
+                        raw_payload=raw_payload,
+                        parse_error=f"{type(exc).__name__}: {exc}",
+                    )
+                    raise BackendError("LM Studio response is invalid") from exc
+
+        event_data: list[str] = []
+        while True:
+            _remaining(deadline)
+            line = response.readline()
+            if not line:
+                break
+            decoded_line = line.decode("utf-8", errors="replace").rstrip("\r\n")
+            if not decoded_line:
+                if event_data:
+                    data = "\n".join(event_data)
+                    event_data.clear()
+                    if data == "[DONE]":
+                        break
+                    parse_stream_payload(data)
+                continue
+            if decoded_line.startswith(":"):
+                continue
+            if not decoded_line.startswith("data:"):
+                raw_lines.append(decoded_line)
+                continue
+            data = decoded_line[5:].lstrip()
+            if data:
+                event_data.append(data)
+        if event_data:
+            data = "\n".join(event_data)
+            if data != "[DONE]":
+                parse_stream_payload(data)
+        if raw_lines:
+            raw_payload = "\n".join(raw_lines)
+            try:
+                value = json.loads(raw_payload)
+                if not isinstance(value, dict):
+                    raise TypeError("response must be a JSON object")
+                message_value = value["choices"][0]["message"]
+                if not isinstance(message_value, dict):
+                    raise TypeError("assistant message must be an object")
+                message = message_value
+            except (json.JSONDecodeError, KeyError, IndexError, TypeError) as exc:
+                self.diagnostics.write(
+                    "lmstudio_parse_error",
+                    raw_payload=raw_payload,
+                    parse_error=f"{type(exc).__name__}: {exc}",
+                )
+                raise BackendError("LM Studio response is invalid") from exc
+        elif not saw_valid_payload and not streamed and not calls_by_index:
+            raise BackendError("LM Studio returned an empty streaming response")
+        elif calls_by_index:
+            message["tool_calls"] = [
+                calls_by_index[index] for index in sorted(calls_by_index)
+            ]
+        if streamed:
+            self.output.write("\n")
+            self.output.flush()
         return message
 
-    def _dispatch(self, calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _dispatch(
+        self,
+        calls: list[dict[str, Any]],
+        deadline: float,
+        status: LiveStatus,
+    ) -> list[dict[str, Any]]:
         messages: list[dict[str, Any]] = []
         for call in calls:
+            function_name = ""
             try:
                 function = call["function"]
                 name = function["name"]
+                function_name = str(name)
+                status.update(f"Running tool: {name}...")
+                self.diagnostics.write("tool_start", tool=name)
                 raw_arguments = function.get("arguments", "{}")
                 arguments = json.loads(raw_arguments)
                 if not isinstance(arguments, dict):
                     raise ValueError("tool arguments must be an object")
-                result = dispatch_chat_tool(self.runner, name, arguments)
+                result = dispatch_chat_tool(
+                    self.runner,
+                    name,
+                    arguments,
+                    deadline=deadline,
+                )
                 rendered = json.dumps(result, ensure_ascii=False, sort_keys=True)
                 if self.debug:
                     print(f"[debug] {name}: {rendered}", file=self.output)
+                self.diagnostics.write("tool_end", tool=name, ok=True)
+            except (BackendError, TimeoutError) as exc:
+                self.diagnostics.write(
+                    "tool_end",
+                    tool=function_name or "unknown",
+                    ok=False,
+                    error=str(exc),
+                )
+                raise
             except (KeyError, TypeError, ValueError, json.JSONDecodeError, SwarmError) as exc:
+                self.diagnostics.write(
+                    "tool_end",
+                    tool=function_name or "unknown",
+                    ok=False,
+                    error=str(exc),
+                )
                 rendered = json.dumps(
                     {
                         "ok": False,
@@ -423,6 +804,134 @@ class LMStudioChatREPL:
                 }
             )
         return messages
+
+    def _run_turn(self, model: str, content: str) -> None:
+        deadline = time.monotonic() + self.turn_timeout
+        self.messages.append({"role": "user", "content": content})
+        starting_messages = len(self.messages) - 1
+        status = LiveStatus(self.output, self.diagnostics)
+        self.diagnostics.write(
+            "request_start",
+            timeout_seconds=self.turn_timeout,
+        )
+        status.start()
+        try:
+            for tool_turn in range(self.spec.max_tool_turns + 1):
+                status.update("Sending request...")
+                message = self._completion(model, deadline, status)
+                self.messages.append(message)
+                calls = message.get("tool_calls")
+                if not isinstance(calls, list) or not calls:
+                    if message.get("content") and not status._stop.is_set():
+                        status.clear()
+                        self.diagnostics.write("first_token")
+                        print(
+                            f"W.A.L.T.E.R.: {message.get('content') or '(no response)'}",
+                            file=self.output,
+                            flush=True,
+                        )
+                    elif not message.get("content"):
+                        status.clear()
+                        print(
+                            "\nW.A.L.T.E.R.: (no response)",
+                            file=self.output,
+                            flush=True,
+                        )
+                    self.diagnostics.write("done")
+                    return
+                if tool_turn >= self.spec.max_tool_turns:
+                    raise BackendError("Chat tool-turn limit exceeded")
+                self.messages.extend(self._dispatch(calls, deadline, status))
+            raise BackendError("Chat request ended without a response")
+        except KeyboardInterrupt:
+            del self.messages[starting_messages:]
+            self.diagnostics.write("error", error_type="Cancelled", message="cancelled")
+            status.clear()
+            print("\n[Cancelled]", file=self.output, flush=True)
+        except (BackendError, SwarmError, TimeoutError, OSError, ValueError) as exc:
+            del self.messages[starting_messages:]
+            reason = (
+                f"request timed out after {self.turn_timeout:g} seconds"
+                if isinstance(exc, TimeoutError)
+                else str(exc)
+            )
+            self.diagnostics.write(
+                "error",
+                error_type=type(exc).__name__,
+                message=reason,
+            )
+            status.clear()
+            print(f"\n[Error: {reason}]", file=self.output, flush=True)
+        finally:
+            status.clear()
+
+    @staticmethod
+    def _is_go(line: str) -> bool:
+        normalized = line.strip().lower()
+        return normalized in {"go", '"go"'}
+
+    def _handle_approval(self, line: str) -> bool:
+        if not self._is_go(line):
+            return False
+        state = self.runner.store.load()
+        if state.get("status") != "READY" or not isinstance(
+            state.get("pending_packet"), Mapping
+        ):
+            return False
+        if self.runner.lease_path.exists():
+            try:
+                release_lease(self.runner.lease_path)
+            except SwarmError as exc:
+                self.diagnostics.write(
+                    "approval_lease_release_error",
+                    error_type=type(exc).__name__,
+                    message=str(exc),
+                )
+        try:
+            state = self.runner.step()
+        except SwarmError as exc:
+            self.diagnostics.write(
+                "approval_error",
+                error_type=type(exc).__name__,
+                message=str(exc),
+            )
+            print(
+                f"\n[Error: {exc}; use /unlock to release a stale workflow lease]",
+                file=self.output,
+                flush=True,
+            )
+            return True
+        workflow_state = state.get("state")
+        workflow_status = (
+            workflow_state.get("status")
+            if isinstance(workflow_state, Mapping)
+            else state.get("status")
+        )
+        print(
+            f"\nW.A.L.T.E.R.: Approval received; workflow status is "
+            f"{workflow_status or 'unknown'}.",
+            file=self.output,
+            flush=True,
+        )
+        return True
+
+    def _handle_unlock(self) -> None:
+        try:
+            released = release_lease(self.runner.lease_path)
+        except SwarmError as exc:
+            self.diagnostics.write(
+                "unlock_error",
+                error_type=type(exc).__name__,
+                message=str(exc),
+            )
+            print(f"\n[Error: {exc}]", file=self.output, flush=True)
+            return
+        message = (
+            "Stale workflow lease released."
+            if released
+            else "No workflow lease needs to be released."
+        )
+        print(f"\nW.A.L.T.E.R.: {message}", file=self.output, flush=True)
 
     def run(self) -> int:
         models = self._models()
@@ -443,18 +952,14 @@ class LMStudioChatREPL:
                 return 0
             if line.strip() in {"/exit", "/quit"}:
                 return 0
+            if line.strip().lower() == "/unlock":
+                self._handle_unlock()
+                continue
             if not line.strip():
                 continue
-            self.messages.append({"role": "user", "content": line})
-            while True:
-                message = self._completion(model)
-                self.messages.append(message)
-                calls = message.get("tool_calls")
-                if not isinstance(calls, list) or not calls:
-                    content = message.get("content")
-                    print(f"W.A.L.T.E.R.: {content or '(no response)'}", file=self.output)
-                    break
-                self.messages.extend(self._dispatch(calls))
+            if self._handle_approval(line):
+                continue
+            self._run_turn(model, line)
 
 
 def _chat_spec(backend_override: str | None) -> BackendSpec:
@@ -507,6 +1012,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Expose internal tool dispatch and structured diagnostics",
     )
+    parser.add_argument(
+        "--request-timeout",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help="Overall chat turn timeout in seconds (default: trusted backend config)",
+    )
     return parser
 
 
@@ -525,6 +1037,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 spec,
                 runner,
                 debug=arguments.debug,
+                turn_timeout=(
+                    arguments.request_timeout
+                    if arguments.request_timeout is not None
+                    else spec.timeout_seconds
+                ),
             ).run()
         return _run_external_chat(
             spec,

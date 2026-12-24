@@ -7,6 +7,7 @@ import math
 import os
 import queue
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -110,6 +111,7 @@ class MCPStdioClient:
                 encoding="utf-8",
                 errors="strict",
                 bufsize=1,
+                start_new_session=os.name != "nt",
             )
         except OSError as exc:
             raise MCPStdioError(
@@ -204,13 +206,21 @@ class MCPStdioClient:
             with suppress(BrokenPipeError, OSError):
                 process.stdin.close()
         if process.poll() is None:
-            with suppress(OSError):
-                process.terminate()
+            if os.name == "nt":
+                with suppress(OSError):
+                    process.terminate()
+            else:
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGTERM)
             try:
                 process.wait(timeout=self.shutdown_timeout)
             except subprocess.TimeoutExpired:
-                with suppress(OSError):
-                    process.kill()
+                if os.name == "nt":
+                    with suppress(OSError):
+                        process.kill()
+                else:
+                    with suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGKILL)
                 with suppress(subprocess.TimeoutExpired):
                     process.wait(timeout=self.shutdown_timeout)
         for thread in self._reader_threads:
