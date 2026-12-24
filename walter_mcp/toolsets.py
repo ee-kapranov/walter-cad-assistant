@@ -108,7 +108,6 @@ READ_ONLY = {
     "search_reusable_tools",
     "search_engineering_knowledge",
     "list_toolsets",
-    "run_kicad_checks",
 }
 
 DFM = {"audit_dfm"}
@@ -132,12 +131,6 @@ EXPORT = {
     "create_techdraw_page",
     "export_techdraw_pdf",
     "slice_for_3d_printing",
-}
-ECAD = {
-    "import_kicad_pcb",
-    "generate_pcb_mounting_features",
-    "export_kicad_board_outline",
-    "run_kicad_checks",
 }
 ROBOTICS = {"export_robotics_model"}
 
@@ -187,7 +180,6 @@ TOOLSETS: dict[str, set[str]] = {
     "fem": FEM,
     "cam": CAM,
     "export": EXPORT,
-    "ecad": ECAD,
     "robotics": ROBOTICS,
     **ROLE_TOOLSETS,
 }

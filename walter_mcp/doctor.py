@@ -251,7 +251,6 @@ def check_external_tools() -> list[dict[str, str]]:
         ("Gmsh", "gmsh", "Install Gmsh and add it to PATH"),
         ("CalculiX", "ccx", "Install CalculiX and add it to PATH"),
         ("OrcaSlicer", "orca-slicer", "Install OrcaSlicer and add it to PATH"),
-        ("KiCad", "kicad-cli", "Install KiCad 9+ and add kicad-cli to PATH"),
         ("Blender", "blender", "Install Blender and add it to PATH"),
     ):
         found = shutil.which(binary)

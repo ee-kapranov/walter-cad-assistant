@@ -945,7 +945,6 @@ def export_gcode(
     return client.call(
         "export_gcode",
         "export_robotics_model",
-        "export_kicad_board_outline",
         _params(
             job_name=job_name,
             post_processor=post_processor,
@@ -1351,88 +1350,6 @@ def export_robotics_model(
 
 
 @server.tool()
-def import_kicad_pcb(
-    expected_revision: Annotated[int, Field(ge=0)],
-    input_path: str = Field(min_length=1),
-    object_name: str = "KiCadPCB",
-    hole_depth: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 5.0,
-    doc_name: str | None = None,
-) -> dict[str, Any]:
-    """Import a KiCad PCB outline and mounting holes into native FreeCAD."""
-    return client.call(
-        "import_kicad_pcb",
-        _params(
-            doc_name=doc_name,
-            expected_revision=expected_revision,
-            input_path=input_path,
-            object_name=object_name,
-            hole_depth=hole_depth,
-        ),
-    )
-
-
-@server.tool()
-def generate_pcb_mounting_features(
-    hole_object_names: Annotated[list[str], Field(min_length=1)],
-    expected_revision: Annotated[int, Field(ge=0)],
-    standoff_height: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 5.0,
-    standoff_diameter: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 6.0,
-    clearance: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 0.2,
-    doc_name: str | None = None,
-) -> dict[str, Any]:
-    """Generate VarSet-compatible native PCB standoffs from imported holes."""
-    return client.call(
-        "generate_pcb_mounting_features",
-        _params(
-            doc_name=doc_name,
-            expected_revision=expected_revision,
-            hole_object_names=hole_object_names,
-            standoff_height=standoff_height,
-            standoff_diameter=standoff_diameter,
-            clearance=clearance,
-        ),
-    )
-
-
-@server.tool()
-def export_kicad_board_outline(
-    object_names: Annotated[list[str], Field(min_length=1)],
-    output_path: str = Field(min_length=1),
-    overwrite: bool = False,
-    doc_name: str | None = None,
-) -> dict[str, Any]:
-    """Export a verified 1:1 FreeCAD board/edge outline to KiCad DXF."""
-    return client.call(
-        "export_kicad_board_outline",
-        _params(
-            doc_name=doc_name,
-            object_names=object_names,
-            output_path=output_path,
-            overwrite=overwrite,
-        ),
-    )
-
-
-@server.tool()
-def run_kicad_checks(
-    input_path: str = Field(min_length=1),
-    check: Literal["drc", "erc", "gerbers", "bom"] = "drc",
-    kicad_cli: str | None = None,
-    timeout_seconds: Annotated[float, Field(gt=0, le=55, allow_inf_nan=False)] = 30.0,
-) -> dict[str, Any]:
-    """Run optional headless KiCad CLI ERC/DRC, Gerber, or BOM checks."""
-    return client.call(
-        "run_kicad_checks",
-        _params(
-            input_path=input_path,
-            check=check,
-            kicad_cli=kicad_cli,
-            timeout_seconds=timeout_seconds,
-        ),
-    )
-
-
-@server.tool()
 def export_manufacturing(
     format: Literal["step", "3mf", "stl", "dxf", "glb"],
     object_names: Annotated[list[str], Field(min_length=1)],
@@ -1536,7 +1453,6 @@ def export_techdraw_pdf(
     return client.call(
         "export_techdraw_pdf",
         "export_robotics_model",
-        "export_kicad_board_outline",
         _params(
             doc_name=doc_name,
             page_name=page_name,
@@ -2430,7 +2346,6 @@ _READ_ONLY_TOOL_NAMES = {
     "search_reusable_tools",
     "search_engineering_knowledge",
     "list_toolsets",
-    "run_kicad_checks",
 }
 _EXTERNAL_SIDE_EFFECT_TOOL_NAMES = {
     "open_document",
