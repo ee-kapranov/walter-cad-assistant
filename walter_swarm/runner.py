@@ -10,7 +10,7 @@ import sys
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +34,9 @@ class SwarmRunner:
         document_path: str | Path | None,
         *,
         project_root: str | Path | None = None,
+        target_documents: Sequence[str] | None = None,
+        project_documents: Sequence[str] | None = None,
+        goal: str | None = None,
         config: SwarmConfig | None = None,
         backend_factory: BackendFactory = create_backend,
         lease_ttl_seconds: float = 600.0,
@@ -44,6 +47,9 @@ class SwarmRunner:
         self.store = AtomicStateStore(
             self.document_path,
             project_root=project_root,
+            target_documents=target_documents,
+            project_documents=project_documents,
+            goal=goal,
         )
         self.config = config or SwarmConfig.load()
         self.backend_factory = backend_factory
@@ -76,8 +82,14 @@ class SwarmRunner:
         | Mapping[str, Any]
         | list[TaskPacket | Mapping[str, Any]]
         | None = None,
+        *,
+        goal: str | None = None,
     ) -> dict[str, Any]:
         route = self._normalize_route(packet)
+        if isinstance(route, list):
+            route = [self._bind_project(item) for item in route]
+        elif isinstance(route, TaskPacket):
+            route = self._bind_project(route)
         with WorkerLease(self.lease_path, "orchestrator"):
             current = self.store.load()
             if current["status"] not in {
@@ -89,7 +101,16 @@ class SwarmRunner:
                 raise StateConflictError(
                     "Cannot initialize over an active or resumable swarm stage"
                 )
-            return self.store.initialize(route)
+            return self.store.initialize(route, goal=goal)
+
+    def _bind_project(self, packet: TaskPacket) -> TaskPacket:
+        return TaskPacket.from_dict(
+            {
+                **packet.to_dict(),
+                "project_documents": list(self.store.project_documents),
+                "target_documents": list(self.store.target_documents),
+            }
+        )
 
     def _mcp_config_directory(
         self,
@@ -100,6 +121,8 @@ class SwarmRunner:
         directory.mkdir(mode=0o700)
         restrict_private(directory, directory=True)
         role = get_role(role_id)
+        if backend_name == "lmstudio_api":
+            return directory, None
         config: dict[str, Any] = {
             "mcpServers": {
                 "walter": {
@@ -144,6 +167,7 @@ class SwarmRunner:
             packet = TaskPacket.from_dict(packet)
         if not isinstance(packet, TaskPacket):
             raise ContractError("packet must be a TaskPacket or strict JSON object")
+        packet = self._bind_project(packet)
         state = self.store.load()
         pending_raw = state.get("pending_packet")
         if explicit_packet and pending_raw is not None:
@@ -264,13 +288,26 @@ class SwarmRunner:
     def status(self) -> dict[str, Any]:
         state = self.store.load()
         state["lease_active"] = self.lease_path.exists()
+        state["swarm_initialized"] = True
         state["project_root"] = str(self.store.project_root)
+        state["project_document_count"] = len(self.store.project_documents)
+        state["project_documents"] = list(self.store.project_documents)
+        state["target_documents"] = list(self.store.target_documents)
         state["document_path"] = (
             str(self.document_path)
             if self.document_path is not None
             else state.get("document_path")
         )
         return state
+
+    def steer(
+        self,
+        note: str,
+        *,
+        rewind_to: str | None = None,
+    ) -> dict[str, Any]:
+        with WorkerLease(self.lease_path, "orchestrator"):
+            return self.store.steer(note, rewind_to=rewind_to)
 
 
 def doctor(config: SwarmConfig | None = None) -> dict[str, Any]:
@@ -302,6 +339,7 @@ def doctor(config: SwarmConfig | None = None) -> dict[str, Any]:
             completed = subprocess.run(
                 [lms_path, "server", "status"],
                 env=sanitize_launch_environment(os.environ),
+                input="",
                 capture_output=True,
                 text=True,
                 timeout=2,
@@ -315,24 +353,44 @@ def doctor(config: SwarmConfig | None = None) -> dict[str, Any]:
         except (OSError, subprocess.TimeoutExpired) as exc:
             lms_status["detail"] = f"lms server status failed: {type(exc).__name__}"
     http_reachable = False
+    loaded_models = 0
     http_detail = "LM Studio HTTP endpoint did not respond"
     try:
         with urllib.request.urlopen(models_url, timeout=2) as response:
             http_reachable = 200 <= response.status < 300
             http_detail = f"HTTP {response.status}"
+            if http_reachable:
+                payload = json.loads(response.read().decode("utf-8"))
+                models = payload.get("data")
+                if not isinstance(models, list):
+                    raise ValueError("models response has no data array")
+                loaded_models = len(models)
     except (OSError, TimeoutError, urllib.error.URLError) as exc:
         http_detail = f"{type(exc).__name__}: {exc}"
+    except (json.JSONDecodeError, UnicodeError, ValueError, TypeError) as exc:
+        http_reachable = False
+        loaded_models = 0
+        http_detail = f"Invalid models response: {exc}"
     report["backends"]["lmstudio_api"] = {
+        "lmstudio_api_mode": "stdio MCP tool-call loop over loopback HTTP API",
         "configured_endpoint": endpoint,
         "models_url": models_url,
+        "reachable": http_reachable,
+        "loaded_models": loaded_models,
+        "lms_available": lms_path is not None,
         "http_reachable": http_reachable,
         "http_detail": http_detail,
         "server_status": lms_status,
-        "execution_mode": "text-only HTTP verdict",
-        "stdio_mcp_tool_loop": False,
+        "execution_mode": "stdio MCP tool-call loop over loopback HTTP API",
+        "stdio_mcp_tool_loop": True,
         "terminal_chat_command": "lms chat [model_key]",
         "server_start_command": (
             "lms server start --bind 127.0.0.1 --port 1234"
+        ),
+        "hint": (
+            None
+            if http_reachable
+            else "lms server start --bind 127.0.0.1 --port 1234"
         ),
     }
     return report

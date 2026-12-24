@@ -10,8 +10,8 @@
   "counts": {
     "mcp_tools": 69,
     "reusable_tools": 10,
-    "adrs": 65,
-    "unit_tests": 544,
+    "adrs": 68,
+    "unit_tests": 574,
     "headless_tests": 59,
     "gui_scripts": 13,
     "e2e_scripts": 4
@@ -2138,13 +2138,54 @@
         "skills",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0066",
+      "href": "adr/0066-lmstudio-stdio-mcp-worker.md",
+      "title": "LM Studio Stdio MCP Worker Loop",
+      "status": "Proposed",
+      "date": "2026-12-24",
+      "affected_modules": [
+        "walter_swarm",
+        "walter_mcp",
+        "tests",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0067",
+      "href": "adr/0067-project-rooted-multi-file-swarm.md",
+      "title": "Project-Rooted Multi-File Swarm",
+      "status": "Proposed",
+      "date": "2026-12-24",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_swarm",
+        "skills",
+        "tests",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0068",
+      "href": "adr/0068-unified-zero-plumbing-chat.md",
+      "title": "Unified Zero-Plumbing Engineering Chat",
+      "status": "Proposed",
+      "date": "2026-12-24",
+      "affected_modules": [
+        "walter_mcp",
+        "walter_swarm",
+        "skills",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 544,
-    "unit_test_functions": 388,
+    "unit_tests": 574,
+    "unit_test_functions": 418,
     "unit_test_files": 34,
     "headless_tests": 59,
     "headless_test_files": 14,
