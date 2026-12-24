@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import socket
 import stat
 import subprocess
 import sys
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -19,18 +25,44 @@ from walter_mcp.cli import main as walter_mcp_main
 from walter_mcp.client import WalterClient, WalterClientError
 from walter_mcp.launcher import main as walter_main
 from walter_mcp.toolsets import TOOLSETS
-from walter_swarm.backends import GeminiBackend, MockBackend, WorkerBackend
+from walter_swarm.backends import (
+    GeminiBackend,
+    LMStudioBackend,
+    MockBackend,
+    WorkerBackend,
+    _run_command,
+)
+from walter_swarm.chat import (
+    CHAT_TOOLS,
+    ChatDiagnostics,
+    LiveStatus,
+    LMStudioChatREPL,
+    _run_external_chat,
+    build_copilot_chat_command,
+    main as chat_main,
+)
 from walter_swarm.cli import main as swarm_cli_main
 from walter_swarm.config import BackendSpec, SwarmConfig
 from walter_swarm.contracts import TaskPacket, WorkerVerdict
-from walter_swarm.errors import CircuitBreakerError, LeaseError, StateConflictError
+from walter_swarm.errors import (
+    BackendError,
+    CircuitBreakerError,
+    LeaseError,
+    StateConflictError,
+)
 from walter_swarm.lock import WorkerLease
+from walter_swarm.mcp_stdio import (
+    MCPStdioClient,
+    MCPStdioError,
+    resolve_walter_mcp_command,
+)
 from walter_swarm.permissions import restrict_private
 from walter_swarm.roles import ROLE_REGISTRY
 from walter_swarm.runner import SwarmRunner, doctor
 from walter_swarm.state import (
     AtomicStateStore,
     consolidate_fix_order,
+    discover_project_documents,
     resolve_swarm_context,
 )
 
@@ -109,6 +141,160 @@ class EchoDispatcher:
         return future
 
 
+class MockLMStudio:
+    def __init__(self, responses: list[tuple[int, dict[str, Any]]]) -> None:
+        self.responses = list(responses)
+        self.requests: list[dict[str, Any]] = []
+        self.models = [{"id": "test-model"}]
+        self.response_delay = 0.0
+        self.delay_after_headers = False
+
+
+@contextmanager
+def _mock_lmstudio(
+    responses: list[tuple[int, dict[str, Any]]],
+) -> Iterator[tuple[str, MockLMStudio]]:
+    state = MockLMStudio(responses)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            if self.path != "/v1/models":
+                self._respond(404, {"error": "not found"})
+                return
+            self._respond(200, {"data": state.models})
+
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            state.requests.append(json.loads(self.rfile.read(length)))
+            if self.path != "/v1/chat/completions":
+                self._respond(404, {"error": "not found"})
+                return
+            if not state.responses:
+                self._respond(500, {"error": "unexpected request"})
+                return
+            status, payload = state.responses.pop(0)
+            if state.response_delay and not state.delay_after_headers:
+                time.sleep(state.response_delay)
+            if state.response_delay and state.delay_after_headers:
+                encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(encoded)))
+                self.end_headers()
+                self.wfile.flush()
+                time.sleep(state.response_delay)
+                self.wfile.write(encoded)
+                self.wfile.flush()
+            else:
+                self._respond(status, payload)
+
+        def log_message(self, _format: str, *_args: object) -> None:
+            return
+
+        def _respond(self, status: int, payload: dict[str, Any]) -> None:
+            encoded = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(
+        target=server.serve_forever,
+        daemon=True,
+        name="mock-lmstudio",
+    )
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/v1", state
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def _completion(
+    content: str | None = None,
+    tool_calls: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    message: dict[str, Any] = {
+        "role": "assistant",
+        "content": content,
+    }
+    if tool_calls is not None:
+        message["tool_calls"] = tool_calls
+    return {"choices": [{"message": message}]}
+
+
+def _tool_call(
+    name: str,
+    arguments: dict[str, Any],
+    call_id: str = "call-1",
+) -> dict[str, Any]:
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {
+            "name": name,
+            "arguments": json.dumps(arguments, sort_keys=True),
+        },
+    }
+
+
+class RecordingMCPClient:
+    def __init__(
+        self,
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        call_results: list[dict[str, Any]] | None = None,
+    ) -> None:
+        self.tools = tools or [
+            {
+                "name": "query_document",
+                "description": "Read the document",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": False,
+                },
+            }
+        ]
+        self.call_results = list(call_results or [{"isError": False}])
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.closed = False
+        self.entered = False
+
+    def __enter__(self) -> RecordingMCPClient:
+        self.entered = True
+        return self
+
+    def __exit__(
+        self,
+        _exc_type: object,
+        _exc_value: object,
+        _traceback: object,
+    ) -> None:
+        self.closed = True
+
+    def list_tools(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
+        del timeout
+        return self.tools
+
+    def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        *,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        del timeout
+        self.calls.append((name, arguments))
+        if self.call_results:
+            return self.call_results.pop(0)
+        return {"isError": False}
+
+
 def _packet(
     role: str = "qa",
     *,
@@ -124,6 +310,534 @@ def _packet(
             "task": "Verify the approved task",
         }
     )
+
+
+def _verdict_json(packet: TaskPacket, status: str = "PASS") -> str:
+    return json.dumps(
+        WorkerVerdict(
+            packet.role,
+            packet.process_profile,
+            status,
+            packet.expected_state,
+            ("verified locally",),
+            (),
+        ).to_dict()
+    )
+
+
+def test_unified_walter_routes_chat_and_preserves_existing_subcommands(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, list[str]]] = []
+    monkeypatch.setattr(
+        "walter_swarm.chat.main",
+        lambda arguments: calls.append(("chat", list(arguments))) or 0,
+    )
+    monkeypatch.setattr(
+        "walter_swarm.cli.main",
+        lambda arguments: calls.append(("swarm", list(arguments))) or 0,
+    )
+    monkeypatch.setattr(
+        "walter_mcp.cli.main",
+        lambda arguments: calls.append(("mcp", list(arguments))) or 0,
+    )
+
+    assert walter_main([]) == 0
+    assert walter_main(["chat", "--debug"]) == 0
+    assert walter_main(["swarm", "status"]) == 0
+    assert walter_main(["mcp", "doctor"]) == 0
+    assert walter_main(["msp", "doctor"]) == 0
+    assert calls == [
+        ("chat", []),
+        ("chat", ["--debug"]),
+        ("swarm", ["status"]),
+        ("mcp", ["doctor"]),
+        ("mcp", ["doctor"]),
+    ]
+
+
+def test_copilot_chat_builder_uses_verified_interactive_flags(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("walter_swarm.chat.shutil.which", lambda name: f"/bin/{name}")
+    command = build_copilot_chat_command(
+        BackendSpec(
+            backend="copilot_cli",
+            model="gpt-test",
+            command=("copilot-custom", "--base"),
+            extra_args=("--no-mouse",),
+        ),
+        tmp_path,
+        prompt="W.A.L.T.E.R. instructions",
+    )
+
+    assert command[:4] == ["copilot-custom", "--base", "-C", str(tmp_path)]
+    assert "--disable-builtin-mcps" in command
+    assert "--disable-client-telemetry" in command
+    assert command[command.index("-i") + 1] == "W.A.L.T.E.R. instructions"
+    assert command[-3:] == ["--model", "gpt-test", "--no-mouse"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission assertion")
+def test_copilot_chat_uses_private_zero_mcp_home_and_cleans_up(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("walter_swarm.chat.shutil.which", lambda name: f"/bin/{name}")
+    captured: dict[str, Any] = {}
+
+    def fake_run(
+        command: list[str],
+        *,
+        cwd: Path,
+        env: dict[str, str],
+        check: bool,
+    ) -> subprocess.CompletedProcess[list[str]]:
+        assert check is False
+        home = Path(env["HOME"])
+        copilot_home = Path(env["COPILOT_HOME"])
+        config = copilot_home / "mcp-config.json"
+        captured.update(
+            {
+                "command": command,
+                "cwd": cwd,
+                "home": home,
+                "mode": stat.S_IMODE(home.stat().st_mode),
+                "mcp": json.loads(config.read_text(encoding="utf-8")),
+            }
+        )
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr("walter_swarm.chat.subprocess.run", fake_run)
+
+    assert (
+        _run_external_chat(
+            BackendSpec(backend="copilot_cli", command=("copilot",)),
+            tmp_path,
+            debug=False,
+        )
+        == 0
+    )
+    assert captured["cwd"] == tmp_path
+    assert captured["mode"] == 0o700
+    assert captured["mcp"] == {"mcpServers": {}}
+    assert "--disable-mcp-server" in captured["command"]
+    assert "--disable-builtin-mcps" in captured["command"]
+    assert captured["home"].exists() is False
+
+
+def test_lmstudio_repl_dispatches_only_five_narrow_tools_over_loopback(
+    tmp_path: Path,
+) -> None:
+    packet = _packet()
+    calls = [
+        ("get_project_status", {}, "call-status"),
+        (
+            "init_project_plan",
+            {"goal": "Improve the approved part", "route": [packet.to_dict()]},
+            "call-plan",
+        ),
+        (
+            "steer_constraints",
+            {"note": "Keep the mounting face unchanged"},
+            "call-steer",
+        ),
+        ("run_next_step", {}, "call-step"),
+        ("release_lock", {}, "call-release"),
+    ]
+    responses = [
+        (
+            200,
+            _completion(
+                tool_calls=[
+                    _tool_call(name, arguments, call_id)
+                    for name, arguments, call_id in calls
+                ]
+            ),
+        ),
+        (200, _completion("The approved plan is complete.")),
+    ]
+    runner = SwarmRunner(
+        None,
+        project_root=tmp_path,
+        config=SwarmConfig(default=BackendSpec("mock"), roles={}),
+    )
+    output = io.StringIO()
+    prompts = iter(["Go", "/exit"])
+
+    with _mock_lmstudio(responses) as (endpoint, server):
+        repl = LMStudioChatREPL(
+            BackendSpec(
+                backend="lmstudio_api",
+                model="test-model",
+                endpoint=endpoint,
+            ),
+            runner,
+            input_func=lambda _prompt: next(prompts),
+            output=output,
+        )
+        assert repl.run() == 0
+
+    assert [item["function"]["name"] for item in CHAT_TOOLS] == [
+        "get_project_status",
+        "init_project_plan",
+        "run_next_step",
+        "steer_constraints",
+        "release_lock",
+    ]
+    assert len(server.requests) == 2
+    assert [
+        item["function"]["name"] for item in server.requests[0]["tools"]
+    ] == [
+        "get_project_status",
+        "init_project_plan",
+        "run_next_step",
+        "steer_constraints",
+        "release_lock",
+    ]
+    assert "W.A.L.T.E.R.: The approved plan is complete." in output.getvalue()
+    state = runner.status()
+    assert state["status"] == "DONE"
+    assert state["history"][0]["packet"]["constraints_ledger"] == [
+        "one valid solid",
+        "Keep the mounting face unchanged",
+    ]
+
+
+def test_lmstudio_stream_accepts_usage_chunk_and_done(tmp_path: Path) -> None:
+    output = io.StringIO()
+    repl = LMStudioChatREPL(
+        BackendSpec(backend="lmstudio_api"),
+        SwarmRunner(
+            None,
+            project_root=tmp_path,
+            config=SwarmConfig(default=BackendSpec("mock"), roles={}),
+        ),
+        output=output,
+        diagnostics=ChatDiagnostics(tmp_path / "walter.log"),
+    )
+    response = io.BytesIO(
+        b": keep-alive\n\n"
+        b'data: {"choices":[{"delta":{"content":"Hello"}}]}\n\n'
+        b'data: {"choices":[],"usage":{"completion_tokens":1}}\n\n'
+        b"data: [DONE]\n\n"
+    )
+
+    message = repl._stream_response(
+        response,
+        time.monotonic() + 5,
+        LiveStatus(output, repl.diagnostics),
+    )
+
+    assert message == {"role": "assistant", "content": "Hello"}
+    assert output.getvalue() == "W.A.L.T.E.R.: Hello\n"
+
+
+def test_lmstudio_stream_accepts_role_and_finish_only_chunks(tmp_path: Path) -> None:
+    output = io.StringIO()
+    repl = LMStudioChatREPL(
+        BackendSpec(backend="lmstudio_api"),
+        SwarmRunner(
+            None,
+            project_root=tmp_path,
+            config=SwarmConfig(default=BackendSpec("mock"), roles={}),
+        ),
+        output=output,
+        diagnostics=ChatDiagnostics(tmp_path / "walter.log"),
+    )
+    response = io.BytesIO(
+        b'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'
+        b'data: {"choices":[{"delta":{"content":"Ready"}}]}\n\n'
+        b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+        b"data: [DONE]\n\n"
+    )
+
+    message = repl._stream_response(
+        response,
+        time.monotonic() + 5,
+        LiveStatus(output, repl.diagnostics),
+    )
+
+    assert message == {"role": "assistant", "content": "Ready"}
+    assert output.getvalue() == "W.A.L.T.E.R.: Ready\n"
+
+
+def test_lmstudio_broken_stream_logs_raw_payload_and_prints_clean_error(
+    tmp_path: Path,
+) -> None:
+    output = io.StringIO()
+    diagnostics = tmp_path / "walter.log"
+    repl = LMStudioChatREPL(
+        BackendSpec(backend="lmstudio_api"),
+        SwarmRunner(
+            None,
+            project_root=tmp_path,
+            config=SwarmConfig(default=BackendSpec("mock"), roles={}),
+        ),
+        output=output,
+        diagnostics=ChatDiagnostics(diagnostics),
+    )
+    raw_payload = '{"choices":[this is broken'
+    repl._completion = lambda _model, deadline, status: repl._stream_response(  # type: ignore[method-assign]
+        io.BytesIO(f"data: {raw_payload}\n\n".encode()),
+        deadline,
+        status,
+    )
+
+    repl._run_turn("test-model", "hello")
+
+    assert output.getvalue().endswith("\n[Error: LM Studio response is invalid]\n")
+    events = [
+        json.loads(line)
+        for line in diagnostics.read_text(encoding="utf-8").splitlines()
+    ]
+    parse_event = next(
+        event for event in events if event["stage"] == "lmstudio_parse_error"
+    )
+    assert parse_event["raw_payload"] == raw_payload
+    assert "JSONDecodeError" in parse_event["parse_error"]
+
+
+def test_lmstudio_go_advances_ready_workflow_without_llm_call(tmp_path: Path) -> None:
+    runner = SwarmRunner(
+        None,
+        project_root=tmp_path,
+        config=SwarmConfig(default=BackendSpec("mock"), roles={}),
+    )
+    runner.init(_packet())
+    output = io.StringIO()
+    prompts = iter([' "Go" ', "/exit"])
+    repl = LMStudioChatREPL(
+        BackendSpec(backend="lmstudio_api", model="test-model"),
+        runner,
+        input_func=lambda _prompt: next(prompts),
+        output=output,
+        diagnostics=ChatDiagnostics(tmp_path / "walter.log"),
+    )
+    repl._models = lambda: ["test-model"]
+    repl._completion = lambda *_args, **_kwargs: pytest.fail(  # type: ignore[method-assign]
+        "Go must not be sent to LM Studio"
+    )
+
+    assert repl.run() == 0
+    assert runner.status()["status"] == "DONE"
+    assert "Approval received; workflow status is DONE." in output.getvalue()
+
+
+def test_lmstudio_repl_offline_error_has_start_command(tmp_path: Path) -> None:
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    runner = SwarmRunner(
+        None,
+        project_root=tmp_path,
+        config=SwarmConfig(default=BackendSpec("mock"), roles={}),
+    )
+    repl = LMStudioChatREPL(
+        BackendSpec(
+            backend="lmstudio_api",
+            endpoint=f"http://127.0.0.1:{port}/v1",
+            timeout_seconds=0.2,
+        ),
+        runner,
+    )
+
+    with pytest.raises(BackendError) as exc_info:
+        repl.run()
+    assert exc_info.value.details["hint"] == (
+        "lms server start --bind 127.0.0.1 --port 1234"
+    )
+
+
+def test_lmstudio_repl_stalled_backend_times_out_and_returns_to_prompt(
+    tmp_path: Path,
+) -> None:
+    runner = SwarmRunner(
+        None,
+        project_root=tmp_path,
+        config=SwarmConfig(default=BackendSpec("mock"), roles={}),
+    )
+    output = io.StringIO()
+    prompts = iter(["take too long", "/exit"])
+    diagnostics = tmp_path / "walter.log"
+    started_at = time.monotonic()
+
+    with _mock_lmstudio([(200, _completion("too late"))]) as (endpoint, server):
+        server.response_delay = 0.3
+        server.delay_after_headers = True
+        repl = LMStudioChatREPL(
+            BackendSpec(
+                backend="lmstudio_api",
+                model="test-model",
+                endpoint=endpoint,
+            ),
+            runner,
+            input_func=lambda _prompt: next(prompts),
+            output=output,
+            turn_timeout=0.15,
+            connect_timeout=0.15,
+            diagnostics=ChatDiagnostics(diagnostics),
+        )
+        assert repl.run() == 0
+
+    elapsed = time.monotonic() - started_at
+    rendered = output.getvalue()
+    assert elapsed < 1.0
+    assert "Waiting for response..." in rendered
+    assert "[Error: LM Studio request timed out after 0.15 seconds]" in rendered
+    assert "too late" not in rendered
+    events = [
+        json.loads(line)
+        for line in diagnostics.read_text(encoding="utf-8").splitlines()
+    ]
+    assert [event["stage"] for event in events].count("request_start") == 1
+    assert any(event["stage"] == "error" for event in events)
+
+
+def test_lmstudio_chat_timeout_uses_config_unless_overridden(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    configured = BackendSpec(backend="lmstudio_api", timeout_seconds=45)
+    observed: list[float] = []
+
+    class StubREPL:
+        def __init__(self, *_args: Any, turn_timeout: float, **_kwargs: Any) -> None:
+            observed.append(turn_timeout)
+
+        def run(self) -> int:
+            return 0
+
+    monkeypatch.setattr("walter_swarm.chat._chat_spec", lambda _backend: configured)
+    monkeypatch.setattr(
+        "walter_swarm.chat.resolve_swarm_context",
+        lambda *_args, **_kwargs: SimpleNamespace(project_root=tmp_path),
+    )
+    monkeypatch.setattr("walter_swarm.chat._runner", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr("walter_swarm.chat.LMStudioChatREPL", StubREPL)
+
+    assert chat_main([]) == 0
+    assert chat_main(["--request-timeout", "12.5"]) == 0
+    assert observed == [45, 12.5]
+
+
+def test_lmstudio_repl_stalled_stream_times_out_after_headers(
+    tmp_path: Path,
+) -> None:
+    runner = SwarmRunner(
+        None,
+        project_root=tmp_path,
+        config=SwarmConfig(default=BackendSpec("mock"), roles={}),
+    )
+    output = io.StringIO()
+    prompts = iter(["stall after headers", "/exit"])
+
+    with _mock_lmstudio([(200, _completion("too late"))]) as (endpoint, server):
+        server.response_delay = 0.5
+        server.delay_after_headers = True
+        repl = LMStudioChatREPL(
+            BackendSpec(
+                backend="lmstudio_api",
+                model="test-model",
+                endpoint=endpoint,
+            ),
+            runner,
+            input_func=lambda _prompt: next(prompts),
+            output=output,
+            turn_timeout=0.15,
+            connect_timeout=0.05,
+        )
+        assert repl.run() == 0
+
+    rendered = output.getvalue()
+    assert "Waiting for response..." in rendered
+    assert "[Error: LM Studio request timed out after 0.15 seconds]" in rendered
+    assert "too late" not in rendered
+
+
+def test_lmstudio_repl_ctrl_c_cancels_turn_and_returns_to_prompt(
+    tmp_path: Path,
+) -> None:
+    runner = SwarmRunner(
+        None,
+        project_root=tmp_path,
+        config=SwarmConfig(default=BackendSpec("mock"), roles={}),
+    )
+    output = io.StringIO()
+    prompts = iter(["cancel this", "/exit"])
+    repl = LMStudioChatREPL(
+        BackendSpec(
+            backend="lmstudio_api",
+            model="test-model",
+            endpoint="http://127.0.0.1:1/v1",
+        ),
+        runner,
+        input_func=lambda _prompt: next(prompts),
+        output=output,
+        diagnostics=ChatDiagnostics(tmp_path / "walter.log"),
+    )
+    repl._models = lambda: ["test-model"]
+    repl._completion = lambda *_args, **_kwargs: (_ for _ in ()).throw(KeyboardInterrupt())
+
+    assert repl.run() == 0
+    assert "[Cancelled]" in output.getvalue()
+
+
+def test_worker_command_closes_stdin_and_times_out_without_hanging(
+    tmp_path: Path,
+) -> None:
+    assert _run_command(
+        [sys.executable, "-c", "import sys; print(repr(sys.stdin.read()))"],
+        cwd=tmp_path,
+        timeout=1,
+    ).strip() == "''"
+
+    with pytest.raises(BackendError, match="timed out"):
+        _run_command(
+            [sys.executable, "-c", "import time; time.sleep(5)"],
+            cwd=tmp_path,
+            timeout=0.05,
+        )
+
+
+def test_swarm_steer_updates_pending_ledger_and_atomically_rewinds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    document = tmp_path / "part.FCStd"
+    document.write_bytes(b"fixture")
+    route = [_packet("qa"), _packet("designer", expected_state="mock:revision:7")]
+    config = SwarmConfig(default=BackendSpec("mock"), roles={})
+    runner = SwarmRunner(document, config=config)
+    runner.init(route)
+    runner.step(backend_override=MockBackend())
+
+    pending = runner.steer("Preserve the approved clearance")
+    assert pending["pending_packet"]["constraints_ledger"][-1] == (
+        "Preserve the approved clearance"
+    )
+
+    rewound = runner.steer(
+        "Preserve the datum origin",
+        rewind_to="qa",
+    )
+    assert rewound["status"] == "READY"
+    assert rewound["history"] == []
+    assert rewound["pending_packet"]["role"] == "qa"
+    assert rewound["pending_packet"]["constraints_ledger"][-1] == (
+        "Preserve the datum origin"
+    )
+    assert rewound["packet_queue"][0]["role"] == "designer"
+    assert runner.store.load() == rewound
+
+    monkeypatch.chdir(tmp_path)
+    assert swarm_cli_main(
+        ["steer", "--note", "Keep the verified face", "--rewind-to", "qa"]
+    ) == 1
+    error = json.loads(capsys.readouterr().out)
+    assert error["error"]["code"] == "SWARM_STATE_CONFLICT"
 
 
 @pytest.mark.parametrize("role", ["orchestrator", "techwriter"])
@@ -443,16 +1157,13 @@ def test_gemini_cli_builds_headless_isolated_command(
     )
     captured: dict[str, Any] = {}
 
-    def fake_run(
-        command: list[str],
-        **kwargs: Any,
-    ) -> subprocess.CompletedProcess[str]:
+    def fake_run(command: list[str], **kwargs: Any) -> str:
         captured["command"] = command
         captured["kwargs"] = kwargs
-        return subprocess.CompletedProcess(command, 0, output, "")
+        return output
 
     monkeypatch.setattr("walter_swarm.backends.shutil.which", lambda name: f"/bin/{name}")
-    monkeypatch.setattr("walter_swarm.backends.subprocess.run", fake_run)
+    monkeypatch.setattr("walter_swarm.backends._run_command", fake_run)
     settings = tmp_path / "settings.json"
     settings.write_text("{}", encoding="utf-8")
 
@@ -480,8 +1191,8 @@ def test_gemini_cli_builds_headless_isolated_command(
         "gemini-test",
     ]
     kwargs = captured["kwargs"]
-    assert kwargs["input"] is None
-    assert kwargs["env"]["GEMINI_CLI_HOME"] == str(tmp_path)
+    assert kwargs.get("prompt") is None
+    assert kwargs["env_overrides"]["GEMINI_CLI_HOME"] == str(tmp_path)
     assert verdict.role == item.role
 
 
@@ -538,6 +1249,401 @@ def test_runner_writes_private_gemini_settings_with_role_allowlist(
     }
 
 
+def test_lmstudio_multi_turn_tool_loop_returns_strict_verdict(
+    tmp_path: Path,
+) -> None:
+    packet = _packet("qa")
+    client = RecordingMCPClient(
+        call_results=[
+            {
+                "isError": False,
+                "content": [{"type": "text", "text": "revision is valid"}],
+            }
+        ]
+    )
+    launched: list[tuple[str, Path | None]] = []
+
+    def factory(
+        role: str,
+        *,
+        cwd: Path | None,
+        total_deadline: float,
+    ) -> RecordingMCPClient:
+        del total_deadline
+        launched.append((role, cwd))
+        return client
+
+    with _mock_lmstudio(
+        [
+            (200, _completion(tool_calls=[_tool_call("query_document", {})])),
+            (200, _completion(_verdict_json(packet))),
+        ]
+    ) as (endpoint, server):
+        verdict = LMStudioBackend(factory).execute(
+            packet,
+            role_prompt="ROLE",
+            spec=BackendSpec(
+                backend="lmstudio_api",
+                model="test-model",
+                endpoint=endpoint,
+            ),
+            mcp_config=None,
+            cwd=tmp_path,
+        )
+
+    assert verdict.role == "qa"
+    assert launched == [("qa", tmp_path)]
+    assert client.entered is True
+    assert client.closed is True
+    assert client.calls == [("query_document", {})]
+    assert len(server.requests) == 2
+    assert server.requests[0]["tools"][0]["function"]["name"] == "query_document"
+    assert server.requests[0].get("response_format") is None
+    assert server.requests[1]["messages"][-1]["role"] == "tool"
+    assert "revision is valid" in server.requests[1]["messages"][-1]["content"]
+
+
+def test_lmstudio_zero_mcp_role_spawns_nothing_and_sends_no_tools(
+    tmp_path: Path,
+) -> None:
+    packet = _packet("orchestrator")
+
+    def forbidden_factory(*_args: object, **_kwargs: object) -> RecordingMCPClient:
+        raise AssertionError("zero-MCP role spawned MCP")
+
+    with _mock_lmstudio(
+        [(200, _completion(_verdict_json(packet)))]
+    ) as (endpoint, server):
+        verdict = LMStudioBackend(forbidden_factory).execute(
+            packet,
+            role_prompt="ROLE",
+            spec=BackendSpec(
+                backend="lmstudio_api",
+                model="test-model",
+                endpoint=endpoint,
+            ),
+            mcp_config=None,
+            cwd=tmp_path,
+        )
+
+    assert verdict.role == "orchestrator"
+    assert len(server.requests) == 1
+    assert "tools" not in server.requests[0]
+    assert server.requests[0]["response_format"]["json_schema"]["name"] == (
+        "WorkerVerdict"
+    )
+
+
+def test_lmstudio_loop_preserves_role_write_forbidden_and_tears_down(
+    tmp_path: Path,
+) -> None:
+    packet = _packet("qa")
+    client = RecordingMCPClient(
+        tools=[
+            {
+                "name": "create_box",
+                "inputSchema": {"type": "object", "properties": {}},
+            }
+        ],
+        call_results=[
+            {
+                "isError": True,
+                "content": [
+                    {
+                        "type": "text",
+                        "text": '{"error_code":"ROLE_WRITE_FORBIDDEN","role":"qa"}',
+                    }
+                ],
+            }
+        ],
+    )
+    with _mock_lmstudio(
+        [
+            (
+                200,
+                _completion(
+                    tool_calls=[_tool_call("create_box", {"length": 10})]
+                ),
+            ),
+            (200, _completion(_verdict_json(packet, "BLOCKED"))),
+        ]
+    ) as (endpoint, server):
+        verdict = LMStudioBackend(lambda *_args, **_kwargs: client).execute(
+            packet,
+            role_prompt="ROLE",
+            spec=BackendSpec(
+                backend="lmstudio_api",
+                model="test-model",
+                endpoint=endpoint,
+            ),
+            mcp_config=None,
+            cwd=tmp_path,
+        )
+
+    assert verdict.status == "BLOCKED"
+    assert client.closed is True
+    tool_message = server.requests[1]["messages"][-1]
+    assert "ROLE_WRITE_FORBIDDEN" in tool_message["content"]
+
+
+def test_lmstudio_max_tool_turns_guard_stops_and_closes(
+    tmp_path: Path,
+) -> None:
+    packet = _packet("qa")
+    client = RecordingMCPClient()
+    tool_response = (200, _completion(tool_calls=[_tool_call("query_document", {})]))
+    with _mock_lmstudio([tool_response, tool_response, tool_response]) as (
+        endpoint,
+        server,
+    ), pytest.raises(BackendError) as exc_info:
+        LMStudioBackend(lambda *_args, **_kwargs: client).execute(
+            packet,
+            role_prompt="ROLE",
+            spec=BackendSpec(
+                backend="lmstudio_api",
+                model="test-model",
+                endpoint=endpoint,
+                max_tool_turns=2,
+            ),
+            mcp_config=None,
+            cwd=tmp_path,
+        )
+
+    assert exc_info.value.details["error_code"] == (
+        "LMSTUDIO_MAX_TOOL_TURNS_EXCEEDED"
+    )
+    assert len(server.requests) == 3
+    assert len(client.calls) == 2
+    assert client.closed is True
+
+
+def test_lmstudio_repeated_error_loop_breaker_closes_client(
+    tmp_path: Path,
+) -> None:
+    packet = _packet("qa")
+    failure = {
+        "isError": True,
+        "content": [
+            {"type": "text", "text": '{"error_code":"RECOMPUTE_FAILED"}'}
+        ],
+    }
+    client = RecordingMCPClient(
+        call_results=[failure, failure, failure],
+    )
+    response = (
+        200,
+        _completion(tool_calls=[_tool_call("query_document", {"detail": True})]),
+    )
+    with _mock_lmstudio([response, response, response]) as (
+        endpoint,
+        server,
+    ), pytest.raises(BackendError) as exc_info:
+        LMStudioBackend(lambda *_args, **_kwargs: client).execute(
+            packet,
+            role_prompt="ROLE",
+            spec=BackendSpec(
+                backend="lmstudio_api",
+                model="test-model",
+                endpoint=endpoint,
+                max_tool_turns=16,
+            ),
+            mcp_config=None,
+            cwd=tmp_path,
+        )
+
+    assert exc_info.value.details["error_code"] == "LMSTUDIO_REPEATED_TOOL_ERROR"
+    assert len(server.requests) == 3
+    assert len(client.calls) == 3
+    assert client.closed is True
+
+
+def test_lmstudio_tool_calling_unsupported_has_structured_error(
+    tmp_path: Path,
+) -> None:
+    packet = _packet("qa")
+    client = RecordingMCPClient()
+    with _mock_lmstudio(
+        [(400, {"error": "tool calling is unsupported by this model"})]
+    ) as (endpoint, _server), pytest.raises(BackendError) as exc_info:
+        LMStudioBackend(lambda *_args, **_kwargs: client).execute(
+            packet,
+            role_prompt="ROLE",
+            spec=BackendSpec(
+                backend="lmstudio_api",
+                model="test-model",
+                endpoint=endpoint,
+            ),
+            mcp_config=None,
+            cwd=tmp_path,
+        )
+
+    assert exc_info.value.details["error_code"] == (
+        "LMSTUDIO_TOOL_CALLING_UNSUPPORTED"
+    )
+    assert client.closed is True
+
+
+def test_lmstudio_unreachable_has_structured_error(tmp_path: Path) -> None:
+    packet = _packet("orchestrator")
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    with pytest.raises(BackendError) as exc_info:
+        LMStudioBackend().execute(
+            packet,
+            role_prompt="ROLE",
+            spec=BackendSpec(
+                backend="lmstudio_api",
+                model="test-model",
+                endpoint=f"http://127.0.0.1:{port}/v1",
+                timeout_seconds=0.2,
+            ),
+            mcp_config=None,
+            cwd=tmp_path,
+        )
+
+    assert exc_info.value.details["error_code"] == "LMSTUDIO_UNREACHABLE"
+
+
+def test_lmstudio_no_loaded_model_has_structured_error(tmp_path: Path) -> None:
+    packet = _packet("orchestrator")
+    with _mock_lmstudio([]) as (endpoint, server):
+        server.models = []
+        with pytest.raises(BackendError) as exc_info:
+            LMStudioBackend().execute(
+                packet,
+                role_prompt="ROLE",
+                spec=BackendSpec(
+                    backend="lmstudio_api",
+                    model=None,
+                    endpoint=endpoint,
+                ),
+                mcp_config=None,
+                cwd=tmp_path,
+            )
+
+    assert exc_info.value.details["error_code"] == "LMSTUDIO_NO_MODEL_LOADED"
+
+
+def test_lmstudio_rejects_non_loopback_endpoint(tmp_path: Path) -> None:
+    with pytest.raises(BackendError) as exc_info:
+        LMStudioBackend().execute(
+            _packet("orchestrator"),
+            role_prompt="ROLE",
+            spec=BackendSpec(
+                backend="lmstudio_api",
+                endpoint="http://192.168.1.20:1234/v1",
+            ),
+            mcp_config=None,
+            cwd=tmp_path,
+        )
+
+    assert exc_info.value.details["error_code"] == (
+        "LMSTUDIO_NON_LOOPBACK_ENDPOINT"
+    )
+
+
+def test_stdio_mcp_client_handshake_and_teardown_with_real_responder(
+    tmp_path: Path,
+) -> None:
+    script = tmp_path / "fake_mcp.py"
+    script.write_text(
+        "\n".join(
+            [
+                "import json, sys, time",
+                "for line in sys.stdin:",
+                "    request = json.loads(line)",
+                "    method = request.get('method')",
+                "    if 'id' not in request:",
+                "        continue",
+                "    if method == 'initialize':",
+                "        result = {'protocolVersion':'2025-06-18','capabilities':{'tools':{}}}",
+                "    elif method == 'tools/list':",
+                "        if len(sys.argv) > 1 and sys.argv[1] == 'hang':",
+                "            time.sleep(5)",
+                "        result = {'tools':[]}",
+                "    elif method == 'tools/call':",
+                "        result = {'isError':False,'content':[]}",
+                "    else:",
+                "        result = {}",
+                "    payload = {'jsonrpc':'2.0','id':request['id'],",
+                "               'result':result}",
+                "    print(json.dumps(payload), flush=True)",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    client = MCPStdioClient(
+        "qa",
+        cwd=tmp_path,
+        command=[sys.executable, "-u", str(script)],
+    )
+    with client:
+        assert client.list_tools() == []
+        assert client.call_tool("query_document", {}) == {
+            "isError": False,
+            "content": [],
+        }
+    assert client.process is not None
+    assert client.process.poll() is not None
+
+    hanging = MCPStdioClient(
+        "qa",
+        cwd=tmp_path,
+        command=[sys.executable, "-u", str(script), "hang"],
+    )
+    with hanging, pytest.raises(MCPStdioError) as exc_info:
+        hanging.list_tools(timeout=0.05)
+    assert exc_info.value.error_code == "MCP_TIMEOUT"
+    assert hanging.process is not None
+    assert hanging.process.poll() is not None
+
+
+def test_mcp_command_resolution_is_cwd_independent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "walter_swarm.mcp_stdio.shutil.which",
+        lambda command: "/opt/walter/bin/walter" if command == "walter" else None,
+    )
+    assert resolve_walter_mcp_command("qa") == [
+        "/opt/walter/bin/walter",
+        "mcp",
+        "--role",
+        "qa",
+    ]
+
+
+def test_swarm_config_max_tool_turns_is_backwards_compatible(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "swarm_config.json"
+    path.write_text(
+        json.dumps(
+            {
+                "default": {
+                    "backend": "lmstudio_api",
+                    "model": "test-model",
+                    "timeout_seconds": 60,
+                    "command": [],
+                    "endpoint": "http://127.0.0.1:1234/v1",
+                    "extra_args": [],
+                },
+                "roles": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    path.chmod(0o600)
+    monkeypatch.setattr("walter_swarm.config.trusted_config_path", lambda: path)
+
+    loaded = SwarmConfig.load()
+
+    assert loaded.default.max_tool_turns == 16
+
+
 @pytest.mark.parametrize(
     ("http_available", "expected_http", "status_text", "expected_running"),
     [
@@ -583,6 +1689,16 @@ def test_lmstudio_doctor_reports_cli_and_http_reachability(
             def __exit__(self, *_args: object) -> None:
                 return None
 
+            def read(self) -> bytes:
+                return json.dumps(
+                    {
+                        "data": [
+                            {"id": "model-a"},
+                            {"id": "model-b"},
+                        ]
+                    }
+                ).encode("utf-8")
+
         monkeypatch.setattr(
             "walter_swarm.runner.urllib.request.urlopen",
             lambda _url, timeout: Response(),
@@ -599,14 +1715,27 @@ def test_lmstudio_doctor_reports_cli_and_http_reachability(
     report = doctor(config)["backends"]["lmstudio_api"]
 
     assert report["models_url"] == "http://127.0.0.1:1234/v1/models"
+    assert report["lmstudio_api_mode"] == (
+        "stdio MCP tool-call loop over loopback HTTP API"
+    )
+    assert report["reachable"] is expected_http
+    assert report["loaded_models"] == (2 if expected_http else 0)
+    assert report["lms_available"] is True
     assert report["http_reachable"] is expected_http
     assert report["server_status"]["available"] is True
     assert report["server_status"]["running"] is expected_running
-    assert report["execution_mode"] == "text-only HTTP verdict"
-    assert report["stdio_mcp_tool_loop"] is False
+    assert report["execution_mode"] == (
+        "stdio MCP tool-call loop over loopback HTTP API"
+    )
+    assert report["stdio_mcp_tool_loop"] is True
     assert report["terminal_chat_command"] == "lms chat [model_key]"
     assert report["server_start_command"] == (
         "lms server start --bind 127.0.0.1 --port 1234"
+    )
+    assert report["hint"] == (
+        None
+        if expected_http
+        else "lms server start --bind 127.0.0.1 --port 1234"
     )
 
 
@@ -749,9 +1878,12 @@ def test_status_without_swarm_state_is_structured(
     payload = json.loads(capsys.readouterr().out)
 
     assert payload["ok"] is True
-    assert payload["project_detected"] is create_project_memory
+    assert payload["project_detected"] is True
+    assert payload["project_root"] == str(tmp_path.resolve())
     assert payload["swarm_initialized"] is False
-    assert payload["detected_fcstd_files"] == []
+    assert payload["project_document_count"] == 0
+    assert payload["project_documents"] == []
+    assert payload["target_documents"] == []
     assert isinstance(payload["hint"], str)
 
 
@@ -770,7 +1902,8 @@ def test_swarm_context_search_stops_at_home_boundary(
     context = resolve_swarm_context(project)
 
     assert context.swarm_initialized is False
-    assert context.project_root is None
+    assert context.project_root == project.resolve()
+    assert context.project_documents == ()
 
 
 def test_init_auto_selects_single_fcstd_and_persists_document_path(
@@ -792,25 +1925,40 @@ def test_init_auto_selects_single_fcstd_and_persists_document_path(
     )["document_path"] == str(document.resolve())
 
 
-def test_init_rejects_ambiguous_fcstd_files(
+def test_init_accepts_multi_file_project_and_reports_nested_status(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    documents = [tmp_path / "b.FCStd", tmp_path / "a.FCStd"]
+    documents = [
+        tmp_path / "00_master" / "master.FCStd",
+        tmp_path / "01_parts" / "nested" / "part.FCStd",
+    ]
     for document in documents:
+        document.parent.mkdir(parents=True, exist_ok=True)
         document.write_bytes(b"fixture")
     monkeypatch.chdir(tmp_path)
 
-    assert swarm_cli_main(["init"]) == 1
+    assert swarm_cli_main(["init", "--goal", "Review the project assembly"]) == 0
     payload = json.loads(capsys.readouterr().out)
 
-    assert payload["ok"] is False
-    assert payload["error"]["code"] == "SWARM_AMBIGUOUS_DOCUMENT"
-    assert payload["error"]["details"]["candidates"] == [
-        str(tmp_path / "a.FCStd"),
-        str(tmp_path / "b.FCStd"),
+    assert payload["ok"] is True
+    assert payload["state"]["goal"] == "Review the project assembly"
+    assert payload["state"]["project_documents"] == [
+        "00_master/master.FCStd",
+        "01_parts/nested/part.FCStd",
     ]
+    assert payload["state"]["target_documents"] == []
+    assert "document_path" not in payload["state"]
+
+    for cwd in (tmp_path, documents[1].parent):
+        monkeypatch.chdir(cwd)
+        assert swarm_cli_main(["status"]) == 0
+        status = json.loads(capsys.readouterr().out)["state"]
+        assert status["project_root"] == str(tmp_path.resolve())
+        assert status["swarm_initialized"] is True
+        assert status["project_documents"] == payload["state"]["project_documents"]
+        assert status["target_documents"] == []
 
 
 def test_explicit_document_path_overrides_cwd_discovery(
@@ -837,6 +1985,161 @@ def test_explicit_document_path_overrides_cwd_discovery(
 
     assert payload["state"]["project_root"] == str(explicit_project.resolve())
     assert payload["state"]["document_path"] == str(explicit_document.resolve())
+    assert payload["state"]["target_documents"] == ["explicit.FCStd"]
+
+
+def test_discover_project_documents_is_recursive_sorted_and_ignored(
+    tmp_path: Path,
+) -> None:
+    included = [
+        tmp_path / "00_master" / "master.FCStd",
+        tmp_path / "01_parts" / "final" / "part.FCStd",
+    ]
+    ignored = [
+        tmp_path / ".git" / "secret.FCStd",
+        tmp_path / ".hidden" / "secret.FCStd",
+        tmp_path / "walter_docs" / "state.FCStd",
+        tmp_path / "01_parts" / "part.FCStd1",
+        tmp_path / "01_parts" / "notes.txt",
+    ]
+    for path in included + ignored:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fixture")
+
+    assert discover_project_documents(tmp_path) == (
+        "00_master/master.FCStd",
+        "01_parts/final/part.FCStd",
+    )
+
+
+def test_multi_file_step_resumes_from_root_and_nested_folder(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    first = tmp_path / "00_master" / "master.FCStd"
+    second = tmp_path / "01_parts" / "final" / "part.FCStd"
+    for document in (first, second):
+        document.parent.mkdir(parents=True, exist_ok=True)
+        document.write_bytes(b"fixture")
+    packets = [
+        {
+            "role": "qa",
+            "process_profile": None,
+            "constraints_ledger": ["verify one solid"],
+            "expected_state": "revision:1",
+            "task": "Verify master model",
+        },
+        {
+            "role": "designer",
+            "process_profile": None,
+            "constraints_ledger": ["preserve interfaces"],
+            "expected_state": "revision:2",
+            "task": "Review part interfaces",
+        },
+    ]
+    monkeypatch.setattr(
+        "walter_swarm.runner.SwarmConfig.load",
+        lambda: SwarmConfig(default=BackendSpec("mock"), roles={}),
+    )
+    monkeypatch.chdir(tmp_path)
+    assert swarm_cli_main(
+        ["init", "--packet", json.dumps(packets)]
+    ) == 0
+    capsys.readouterr()
+
+    monkeypatch.chdir(tmp_path)
+    assert swarm_cli_main(["step"]) == 0
+    root_step = json.loads(capsys.readouterr().out)
+    assert root_step["state"]["status"] == "READY"
+    assert root_step["state"]["pending_packet"]["project_documents"] == [
+        "00_master/master.FCStd",
+        "01_parts/final/part.FCStd",
+    ]
+
+    monkeypatch.chdir(second.parent)
+    assert swarm_cli_main(["step"]) == 0
+    nested_step = json.loads(capsys.readouterr().out)
+    assert nested_step["state"]["status"] == "DONE"
+    assert nested_step["state"]["target_documents"] == []
+
+
+def test_documents_flag_scopes_multi_file_packet_to_sorted_targets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    documents = [
+        tmp_path / "00_master" / "master.FCStd",
+        tmp_path / "01_parts" / "part.FCStd",
+    ]
+    for document in documents:
+        document.parent.mkdir(parents=True, exist_ok=True)
+        document.write_bytes(b"fixture")
+    packet = {
+        "role": "qa",
+        "process_profile": None,
+        "constraints_ledger": [],
+        "expected_state": "revision:1",
+        "task": "Verify selected documents",
+    }
+    monkeypatch.chdir(tmp_path)
+
+    assert swarm_cli_main(
+        [
+            "init",
+            "--documents",
+            "01_parts/part.FCStd",
+            "00_master/master.FCStd",
+            "--packet",
+            json.dumps(packet),
+        ]
+    ) == 0
+    state = json.loads(capsys.readouterr().out)["state"]
+
+    assert state["target_documents"] == [
+        "00_master/master.FCStd",
+        "01_parts/part.FCStd",
+    ]
+    assert "document_path" not in state
+    assert state["pending_packet"]["target_documents"] == state["target_documents"]
+    assert state["pending_packet"]["project_documents"] == [
+        "00_master/master.FCStd",
+        "01_parts/part.FCStd",
+    ]
+
+
+def test_legacy_single_file_state_and_document_path_are_compatible(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    document = tmp_path / "01_parts" / "legacy.FCStd"
+    document.parent.mkdir()
+    document.write_bytes(b"fixture")
+    legacy_store = AtomicStateStore(document)
+    legacy = legacy_store.default_state()
+    for key in ("project_root", "target_documents", "project_documents"):
+        legacy.pop(key, None)
+    legacy["document_path"] = str(document.resolve())
+    legacy_store.path.parent.mkdir(parents=True, exist_ok=True)
+    legacy_store.path.write_text(json.dumps(legacy), encoding="utf-8")
+    monkeypatch.chdir(document.parent)
+
+    assert swarm_cli_main(["status"]) == 0
+    status = json.loads(capsys.readouterr().out)["state"]
+
+    assert status["project_root"] == str(tmp_path.resolve())
+    assert status["document_path"] == str(document.resolve())
+    assert status["target_documents"] == ["01_parts/legacy.FCStd"]
+    assert status["project_documents"] == ["01_parts/legacy.FCStd"]
+
+    assert swarm_cli_main(
+        ["status", "--document-path", str(document.resolve())]
+    ) == 0
+    explicit = json.loads(capsys.readouterr().out)["state"]
+    assert explicit["target_documents"] == ["01_parts/legacy.FCStd"]
+    assert explicit["document_path"] == str(document.resolve())
 
 
 def test_entrypoint_is_installed() -> None:

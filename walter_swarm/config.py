@@ -37,6 +37,7 @@ class BackendSpec:
     command: tuple[str, ...] = ()
     endpoint: str = "http://127.0.0.1:1234/v1"
     extra_args: tuple[str, ...] = ()
+    max_tool_turns: int = 16
 
 
 DEFAULT_CONFIG: dict[str, Any] = {
@@ -44,6 +45,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "backend": "mock",
         "model": None,
         "timeout_seconds": 300,
+        "max_tool_turns": 16,
         "command": [],
         "endpoint": "http://127.0.0.1:1234/v1",
         "extra_args": [],
@@ -81,6 +83,7 @@ def _parse_spec(value: Any, name: str) -> BackendSpec:
         "backend",
         "model",
         "timeout_seconds",
+        "max_tool_turns",
         "command",
         "endpoint",
         "extra_args",
@@ -97,6 +100,13 @@ def _parse_spec(value: Any, name: str) -> BackendSpec:
     timeout = value.get("timeout_seconds", 300)
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
         raise ConfigError(f"{name}.timeout_seconds must be positive")
+    max_tool_turns = value.get("max_tool_turns", 16)
+    if (
+        not isinstance(max_tool_turns, int)
+        or isinstance(max_tool_turns, bool)
+        or max_tool_turns <= 0
+    ):
+        raise ConfigError(f"{name}.max_tool_turns must be a positive integer")
     endpoint = value.get("endpoint", "http://127.0.0.1:1234/v1")
     if not isinstance(endpoint, str):
         raise ConfigError(f"{name}.endpoint must be an HTTP(S) URL")
@@ -120,6 +130,7 @@ def _parse_spec(value: Any, name: str) -> BackendSpec:
         backend=backend,
         model=model,
         timeout_seconds=float(timeout),
+        max_tool_turns=max_tool_turns,
         command=arrays["command"],
         endpoint=endpoint.rstrip("/"),
         extra_args=arrays["extra_args"],
@@ -218,6 +229,7 @@ def write_trusted_config(
             "backend": default.backend,
             "model": default.model,
             "timeout_seconds": default.timeout_seconds,
+            "max_tool_turns": default.max_tool_turns,
             "command": list(default.command),
             "endpoint": default.endpoint,
             "extra_args": list(default.extra_args),
@@ -227,6 +239,7 @@ def write_trusted_config(
                 "backend": spec.backend,
                 "model": spec.model,
                 "timeout_seconds": spec.timeout_seconds,
+                "max_tool_turns": spec.max_tool_turns,
                 "command": list(spec.command),
                 "endpoint": spec.endpoint,
                 "extra_args": list(spec.extra_args),

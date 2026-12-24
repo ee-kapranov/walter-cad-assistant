@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 import stat
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -375,13 +374,13 @@ def test_claude_uses_fresh_strict_structured_invocation(
     item = packet()
     output = json.dumps(verdict(item).to_dict())
 
-    def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def fake_run(command: list[str], **kwargs: object) -> str:
         captured["command"] = command
-        captured["input"] = kwargs.get("input")
-        return subprocess.CompletedProcess(command, 0, output, "")
+        captured["input"] = kwargs.get("prompt")
+        return output
 
     monkeypatch.setattr("walter_swarm.backends.shutil.which", lambda name: f"/bin/{name}")
-    monkeypatch.setattr("walter_swarm.backends.subprocess.run", fake_run)
+    monkeypatch.setattr("walter_swarm.backends._run_command", fake_run)
     mcp_config = tmp_path / "mcp.json"
     mcp_config.write_text("{}", encoding="utf-8")
     returned = ClaudeBackend().execute(
@@ -491,4 +490,7 @@ def test_runner_e2e_init_then_step_with_mock_config(tmp_path: Path) -> None:
     assert result["state"]["status"] == "DONE"
     assert result["state"]["last_verdict"]["role"] == "qa"
     assert not runner.lease_path.exists()
-    assert result["state"]["history"][0]["packet"] == initial.to_dict()
+    expected_packet = initial.to_dict()
+    expected_packet["project_documents"] = ["00_master/part.FCStd"]
+    expected_packet["target_documents"] = ["00_master/part.FCStd"]
+    assert result["state"]["history"][0]["packet"] == expected_packet
