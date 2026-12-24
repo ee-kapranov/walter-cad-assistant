@@ -360,8 +360,8 @@ def _remaining(deadline: float) -> float:
     return remaining
 
 
-def _request_timeout(deadline: float, connect_timeout: float) -> float:
-    return min(connect_timeout, _remaining(deadline))
+def _request_timeout(deadline: float) -> float:
+    return _remaining(deadline)
 
 
 class _ResponseDeadline:
@@ -422,7 +422,7 @@ def _lmstudio_request(
     try:
         with urllib.request.urlopen(
             request,
-            timeout=_request_timeout(request_deadline, connect_timeout),
+            timeout=_request_timeout(request_deadline),
         ) as response:
             watchdog = _ResponseDeadline(response, request_deadline)
             watchdog.start()
