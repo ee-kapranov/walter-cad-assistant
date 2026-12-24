@@ -305,7 +305,7 @@ def test_swarm_setup_repairs_existing_empty_agy_command(
                 "default": {
                     "backend": "agy_cli",
                     "model": None,
-                    "timeout_seconds": 300,
+                    "timeout_seconds": 20,
                     "command": [],
                     "endpoint": "http://127.0.0.1:1234/v1",
                     "extra_args": [],

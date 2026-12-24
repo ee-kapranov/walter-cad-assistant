@@ -33,7 +33,7 @@ BACKENDS = frozenset(
 class BackendSpec:
     backend: str = "mock"
     model: str | None = None
-    timeout_seconds: float = 300.0
+    timeout_seconds: float = 20.0
     command: tuple[str, ...] = ()
     endpoint: str = "http://127.0.0.1:1234/v1"
     extra_args: tuple[str, ...] = ()
@@ -44,7 +44,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "default": {
         "backend": "mock",
         "model": None,
-        "timeout_seconds": 300,
+        "timeout_seconds": 20,
         "max_tool_turns": 16,
         "command": [],
         "endpoint": "http://127.0.0.1:1234/v1",
@@ -97,7 +97,7 @@ def _parse_spec(value: Any, name: str) -> BackendSpec:
     model = value.get("model")
     if model is not None and not isinstance(model, str):
         raise ConfigError(f"{name}.model must be a string or null")
-    timeout = value.get("timeout_seconds", 300)
+    timeout = value.get("timeout_seconds", 20)
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
         raise ConfigError(f"{name}.timeout_seconds must be positive")
     max_tool_turns = value.get("max_tool_turns", 16)

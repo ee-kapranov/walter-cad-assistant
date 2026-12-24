@@ -37,6 +37,7 @@ from walter_swarm.chat import (
     ChatDiagnostics,
     LiveStatus,
     LMStudioChatREPL,
+    DEFAULT_TURN_TIMEOUT_SECONDS,
     _run_external_chat,
     build_copilot_chat_command,
     main as chat_main,
@@ -699,6 +700,8 @@ def test_lmstudio_chat_timeout_uses_config_unless_overridden(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    assert DEFAULT_TURN_TIMEOUT_SECONDS == 20
+    assert BackendSpec().timeout_seconds == 20
     configured = BackendSpec(backend="lmstudio_api", timeout_seconds=45)
     observed: list[float] = []
 
