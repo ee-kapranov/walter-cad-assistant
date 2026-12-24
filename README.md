@@ -124,11 +124,11 @@ It is opened automatically on FreeCAD startup so W.A.L.T.E.R. controls stay visi
 The workbench currently detects `copilot`, `agy`, `claude`, `gemini` and `codex`. Advanced command and port overrides are available in **W.A.L.T.E.R. → AI Connection Settings...**.
 
 ```text
-walter-mcp launches over stdio
+walter mcp launches over stdio
 WALTER_BRIDGE_PORT may override the default 43871 port
 ```
 
-Do not run `walter-mcp` separately during normal use; the AI client launches it.
+Do not run `walter mcp` separately during normal use; the AI client launches it.
 
 </details>
 
@@ -139,7 +139,7 @@ LM Studio 0.4+ can launch W.A.L.T.E.R. entirely on-device. Use the
 to register `uvx walter-mcp --toolsets local`, or configure it from the terminal:
 
 ```bash
-walter-mcp configure lmstudio
+walter mcp configure lmstudio
 ```
 
 For the best tool-calling reliability, choose a model with **Native Tool Use**
@@ -148,6 +148,20 @@ support and at least a 16K–32K context window. If LM Studio's `lms` CLI is on
 
 See the [installation and connection guide](docs/user-guide/01-install-and-connect.md) for details.
 
+### Refresh an existing installation
+
+After updating this checkout, refresh the editable MCP tool, skill mirror,
+FreeCAD addon links and detected AI CLI registrations in one deterministic step:
+
+```bash
+walter update
+```
+
+To verify the installed assets without changing them:
+
+```bash
+walter update --check
+```
 ## 4. Engineering Workflow
 
 The normal workflow keeps FreeCAD, the AI client and the engineer in one live loop:

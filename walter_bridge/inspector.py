@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import unicodedata
@@ -70,6 +71,118 @@ def compact_value(value: Any) -> Any:
     return sanitize_model_string(value)
 
 
+def expression_value(obj: Any, property_name: str) -> str | None:
+    """Read one expression across FreeCAD 1.x and 26.x property APIs."""
+    for item in getattr(obj, "ExpressionEngine", []):
+        if (
+            isinstance(item, (list, tuple))
+            and len(item) >= 2
+            and str(item[0]) == property_name
+        ):
+            return str(item[1]) or None
+    get_expression = getattr(obj, "getExpression", None)
+    if callable(get_expression):
+        expression = get_expression(property_name)
+        return str(expression) if expression else None
+    return None
+
+
+def mesh_metrics(obj: Any) -> dict[str, Any] | None:
+    """Return bounded, JSON-safe metrics for a native Mesh::Feature."""
+    if getattr(obj, "TypeId", "") != "Mesh::Feature":
+        return None
+    mesh = getattr(obj, "Mesh", None)
+    if mesh is None:
+        raise WalterRpcError(
+            "MESH_FAILED",
+            f"Mesh object {obj.Name!r} has no mesh payload",
+            data={"object_name": obj.Name},
+        )
+    try:
+        box = mesh.BoundBox
+        topology_points, topology_facets = mesh.Topology
+        points = sorted(
+            tuple(round(float(component), 9) for component in point)
+            for point in topology_points
+        )
+        point_coordinates = [
+            tuple(round(float(component), 9) for component in point)
+            for point in topology_points
+        ]
+        canonical_facets = sorted(
+            tuple(sorted(point_coordinates[int(index)] for index in facet))
+            for facet in topology_facets
+        )
+        placement = getattr(obj, "getGlobalPlacement", None)
+        world_placement = placement() if callable(placement) else obj.Placement
+        rotation = world_placement.Rotation
+        axis = rotation.Axis
+        hash_payload = {
+            "points": points,
+            "facets": canonical_facets,
+            "placement": {
+                "base": [
+                    round(float(world_placement.Base.x), 9),
+                    round(float(world_placement.Base.y), 9),
+                    round(float(world_placement.Base.z), 9),
+                ],
+                "axis": [
+                    round(float(axis.x), 9),
+                    round(float(axis.y), 9),
+                    round(float(axis.z), 9),
+                ],
+                "angle_degrees": round(math.degrees(float(rotation.Angle)), 9),
+            },
+        }
+        digest = hashlib.sha256(
+            json.dumps(
+                hash_payload,
+                allow_nan=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        placement_payload = {
+            "base": [
+                float(world_placement.Base.x),
+                float(world_placement.Base.y),
+                float(world_placement.Base.z),
+            ],
+            "axis": [float(axis.x), float(axis.y), float(axis.z)],
+            "angle_degrees": math.degrees(float(rotation.Angle)),
+        }
+        return {
+            "object_type": "Mesh::Feature",
+            "facet_count": int(mesh.CountFacets),
+            "point_count": int(mesh.CountPoints),
+            "is_solid": bool(mesh.isSolid()),
+            "is_manifold": not bool(mesh.hasNonManifolds()),
+            "has_non_uniform_orientation": bool(
+                mesh.hasNonUniformOrientedFacets()
+            ),
+            "volume_mm3": float(mesh.Volume),
+            "area_mm2": float(mesh.Area),
+            "bounding_box_mm": {
+                "x_min": float(box.XMin),
+                "y_min": float(box.YMin),
+                "z_min": float(box.ZMin),
+                "x_max": float(box.XMax),
+                "y_max": float(box.YMax),
+                "z_max": float(box.ZMax),
+            },
+            "placement": placement_payload,
+            "mesh_sha256": digest,
+        }
+    except WalterRpcError:
+        raise
+    except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+        raise WalterRpcError(
+            "MESH_FAILED",
+            f"Mesh inspection failed for object {obj.Name!r}: {exc}",
+            data={"object_name": obj.Name, "object_type": obj.TypeId},
+        ) from exc
+
+
 def object_summary(obj: Any, *, include_visibility: bool = True) -> dict[str, Any]:
     """Serialize the stable identity of a FreeCAD object."""
     visibility: bool | None = None
@@ -131,7 +244,7 @@ def parameter_sets(
                 try:
                     properties[name] = {
                         "value": compact_value(getattr(obj, name)),
-                        "expression": compact_value(obj.getExpression(name) or None),
+                        "expression": compact_value(expression_value(obj, name)),
                     }
                 except (AttributeError, RuntimeError) as exc:
                     properties[name] = {
@@ -209,7 +322,7 @@ def _varset_signature(obj: Any) -> str:
         if name in _COMMON_PROPERTIES:
             continue
         try:
-            expression = obj.getExpression(name) or None
+            expression = expression_value(obj, name)
             properties[name] = {
                 "value": compact_value(getattr(obj, name)),
                 "expression": compact_value(expression),
@@ -421,6 +534,9 @@ def inspect_document(
         else:
             summary["Parents"] = relationship_names(obj, "InList", depth)
             summary["Children"] = relationship_names(obj, "OutList", depth)
+        mesh = mesh_metrics(obj)
+        if mesh is not None:
+            summary.update(mesh)
         objects.append(summary)
     bodies = [obj for obj in document.Objects if obj.TypeId == "PartDesign::Body"]
     file_path = sanitize_model_string(document.FileName or "") or None
@@ -584,6 +700,8 @@ def query_document(
             )
         if "shape" in selected_fields and "shape" in item:
             result["shape"] = item["shape"]
+        if "shape" in selected_fields and "mesh" in item:
+            result["mesh"] = item["mesh"]
         if "sketch" in selected_fields and "sketch" in item:
             result["sketch"] = item["sketch"]
         page.append(result)

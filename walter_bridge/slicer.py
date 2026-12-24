@@ -205,7 +205,7 @@ def slice_for_3d_printing(
             "OrcaSlicer was not found",
             data={
                 "install": "Install OrcaSlicer and add orca-slicer to PATH",
-                "doctor": "Run walter-mcp doctor",
+                "doctor": "Run walter mcp doctor",
             },
         )
 

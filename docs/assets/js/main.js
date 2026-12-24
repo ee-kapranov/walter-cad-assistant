@@ -1,5 +1,18 @@
 import { SITE_DATA } from "./site-data.js";
 
+const REUSABLE_TOOLS = SITE_DATA.reusable_tools.map(
+  ([id, category, description, tags, test_status, verified_freecad_version, native_objects_created, required_params]) => ({
+    id,
+    category,
+    description,
+    tags,
+    test_status,
+    verified_freecad_version,
+    native_objects_created,
+    required_params,
+  }),
+);
+
 function bindCounts() {
   const map = {
     freecad_version: SITE_DATA.project.freecad_version,
@@ -397,7 +410,7 @@ function initToolExplorer() {
     if (state.source === "mcp") {
       return ["All", ...Object.keys(SITE_DATA.mcp_categories)];
     }
-    const cats = Array.from(new Set(SITE_DATA.reusable_tools.map((t) => t.category)));
+    const cats = Array.from(new Set(REUSABLE_TOOLS.map((t) => t.category)));
     return ["All", ...cats];
   }
 
@@ -416,12 +429,12 @@ function initToolExplorer() {
       }
       if (cat === "All") {
         const total =
-          state.source === "mcp" ? SITE_DATA.mcp_tools.length : SITE_DATA.reusable_tools.length;
+          state.source === "mcp" ? SITE_DATA.mcp_tools.length : REUSABLE_TOOLS.length;
         btn.textContent = `All (${total})`;
       } else if (state.source === "mcp") {
         btn.textContent = `${cat} (${SITE_DATA.mcp_categories[cat]})`;
       } else {
-        const n = SITE_DATA.reusable_tools.filter((t) => t.category === cat).length;
+        const n = REUSABLE_TOOLS.filter((t) => t.category === cat).length;
         btn.textContent = `${cat} (${n})`;
       }
       btn.addEventListener("click", () => {
@@ -511,7 +524,7 @@ function initToolExplorer() {
         grid.appendChild(card);
       });
     } else {
-      const items = SITE_DATA.reusable_tools.filter((tool) => {
+      const items = REUSABLE_TOOLS.filter((tool) => {
         if (state.category !== "All" && tool.category !== state.category) {
           return false;
         }
@@ -526,7 +539,7 @@ function initToolExplorer() {
         );
       });
 
-      countBar.textContent = `Showing ${items.length} of ${SITE_DATA.reusable_tools.length} promoted tools from walter_tools/registry.json`;
+      countBar.textContent = `Showing ${items.length} of ${REUSABLE_TOOLS.length} promoted tools from walter_tools/registry.json`;
 
       items.forEach((tool) => {
         const card = document.createElement("article");

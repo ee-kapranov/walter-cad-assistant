@@ -105,7 +105,7 @@ def test_mcp_registration_includes_oscar_when_configured(
     oscar_bin = tmp_path / "oscar-cad-vision" / ".venv" / "bin" / "oscar-mcp"
     oscar_bin.parent.mkdir(parents=True)
     oscar_bin.write_text("#!/bin/sh\n", encoding="utf-8")
-    walter_bin = tmp_path / "workspace" / ".venv" / "bin" / "walter-mcp"
+    walter_bin = tmp_path / "workspace" / ".venv" / "bin" / "walter"
     walter_bin.parent.mkdir(parents=True)
     walter_bin.write_text("#!/bin/sh\n", encoding="utf-8")
     monkeypatch.setattr(
@@ -269,11 +269,11 @@ def test_windows_connection_setup_builds_native_command(
                 "copilot.exe",
                 "mcp",
                 "add",
+                "walter",
                 "--env",
                 "WALTER_BRIDGE_PORT=43991",
                 "--env",
                 f"WALTER_BRIDGE_TOKEN_FILE={BRIDGE_TOKEN_PATH}",
-                "walter",
                 "--",
                 str(walter_bin),
             ],
@@ -348,7 +348,7 @@ def test_mcp_registration_command_is_non_interactive(
         lambda name: f"/usr/bin/{name}" if name == cli else None,
     )
 
-    walter_bin = tmp_path / "walter-mcp"
+    walter_bin = tmp_path / "walter"
     walter_bin.write_text("#!/bin/sh\n", encoding="utf-8")
     commands = mcp_registration_commands(
         ai_cli_command=cli,
@@ -362,17 +362,28 @@ def test_mcp_registration_command_is_non_interactive(
     assert len(commands) == 1
     assert commands[0][0] == "walter"
     command = commands[0][1]
-    assert command[:7] == [
-        cli,
-        "mcp",
-        "add",
-        "--env",
-        "WALTER_BRIDGE_PORT=43991",
-        "--env",
-        f"WALTER_BRIDGE_TOKEN_FILE={BRIDGE_TOKEN_PATH}",
-    ]
     if cli == "copilot":
-        assert command[7:9] == ["walter", "--"]
+        assert command[:9] == [
+            cli,
+            "mcp",
+            "add",
+            "walter",
+            "--env",
+            "WALTER_BRIDGE_PORT=43991",
+            "--env",
+            f"WALTER_BRIDGE_TOKEN_FILE={BRIDGE_TOKEN_PATH}",
+            "--",
+        ]
+    else:
+        assert command[:7] == [
+            cli,
+            "mcp",
+            "add",
+            "--env",
+            "WALTER_BRIDGE_PORT=43991",
+            "--env",
+            f"WALTER_BRIDGE_TOKEN_FILE={BRIDGE_TOKEN_PATH}",
+        ]
     assert command[-1] == str(walter_bin)
 
 
@@ -389,7 +400,7 @@ def test_mcp_registration_commands_include_oscar_when_available(
     oscar_bin = tmp_path / "oscar-cad-vision" / ".venv" / "bin" / "oscar-mcp"
     oscar_bin.parent.mkdir(parents=True)
     oscar_bin.write_text("#!/bin/sh\n", encoding="utf-8")
-    walter_bin = tmp_path / "workspace" / ".venv" / "bin" / "walter-mcp"
+    walter_bin = tmp_path / "workspace" / ".venv" / "bin" / "walter"
     walter_bin.parent.mkdir(parents=True)
     walter_bin.write_text("#!/bin/sh\n", encoding="utf-8")
     commands = mcp_registration_commands(
@@ -417,7 +428,7 @@ def test_mcp_registration_rejects_unknown_cli(
         "walter_bridge.runtime.shutil.which",
         lambda name: f"/usr/bin/{name}" if name == "custom-agent" else None,
     )
-    walter_bin = tmp_path / "walter-mcp"
+    walter_bin = tmp_path / "walter"
     walter_bin.write_text("#!/bin/sh\n", encoding="utf-8")
 
     with pytest.raises(ValueError, match="Automatic MCP setup is not supported"):
@@ -431,7 +442,7 @@ def test_register_mcp_refreshes_duplicate_entry(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    walter_bin = tmp_path / "walter-mcp"
+    walter_bin = tmp_path / "walter"
     walter_bin.write_text("#!/bin/sh\n", encoding="utf-8")
     calls: list[list[str]] = []
     results = iter(

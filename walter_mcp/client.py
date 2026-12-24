@@ -77,9 +77,6 @@ _MUTATING_METHODS = {
     "export_gcode",
     "add_fastener",
     "add_fastener_to_holes",
-    "import_kicad_pcb",
-    "generate_pcb_mounting_features",
-    "export_kicad_board_outline",
     "export_robotics_model",
     "slice_for_3d_printing",
     "set_agent_status",
@@ -323,7 +320,7 @@ class WalterClient:
                 message = str(error.get("message") or "Walter bridge request failed")
                 if error_code == "UNAUTHORIZED_BRIDGE_CLIENT":
                     message = (
-                        f"{message}. Re-run 'walter-mcp --pair-bridge' from the "
+                        f"{message}. Re-run 'walter mcp --pair-bridge' from the "
                         "same user profile, then restart or rotate the FreeCAD "
                         "bridge pairing token."
                     )

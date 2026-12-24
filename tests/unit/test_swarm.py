@@ -18,14 +18,14 @@ from walter_bridge.server import WalterBridgeServer
 from walter_mcp.cli import main as walter_mcp_main
 from walter_mcp.client import WalterClient, WalterClientError
 from walter_mcp.toolsets import TOOLSETS
-from walter_swarm.backends import MockBackend, WorkerBackend
+from walter_swarm.backends import GeminiBackend, MockBackend, WorkerBackend
 from walter_swarm.config import BackendSpec, SwarmConfig
 from walter_swarm.contracts import TaskPacket, WorkerVerdict
 from walter_swarm.errors import CircuitBreakerError, LeaseError, StateConflictError
 from walter_swarm.lock import WorkerLease
 from walter_swarm.permissions import restrict_private
 from walter_swarm.roles import ROLE_REGISTRY
-from walter_swarm.runner import SwarmRunner
+from walter_swarm.runner import SwarmRunner, doctor
 from walter_swarm.state import AtomicStateStore, consolidate_fix_order
 
 
@@ -388,7 +388,7 @@ def test_resumable_mock_step_cleans_private_mcp_config_and_leaks_no_history(
     assert backend.directory_mode == 0o700
     assert backend.config_document == {
         "mcpServers": {
-            "walter": {"args": ["--role", "qa"], "command": "walter-mcp"}
+            "walter": {"args": ["mcp", "--role", "qa"], "command": "walter"}
         }
     }
     assert "prior chat transcript" not in backend.role_prompt
@@ -414,6 +414,194 @@ def test_mock_run_reaches_done_and_zero_mcp_role_has_no_config(tmp_path: Path) -
     writer.step(backend_override=backend)
     assert backend.mcp_config is None
     assert backend.directory_mode == 0
+
+
+def test_gemini_cli_builds_headless_isolated_command(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    item = _packet()
+    output = json.dumps(
+        {
+            "response": json.dumps(
+                WorkerVerdict(
+                    item.role,
+                    item.process_profile,
+                    "PASS",
+                    "checked",
+                    ("gemini result",),
+                    (),
+                ).to_dict()
+            )
+        }
+    )
+    captured: dict[str, Any] = {}
+
+    def fake_run(
+        command: list[str],
+        **kwargs: Any,
+    ) -> subprocess.CompletedProcess[str]:
+        captured["command"] = command
+        captured["kwargs"] = kwargs
+        return subprocess.CompletedProcess(command, 0, output, "")
+
+    monkeypatch.setattr("walter_swarm.backends.shutil.which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr("walter_swarm.backends.subprocess.run", fake_run)
+    settings = tmp_path / "settings.json"
+    settings.write_text("{}", encoding="utf-8")
+
+    verdict = GeminiBackend().execute(
+        item,
+        role_prompt="ROLE",
+        spec=BackendSpec(
+            backend="gemini_cli",
+            model="gemini-test",
+            command=("gemini",),
+        ),
+        mcp_config=settings,
+        cwd=tmp_path,
+    )
+
+    command = captured["command"]
+    assert isinstance(command, list)
+    assert command[:2] == ["gemini", "-p"]
+    assert "TASK_PACKET_JSON" in command[2]
+    assert command[3:] == [
+        "--output-format",
+        "json",
+        "--approval-mode=yolo",
+        "-m",
+        "gemini-test",
+    ]
+    kwargs = captured["kwargs"]
+    assert kwargs["input"] is None
+    assert kwargs["env"]["GEMINI_CLI_HOME"] == str(tmp_path)
+    assert verdict.role == item.role
+
+
+def test_runner_writes_private_gemini_settings_with_zero_mcp_servers(
+    tmp_path: Path,
+) -> None:
+    document = tmp_path / "part.FCStd"
+    document.write_bytes(b"fixture")
+    config = SwarmConfig(
+        default=BackendSpec(backend="gemini_cli", command=("gemini",)),
+        roles={},
+    )
+    runner = SwarmRunner(document, config=config)
+    backend = RecordingBackend()
+    runner.init(_packet("techwriter"))
+
+    runner.step(backend_override=backend)
+
+    assert backend.mcp_config is not None
+    assert backend.mcp_config.name == "settings.json"
+    assert backend.mcp_config.exists() is False
+    assert backend.config_document == {
+        "mcp": {"allowed": []},
+        "mcpServers": {},
+    }
+    assert backend.directory_mode == 0o700
+
+
+def test_runner_writes_private_gemini_settings_with_role_allowlist(
+    tmp_path: Path,
+) -> None:
+    document = tmp_path / "part.FCStd"
+    document.write_bytes(b"fixture")
+    runner = SwarmRunner(
+        document,
+        config=SwarmConfig(
+            default=BackendSpec(backend="gemini_cli", command=("gemini",)),
+            roles={},
+        ),
+    )
+    backend = RecordingBackend()
+    runner.init(_packet("qa"))
+
+    runner.step(backend_override=backend)
+
+    assert backend.config_document == {
+        "mcp": {"allowed": ["walter"]},
+        "mcpServers": {
+            "walter": {
+                "args": ["mcp", "--role", "qa"],
+                "command": "walter",
+            }
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("http_available", "expected_http", "status_text", "expected_running"),
+    [
+        (True, True, "The server is running.", True),
+        (False, False, "The server is not running.", False),
+    ],
+)
+def test_lmstudio_doctor_reports_cli_and_http_reachability(
+    monkeypatch: pytest.MonkeyPatch,
+    http_available: bool,
+    expected_http: bool,
+    status_text: str,
+    expected_running: bool,
+) -> None:
+    config = SwarmConfig(
+        default=BackendSpec(
+            backend="lmstudio_api",
+            endpoint="http://127.0.0.1:1234/v1",
+        ),
+        roles={},
+    )
+    monkeypatch.setattr(
+        "walter_swarm.runner.shutil.which",
+        lambda command: "/bin/lms" if command == "lms" else None,
+    )
+    monkeypatch.setattr(
+        "walter_swarm.runner.subprocess.run",
+        lambda command, **kwargs: subprocess.CompletedProcess(
+            command,
+            0,
+            status_text,
+            "",
+        ),
+    )
+
+    if http_available:
+        class Response:
+            status = 200
+
+            def __enter__(self) -> Response:
+                return self
+
+            def __exit__(self, *_args: object) -> None:
+                return None
+
+        monkeypatch.setattr(
+            "walter_swarm.runner.urllib.request.urlopen",
+            lambda _url, timeout: Response(),
+        )
+    else:
+        def unavailable(_url: str, timeout: float) -> None:
+            raise TimeoutError("offline")
+
+        monkeypatch.setattr(
+            "walter_swarm.runner.urllib.request.urlopen",
+            unavailable,
+        )
+
+    report = doctor(config)["backends"]["lmstudio_api"]
+
+    assert report["models_url"] == "http://127.0.0.1:1234/v1/models"
+    assert report["http_reachable"] is expected_http
+    assert report["server_status"]["available"] is True
+    assert report["server_status"]["running"] is expected_running
+    assert report["execution_mode"] == "text-only HTTP verdict"
+    assert report["stdio_mcp_tool_loop"] is False
+    assert report["terminal_chat_command"] == "lms chat [model_key]"
+    assert report["server_start_command"] == (
+        "lms server start --bind 127.0.0.1 --port 1234"
+    )
 
 
 def test_run_executes_resumable_route_and_delivers_one_fix_order(

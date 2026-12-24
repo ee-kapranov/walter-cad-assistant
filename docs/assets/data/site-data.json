@@ -8,11 +8,11 @@
     "freecad_version": "1.1.1"
   },
   "counts": {
-    "mcp_tools": 73,
-    "reusable_tools": 8,
-    "adrs": 62,
-    "unit_tests": 491,
-    "headless_tests": 55,
+    "mcp_tools": 69,
+    "reusable_tools": 10,
+    "adrs": 64,
+    "unit_tests": 537,
+    "headless_tests": 59,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
@@ -22,8 +22,7 @@
     "CAM": 6,
     "FEM": 1,
     "Audit & DFM": 2,
-    "Export & Docs": 7,
-    "Robotics & KiCad": 3,
+    "Export & Docs": 6,
     "Modeling": 16,
     "Tools & Python": 5
   },
@@ -486,60 +485,6 @@
         "density_g_mm3",
         "overwrite",
         "doc_name"
-      ]
-    },
-    {
-      "name": "import_kicad_pcb",
-      "category": "Robotics & KiCad",
-      "description": "Import a KiCad PCB outline and mounting holes into native FreeCAD.",
-      "required_params": [
-        "expected_revision"
-      ],
-      "optional_params": [
-        "input_path",
-        "object_name",
-        "hole_depth",
-        "doc_name"
-      ]
-    },
-    {
-      "name": "generate_pcb_mounting_features",
-      "category": "Robotics & KiCad",
-      "description": "Generate VarSet-compatible native PCB standoffs from imported holes.",
-      "required_params": [
-        "hole_object_names",
-        "expected_revision"
-      ],
-      "optional_params": [
-        "standoff_height",
-        "standoff_diameter",
-        "clearance",
-        "doc_name"
-      ]
-    },
-    {
-      "name": "export_kicad_board_outline",
-      "category": "Export & Docs",
-      "description": "Export a verified 1:1 FreeCAD board/edge outline to KiCad DXF.",
-      "required_params": [
-        "object_names"
-      ],
-      "optional_params": [
-        "output_path",
-        "overwrite",
-        "doc_name"
-      ]
-    },
-    {
-      "name": "run_kicad_checks",
-      "category": "Robotics & KiCad",
-      "description": "Run optional headless KiCad CLI ERC/DRC, Gerber, or BOM checks.",
-      "required_params": [],
-      "optional_params": [
-        "input_path",
-        "check",
-        "kicad_cli",
-        "timeout_seconds"
       ]
     },
     {
@@ -1294,6 +1239,45 @@
         "input_path",
         "output_path"
       ]
+    },
+    {
+      "id": "mesh_section_inspector",
+      "category": "analysis",
+      "description": "Slice a native Mesh::Feature into compact bounded section-loop and circular-hole summaries.",
+      "tags": [
+        "mesh",
+        "section",
+        "hole",
+        "inspection",
+        "native"
+      ],
+      "test_status": "passing",
+      "verified_freecad_version": "26.3.0",
+      "native_objects_created": [],
+      "required_params": [
+        "object_name",
+        "planes"
+      ]
+    },
+    {
+      "id": "mesh_to_brep_deviation",
+      "category": "analysis",
+      "description": "Measure sampled PartDesign Body Tip surface deviations against a native Mesh::Feature.",
+      "tags": [
+        "mesh",
+        "brep",
+        "deviation",
+        "inspection",
+        "native"
+      ],
+      "test_status": "passing",
+      "verified_freecad_version": "26.3.0",
+      "native_objects_created": [],
+      "required_params": [
+        "body_name",
+        "mesh_object_name",
+        "tolerance_mm"
+      ]
     }
   ],
   "adrs": [
@@ -1912,7 +1896,7 @@
       "id": "ADR-0048",
       "href": "adr/0048-bidirectional-kicad-ecad-bridge.md",
       "title": "Bidirectional KiCad MCAD and ECAD Bridge",
-      "status": "Accepted",
+      "status": "Superseded by ADR-0064",
       "date": "2026-12-12",
       "affected_modules": [
         "walter_bridge",
@@ -2114,16 +2098,44 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0063",
+      "href": "adr/0063-freecad-263-read-only-mesh-foundation.md",
+      "title": "FreeCAD 26.3 Compatibility and Read-Only Mesh Foundation",
+      "status": "Accepted",
+      "date": "2026-12-23",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_tools",
+        "tests",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0064",
+      "href": "adr/0064-remove-kicad-integration.md",
+      "title": "Remove KiCad Integration",
+      "status": "Accepted",
+      "date": "2026-12-24",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "skills",
+        "scripts",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 491,
-    "unit_test_functions": 358,
-    "unit_test_files": 31,
-    "headless_tests": 55,
-    "headless_test_files": 12,
+    "unit_tests": 537,
+    "unit_test_functions": 382,
+    "unit_test_files": 34,
+    "headless_tests": 59,
+    "headless_test_files": 14,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",
       "tests/gui/run_phase5_launch_smoke.py",

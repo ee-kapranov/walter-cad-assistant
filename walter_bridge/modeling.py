@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from math import tau
 from typing import Any
 
-from walter_bridge.inspector import compact_value, object_summary
+from walter_bridge.inspector import compact_value, expression_value, object_summary
 from walter_bridge.protocol import WalterRpcError
 
 _PROPERTY_TYPES = {
@@ -174,8 +174,10 @@ def _sketch_diagnostics(sketch: Any) -> dict[str, Any]:
     dof = int(getattr(sketch, "DoF", -1))
     if isinstance(solver_messages, dict):
         dof = int(solver_messages.get("dof", dof))
+    solver_code = int(sketch.solve())
     return {
-        "solver_ok": int(sketch.solve()) == 0,
+        "solver_ok": solver_code == 0,
+        "solver_status": "ok" if solver_code == 0 else "failed",
         "fully_constrained": bool(sketch.FullyConstrained),
         "dof": dof,
         "conflicting_constraints": [int(item) for item in sketch.ConflictingConstraints],
@@ -224,6 +226,33 @@ def _assert_sketch_fully_constrained(
 
 def _result(obj: Any, **extra: Any) -> dict[str, Any]:
     return {"object": object_summary(obj, include_visibility=False), **extra}
+
+
+def _plane_basis(obj: Any) -> dict[str, list[float]]:
+    from FreeCAD import Vector
+
+    placement_getter = getattr(obj, "getGlobalPlacement", None)
+    placement = (
+        placement_getter()
+        if callable(placement_getter)
+        else getattr(obj, "Placement", None)
+    )
+    if placement is None:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Object {obj.Name!r} has no placement for plane basis resolution",
+        )
+    rotation = placement.Rotation
+
+    def world_vector(vector: Any) -> list[float]:
+        rotated = rotation.multVec(vector)
+        return [float(rotated.x), float(rotated.y), float(rotated.z)]
+
+    return {
+        "local_x_world": world_vector(Vector(1.0, 0.0, 0.0)),
+        "local_y_world": world_vector(Vector(0.0, 1.0, 0.0)),
+        "normal_world": world_vector(Vector(0.0, 0.0, 1.0)),
+    }
 
 
 def create_body(document: Any, params: dict[str, Any]) -> dict[str, Any]:
@@ -659,7 +688,7 @@ def _resolve_support(
 
 def _property_expression(obj: Any, property_name: str) -> str | None:
     try:
-        expression = obj.getExpression(property_name)
+        expression = expression_value(obj, property_name)
     except (AttributeError, RuntimeError):
         return None
     return str(expression) if expression else None
@@ -923,6 +952,7 @@ def create_sketch(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     return _result(
         sketch,
         support=_support_result(support, support_sub_element, generated_face),
+        **_plane_basis(sketch),
     )
 
 
@@ -1082,9 +1112,9 @@ def add_sketch_geometry_and_constraints(
     constraints = params.get("constraints", [])
     if not isinstance(constraints, list):
         raise WalterRpcError("INVALID_REQUEST", "constraints must be an array")
-    geometry_indices = _add_geometry(sketch, geometry)
-    constraint_indices: list[int] = []
     try:
+        geometry_indices = _add_geometry(sketch, geometry)
+        constraint_indices: list[int] = []
         from Sketcher import Constraint
 
         for index, item in enumerate(constraints):
@@ -1108,14 +1138,43 @@ def add_sketch_geometry_and_constraints(
                         "INVALID_REQUEST", f"constraints[{index}].expression must be non-empty"
                     )
                 sketch.setExpression(f"Constraints[{constraint_index}]", expression.strip())
-    except KeyError as exc:
+        diagnostics = _sketch_diagnostics(sketch)
+        _assert_sketch_fully_constrained(document, sketch, diagnostics)
+    except BaseException as exc:
+        try:
+            diagnostics = _sketch_diagnostics(sketch)
+        except Exception as diagnostic_exc:
+            diagnostics = {
+                "solver_ok": False,
+                "solver_status": "failed",
+                "fully_constrained": False,
+                "dof": -1,
+                "conflicting_constraints": [],
+                "redundant_constraints": [],
+                "partially_redundant_constraints": [],
+                "diagnostic_error": str(diagnostic_exc),
+            }
+        message = str(exc)
+        if isinstance(exc, KeyError):
+            message = f"Constraint is missing required field {exc.args[0]!r}"
+        error_code = exc.error_code if isinstance(exc, WalterRpcError) else "INVALID_REQUEST"
+        error_data = dict(exc.data) if isinstance(exc, WalterRpcError) else {}
+        error_data.update(
+            {
+                "sketch_diagnostics": diagnostics,
+                "freecad_error_message": message,
+                "constraint_count": len(constraints),
+            }
+        )
         raise WalterRpcError(
-            "INVALID_REQUEST", f"Constraint is missing required field {exc.args[0]!r}"
+            error_code,
+            (
+                exc.message
+                if isinstance(exc, WalterRpcError)
+                else "FreeCAD rejected sketch geometry or constraints"
+            ),
+            data=error_data,
         ) from exc
-    except (TypeError, ValueError, RuntimeError) as exc:
-        raise WalterRpcError("INVALID_REQUEST", "FreeCAD rejected a sketch constraint") from exc
-    diagnostics = _sketch_diagnostics(sketch)
-    _assert_sketch_fully_constrained(document, sketch, diagnostics)
     return _result(
         sketch,
         geometry_indices=geometry_indices,
@@ -1154,6 +1213,7 @@ def add_datum_plane(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     return _result(
         datum,
         support=_support_result(support, support_sub_element, generated_face),
+        **_plane_basis(datum),
     )
 
 

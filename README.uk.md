@@ -128,11 +128,11 @@ Dock panel містить **Start W.A.L.T.E.R. Bridge**, **Stop W.A.L.T.E.R. Bri
 Workbench визначає `copilot`, `agy`, `claude`, `gemini` і `codex`. Параметри port і command доступні в **W.A.L.T.E.R. → AI Connection Settings...**.
 
 ```text
-walter-mcp запускається через stdio
+walter mcp запускається через stdio
 WALTER_BRIDGE_PORT може замінити стандартний port 43871
 ```
 
-Під час нормальної роботи не запускайте `walter-mcp` окремо: його запускає AI-клієнт.
+Під час нормальної роботи не запускайте `walter mcp` окремо: його запускає AI-клієнт.
 
 </details>
 

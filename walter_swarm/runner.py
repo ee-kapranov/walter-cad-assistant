@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import subprocess
 import sys
+import urllib.error
+import urllib.request
 import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
+
+from walter_bridge.runtime import sanitize_launch_environment
 
 from .backends import WorkerBackend, create_backend
 from .config import BackendSpec, SwarmConfig
@@ -79,22 +85,34 @@ class SwarmRunner:
                 )
             return self.store.initialize(route)
 
-    def _mcp_config_directory(self, role_id: str) -> tuple[Path, Path | None]:
+    def _mcp_config_directory(
+        self,
+        role_id: str,
+        backend_name: str,
+    ) -> tuple[Path, Path | None]:
         directory = self.store.path.parent / f".swarm-{uuid.uuid4().hex}"
         directory.mkdir(mode=0o700)
         restrict_private(directory, directory=True)
         role = get_role(role_id)
-        if role.access_mode == "none":
-            return directory, None
-        config_path = directory / "mcp.json"
-        config = {
+        config: dict[str, Any] = {
             "mcpServers": {
                 "walter": {
-                    "command": "walter-mcp",
-                    "args": ["--role", role.mcp_role_id],
+                    "command": "walter",
+                    "args": ["mcp", "--role", role.mcp_role_id],
                 }
             }
+            if role.access_mode != "none"
+            else {}
         }
+        if backend_name == "gemini_cli":
+            config_path = directory / "settings.json"
+            config["mcp"] = {
+                "allowed": ["walter"] if role.access_mode != "none" else []
+            }
+        elif role.access_mode == "none":
+            return directory, None
+        else:
+            config_path = directory / "mcp.json"
         config_path.write_text(
             json.dumps(config, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
@@ -163,7 +181,10 @@ class SwarmRunner:
             ttl_seconds=min(self.lease_ttl_seconds, spec.timeout_seconds + 30),
         ):
             try:
-                temporary_directory, mcp_config = self._mcp_config_directory(packet.role)
+                temporary_directory, mcp_config = self._mcp_config_directory(
+                    packet.role,
+                    spec.backend,
+                )
                 verdict = backend.execute(
                     packet,
                     role_prompt=role_card(
@@ -247,12 +268,59 @@ def doctor(config: SwarmConfig | None = None) -> dict[str, Any]:
         "backends": {},
     }
     commands = {
+        "agy_cli": "agy",
         "claude_cli": "claude",
-        "gemini_cli": "gemini",
         "codex_cli": "codex",
+        "copilot_cli": "copilot",
+        "gemini_cli": "gemini",
     }
     for name, command in commands.items():
         report["backends"][name] = bool(shutil.which(command))
     report["backends"]["mock"] = True
-    report["backends"]["lmstudio_api"] = selected.default.endpoint
+    endpoint = selected.default.endpoint
+    models_url = f"{endpoint}/models"
+    lms_path = shutil.which("lms")
+    lms_status: dict[str, Any] = {
+        "available": lms_path is not None,
+        "running": None,
+        "detail": "lms CLI not found",
+    }
+    if lms_path is not None:
+        try:
+            completed = subprocess.run(
+                [lms_path, "server", "status"],
+                env=sanitize_launch_environment(os.environ),
+                capture_output=True,
+                text=True,
+                timeout=2,
+                check=False,
+            )
+            detail = (completed.stdout or completed.stderr).strip()
+            lms_status["running"] = (
+                completed.returncode == 0 and "not running" not in detail.lower()
+            )
+            lms_status["detail"] = detail
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            lms_status["detail"] = f"lms server status failed: {type(exc).__name__}"
+    http_reachable = False
+    http_detail = "LM Studio HTTP endpoint did not respond"
+    try:
+        with urllib.request.urlopen(models_url, timeout=2) as response:
+            http_reachable = 200 <= response.status < 300
+            http_detail = f"HTTP {response.status}"
+    except (OSError, TimeoutError, urllib.error.URLError) as exc:
+        http_detail = f"{type(exc).__name__}: {exc}"
+    report["backends"]["lmstudio_api"] = {
+        "configured_endpoint": endpoint,
+        "models_url": models_url,
+        "http_reachable": http_reachable,
+        "http_detail": http_detail,
+        "server_status": lms_status,
+        "execution_mode": "text-only HTTP verdict",
+        "stdio_mcp_tool_loop": False,
+        "terminal_chat_command": "lms chat [model_key]",
+        "server_start_command": (
+            "lms server start --bind 127.0.0.1 --port 1234"
+        ),
+    }
     return report

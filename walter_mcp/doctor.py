@@ -13,7 +13,7 @@ from pathlib import Path
 
 from walter_bridge.runtime import bridge_token_path, read_bridge_token
 
-LMSTUDIO_CONFIGURE_COMMAND = "walter-mcp configure lmstudio"
+LMSTUDIO_CONFIGURE_COMMAND = "walter mcp configure lmstudio"
 
 
 def _check(name: str, status: str, detail: str, fix: str | None = None) -> dict[str, str]:
@@ -104,7 +104,7 @@ def check_addon_install(home: Path | None = None) -> dict[str, str]:
         "WalterBridge addon",
         "FAIL",
         "No WalterBridge addon installation found",
-        "walter-mcp install-addon",
+        "walter mcp install-addon",
     )
 
 
@@ -117,7 +117,7 @@ def check_bridge(host: str = "127.0.0.1", port: int = 43871) -> dict[str, str]:
             "Bridge",
             "FAIL",
             f"No bridge listener at {host}:{port}",
-            "Start WalterBridge from FreeCAD, then retry walter-mcp doctor",
+            "Start WalterBridge from FreeCAD, then retry walter mcp doctor",
         )
     return _check("Bridge", "PASS", f"Reachable at {host}:{port}")
 
@@ -138,7 +138,7 @@ def check_pairing_token() -> dict[str, str]:
             "Pairing token",
             "WARN",
             f"No token found at {path}",
-            "Start WalterBridge once, then run walter-mcp --pair-bridge",
+            "Start WalterBridge once, then run walter mcp --pair-bridge",
         )
     return _check("Pairing token", "PASS", f"Protected token at {path}")
 
@@ -251,7 +251,6 @@ def check_external_tools() -> list[dict[str, str]]:
         ("Gmsh", "gmsh", "Install Gmsh and add it to PATH"),
         ("CalculiX", "ccx", "Install CalculiX and add it to PATH"),
         ("OrcaSlicer", "orca-slicer", "Install OrcaSlicer and add it to PATH"),
-        ("KiCad", "kicad-cli", "Install KiCad 9+ and add kicad-cli to PATH"),
         ("Blender", "blender", "Install Blender and add it to PATH"),
     ):
         found = shutil.which(binary)

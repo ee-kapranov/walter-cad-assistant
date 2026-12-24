@@ -28,3 +28,7 @@ The KiCad bridge imports board mounting holes and outlines as native FreeCAD obj
 ## Verification & Acceptance Checks
 
 Import a PCB with four mounting holes, generate standoffs, run `audit_geometry`, and assert hole-center alignment below 0.01 mm.
+
+## Append-Only Log
+
+- **2026-12-24 — Superseded:** Superseded by ADR-0064 (`0064-remove-kicad-integration.md`). The KiCad integration is removed from active code, MCP surfaces, diagnostics, routing, tests, and current planning.

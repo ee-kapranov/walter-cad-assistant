@@ -8,6 +8,7 @@ import pytest
 
 from walter_bridge.inspector import (
     MAX_METADATA_LENGTH,
+    expression_value,
     get_selection,
     inspect_document,
     query_document,
@@ -75,6 +76,24 @@ def test_sanitize_model_string_strips_controls_and_bounds_length() -> None:
     assert "\u0085" not in sanitized
     assert "\u202e" not in sanitized
     assert len(sanitized) == MAX_METADATA_LENGTH
+
+
+def test_expression_value_supports_freecad_263_expression_engine() -> None:
+    obj = SimpleNamespace(
+        ExpressionEngine=[("Length", "2 mm"), ("Width", "Length * 2")],
+    )
+
+    assert expression_value(obj, "Length") == "2 mm"
+    assert expression_value(obj, "Missing") is None
+
+
+def test_expression_value_keeps_legacy_get_expression_fallback() -> None:
+    obj = SimpleNamespace(
+        ExpressionEngine=[],
+        getExpression=lambda name: "Legacy.Value" if name == "Length" else None,
+    )
+
+    assert expression_value(obj, "Length") == "Legacy.Value"
 
 
 def test_inspect_document_tags_and_sanitizes_untrusted_metadata() -> None:

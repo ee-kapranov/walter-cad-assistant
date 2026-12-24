@@ -260,44 +260,69 @@ def write_changelog(repository: Path, version: str) -> Path:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Bump W.A.L.T.E.R. and O.S.C.A.R. independently."
+        prog="bump_versions",
+        description=(
+            "Bump W.A.L.T.E.R. and O.S.C.A.R. independently, "
+            "updating versions and changelogs."
+        ),
+        epilog=(
+            "Examples:\n"
+            "  python3 scripts/bump_versions.py --walter-bump patch\n"
+            "  python3 scripts/bump_versions.py --bump minor\n"
+            "  python3 scripts/bump_versions.py --walter-set 0.3.0 --oscar-set 0.2.0\n"
+            "  python3 scripts/bump_versions.py --from-changes"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "--walter-root",
         type=Path,
         default=Path(__file__).resolve().parents[1],
+        metavar="PATH",
+        help="Root directory of the W.A.L.T.E.R. repository",
     )
     parser.add_argument(
         "--oscar-root",
         type=Path,
         default=None,
+        metavar="PATH",
+        help="Root directory of the O.S.C.A.R. repository (default: sibling oscar-cad-vision)",
     )
     parser.add_argument(
         "--walter-bump",
         choices=("major", "minor", "patch"),
-        help="Walter bump type (default: patch)",
+        help="Semantic-version bump type for W.A.L.T.E.R. (default: patch)",
     )
     parser.add_argument(
         "--oscar-bump",
         choices=("major", "minor", "patch"),
-        help="O.S.C.A.R. bump type (default: patch)",
+        help="Semantic-version bump type for O.S.C.A.R. (default: patch)",
     )
     parser.add_argument(
         "--bump",
         choices=("major", "minor", "patch"),
-        help="Deprecated convenience alias; applies the same type independently",
+        help="Deprecated alias that applies the same bump type to both repositories",
     )
-    parser.add_argument("--walter-set", help="Set an exact W.A.L.T.E.R. semantic version")
-    parser.add_argument("--oscar-set", help="Set an exact O.S.C.A.R. semantic version")
+    parser.add_argument(
+        "--walter-set",
+        metavar="VERSION",
+        help="Set an exact W.A.L.T.E.R. semantic version",
+    )
+    parser.add_argument(
+        "--oscar-set",
+        metavar="VERSION",
+        help="Set an exact O.S.C.A.R. semantic version",
+    )
     parser.add_argument(
         "--set",
         dest="explicit_version",
-        help="Set the same exact value independently in both repositories",
+        metavar="VERSION",
+        help="Set the same exact semantic version in both repositories",
     )
     parser.add_argument(
         "--from-changes",
         action="store_true",
-        help="Derive each bump from that repository's local Conventional Commits",
+        help="Derive each repository bump from its local Conventional Commits",
     )
     arguments = parser.parse_args()
 

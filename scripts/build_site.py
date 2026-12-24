@@ -97,11 +97,6 @@ MCP_CATEGORY_MAP: dict[str, str] = {
     "export_techdraw_pdf": "Export & Docs",
     "slice_for_3d_printing": "Export & Docs",
     "export_robotics_model": "Export & Docs",
-    "export_kicad_board_outline": "Export & Docs",
-    # Robotics & KiCad
-    "import_kicad_pcb": "Robotics & KiCad",
-    "generate_pcb_mounting_features": "Robotics & KiCad",
-    "run_kicad_checks": "Robotics & KiCad",
     # Tools & Python
     "search_reusable_tools": "Tools & Python",
     "run_reusable_tool": "Tools & Python",
@@ -333,6 +328,19 @@ def render_outputs(data: dict[str, Any]) -> tuple[str, str]:
     json_text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     compact_data = {
         **data,
+        "reusable_tools": [
+            [
+                tool["id"],
+                tool["category"],
+                tool["description"],
+                tool["tags"],
+                tool["test_status"],
+                tool["verified_freecad_version"],
+                tool["native_objects_created"],
+                tool["required_params"],
+            ]
+            for tool in data["reusable_tools"]
+        ],
         "adrs": [
             {key: value for key, value in adr.items() if key != "status" or value != "Accepted"}
             for adr in data["adrs"]
@@ -351,7 +359,16 @@ def render_outputs(data: dict[str, Any]) -> tuple[str, str]:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        prog="build_site",
+        description=__doc__,
+        epilog=(
+            "Examples:\n"
+            "  python3 scripts/build_site.py\n"
+            "  python3 scripts/build_site.py --check"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument(
         "--check",
         action="store_true",

@@ -9,6 +9,7 @@ from walter_bridge.modeling import (
     _assert_sketch_fully_constrained,
     _reset_sketch_failures,
     _sketch_diagnostics,
+    add_sketch_geometry_and_constraints,
 )
 from walter_bridge.protocol import WalterRpcError
 
@@ -53,6 +54,7 @@ def test_sketch_diagnostics_report_exact_solver_dof() -> None:
 
     assert _sketch_diagnostics(SolverSketch()) == {
         "solver_ok": True,
+        "solver_status": "ok",
         "fully_constrained": False,
         "dof": 3,
         "conflicting_constraints": [1],
@@ -147,3 +149,47 @@ def test_new_sketch_resets_its_failure_history() -> None:
             _failure_diagnostics(),
         )
     assert failure.value.data["consecutive_failures"] == 1
+
+
+def test_sketch_constraint_failure_serializes_solver_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sketch = Sketch("Profile")
+    sketch.TypeId = "Sketcher::SketchObject"
+    document = type(
+        "FailureDocument",
+        (),
+        {"Name": "FailureDocument", "getObject": lambda self, name: sketch},
+    )()
+    diagnostics = {
+        "solver_ok": False,
+        "solver_status": "failed",
+        "fully_constrained": False,
+        "dof": 2,
+        "conflicting_constraints": [4],
+        "redundant_constraints": [3],
+        "partially_redundant_constraints": [],
+    }
+    monkeypatch.setattr(
+        "walter_bridge.modeling._add_geometry",
+        lambda _sketch, _geometry: (_ for _ in ()).throw(
+            RuntimeError("Angle constraint rejected")
+        ),
+    )
+    monkeypatch.setattr(
+        "walter_bridge.modeling._sketch_diagnostics",
+        lambda _sketch: diagnostics,
+    )
+
+    with pytest.raises(WalterRpcError) as failure:
+        add_sketch_geometry_and_constraints(
+            document,
+            {
+                "object_name": "Profile",
+                "constraints": [{"type": "angle", "geometry": 0, "value": 1.0}],
+            },
+        )
+
+    assert failure.value.error_code == "INVALID_REQUEST"
+    assert failure.value.data["freecad_error_message"] == "Angle constraint rejected"
+    assert failure.value.data["sketch_diagnostics"] == diagnostics

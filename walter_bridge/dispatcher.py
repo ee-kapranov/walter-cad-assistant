@@ -34,12 +34,6 @@ from walter_bridge.documents import (
     save_document_as,
 )
 from walter_bridge.drawing import create_techdraw_page, export_techdraw_pdf
-from walter_bridge.ecad import (
-    export_kicad_board_outline,
-    generate_pcb_mounting_features,
-    import_kicad_pcb,
-    run_kicad_checks,
-)
 from walter_bridge.execution import execute_python
 from walter_bridge.exporter import export_manufacturing
 from walter_bridge.fem import (
@@ -92,7 +86,6 @@ _READ_METHODS = {
     "get_cam_capabilities",
     "inspect_cam_job",
     "search_reusable_tools",
-    "run_kicad_checks",
     "set_agent_status",
     "get_agent_status",
     "get_background_job_status",
@@ -126,8 +119,6 @@ _WRITE_METHODS = (
         "cleanup_model_tree",
         "execute_freecad_python",
         "run_fem_analysis",
-        "import_kicad_pcb",
-        "generate_pcb_mounting_features",
         "create_techdraw_page",
         "run_reusable_tool",
         "save_document_as",
@@ -145,7 +136,6 @@ _EXTERNAL_SIDE_EFFECT_METHODS = {
     "slice_for_3d_printing",
     "export_gcode",
     "export_robotics_model",
-    "export_kicad_board_outline",
 }
 _JOURNALED_METHODS = _WRITE_METHODS | _LIFECYCLE_METHODS | _EXTERNAL_SIDE_EFFECT_METHODS
 _SESSION_MUTATING_METHODS = _JOURNALED_METHODS | {
@@ -521,8 +511,6 @@ class BridgeDispatcher:
                 query=params.get("query", ""),
                 category=params.get("category"),
             )
-        if method == "run_kicad_checks":
-            return run_kicad_checks(params)
         if method == "inspect_document":
             document = (
                 resolve_document(self.app, params.get("doc_name"))
@@ -1130,8 +1118,6 @@ class BridgeDispatcher:
             "add_cam_operation": "Add native CAM operation",
             "execute_freecad_python": "Execute controlled Python",
             "run_fem_analysis": "Run native FEM analysis",
-            "import_kicad_pcb": "Import KiCad PCB into native FreeCAD",
-            "generate_pcb_mounting_features": "Generate native PCB mounting features",
             "create_techdraw_page": "Create native TechDraw page",
             "run_reusable_tool": "Run reusable FreeCAD tool",
             "save_document_as": "Save FreeCAD document as",
@@ -1465,12 +1451,6 @@ class BridgeDispatcher:
                 self.revisions.revision(document),
                 params,
             )
-        if method == "export_kicad_board_outline":
-            return export_kicad_board_outline(
-                document,
-                self.revisions.revision(document),
-                params,
-            )
         if method == "slice_for_3d_printing":
             return slice_for_3d_printing(
                 self.app,
@@ -1543,20 +1523,6 @@ class BridgeDispatcher:
                 self.revisions.revision(document),
                 params,
                 gui=self.gui,
-            )
-        if method == "import_kicad_pcb":
-            return import_kicad_pcb(
-                self.app,
-                document,
-                self.revisions.revision(document),
-                params,
-            )
-        if method == "generate_pcb_mounting_features":
-            return generate_pcb_mounting_features(
-                self.app,
-                document,
-                self.revisions.revision(document),
-                params,
             )
         if method == "create_techdraw_page":
             return create_techdraw_page(

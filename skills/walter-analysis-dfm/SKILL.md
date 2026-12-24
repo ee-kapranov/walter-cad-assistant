@@ -1,6 +1,6 @@
 ---
 name: walter-analysis-dfm
-description: Run native FEM, FDM, SheetMetal, CNC, injection-molding, robotics, KiCad, or presentation export workflows with round-trip verification.
+description: Run native FEM, FDM, SheetMetal, CNC, injection-molding, robotics, or presentation export workflows with round-trip verification.
 ---
 
 # Native analysis and DFM
@@ -68,10 +68,7 @@ description: Run native FEM, FDM, SheetMetal, CNC, injection-molding, robotics, 
 19. For robotics exports, report URDF/SRDF/MJCF XML only after inertia and joint
     axis validation. Convert FreeCAD millimeters and density units to meters and
     kg/m³ before interpreting the exported model.
-20. For KiCad workflows, preserve the Y-down to Y-up coordinate transform,
-    verify mounting-hole centers below 0.01 mm error, and use `kicad-cli`
-    checks only when the binary is available.
-21. For GLB and Blender presentation output, require glTF 2.0 header validation
+20. For GLB and Blender presentation output, require glTF 2.0 header validation
     and bounding-box parity. Report Blender renders as unavailable rather than
     successful when the optional binary or output is missing.
 

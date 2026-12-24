@@ -57,12 +57,16 @@ def _run_command(
     cwd: Path,
     timeout: float,
     prompt: str | None = None,
+    env_overrides: dict[str, str] | None = None,
 ) -> str:
+    environment = sanitize_launch_environment(os.environ)
+    if env_overrides:
+        environment.update(env_overrides)
     try:
         completed = subprocess.run(
             command,
             cwd=cwd,
-            env=sanitize_launch_environment(os.environ),
+            env=environment,
             input=prompt,
             text=True,
             capture_output=True,
@@ -86,6 +90,8 @@ def _extract_verdict(raw: str, packet: TaskPacket) -> WorkerVerdict:
         value: Any = json.loads(raw)
         if isinstance(value, dict) and "result" in value:
             value = value["result"]
+        if isinstance(value, dict) and "response" in value:
+            value = value["response"]
         if isinstance(value, dict) and "structured_output" in value:
             value = value["structured_output"]
         if isinstance(value, str):
@@ -207,18 +213,28 @@ class GeminiBackend(WorkerBackend):
         mcp_config: Path | None,
         cwd: Path,
     ) -> WorkerVerdict:
-        command, stdin_prompt = _configured_cli_command(
-            spec,
-            backend="gemini_cli",
-            prompt=_serialized_prompt(role_prompt, packet),
-            mcp_config=mcp_config,
-        )
+        if mcp_config is None:
+            raise BackendError(
+                "Gemini CLI requires an isolated MCP settings file",
+                details={"role": packet.role},
+            )
+        command = _command_command(spec, "gemini")
+        command += [
+            "-p",
+            _serialized_prompt(role_prompt, packet),
+            "--output-format",
+            "json",
+            "--approval-mode=yolo",
+        ]
+        if spec.model:
+            command += ["-m", spec.model]
+        command += list(spec.extra_args)
         return _extract_verdict(
             _run_command(
                 command,
                 cwd=cwd,
                 timeout=spec.timeout_seconds,
-                prompt=stdin_prompt,
+                env_overrides={"GEMINI_CLI_HOME": str(mcp_config.parent)},
             ),
             packet,
         )
@@ -237,6 +253,36 @@ class CodexBackend(WorkerBackend):
         command, stdin_prompt = _configured_cli_command(
             spec,
             backend="codex_cli",
+            prompt=_serialized_prompt(role_prompt, packet),
+            mcp_config=mcp_config,
+        )
+        return _extract_verdict(
+            _run_command(
+                command,
+                cwd=cwd,
+                timeout=spec.timeout_seconds,
+                prompt=stdin_prompt,
+            ),
+            packet,
+        )
+
+
+class ConfiguredCliBackend(WorkerBackend):
+    def __init__(self, backend: str) -> None:
+        self.backend = backend
+
+    def execute(
+        self,
+        packet: TaskPacket,
+        *,
+        role_prompt: str,
+        spec: BackendSpec,
+        mcp_config: Path | None,
+        cwd: Path,
+    ) -> WorkerVerdict:
+        command, stdin_prompt = _configured_cli_command(
+            spec,
+            backend=self.backend,
             prompt=_serialized_prompt(role_prompt, packet),
             mcp_config=mcp_config,
         )
@@ -300,14 +346,17 @@ class LMStudioBackend(WorkerBackend):
 
 
 def create_backend(name: str) -> WorkerBackend:
-    factories: dict[str, type[WorkerBackend]] = {
+    factories: dict[str, type[WorkerBackend] | WorkerBackend] = {
         "mock": MockBackend,
         "claude_cli": ClaudeBackend,
         "gemini_cli": GeminiBackend,
         "codex_cli": CodexBackend,
+        "agy_cli": ConfiguredCliBackend("agy_cli"),
+        "copilot_cli": ConfiguredCliBackend("copilot_cli"),
         "lmstudio_api": LMStudioBackend,
     }
     try:
-        return factories[name]()
+        factory = factories[name]
     except KeyError as exc:
         raise BackendError(f"Unknown worker backend: {name}") from exc
+    return factory() if isinstance(factory, type) else factory

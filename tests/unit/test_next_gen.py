@@ -19,7 +19,7 @@ def test_default_and_all_toolsets() -> None:
     assert parse_toolsets(None) == ["core", "modeling", "dfm", "export"]
     assert "bridge_hello" in resolve_toolsets("all")
     assert "run_fem_analysis" in resolve_toolsets("all")
-    assert {"core", "modeling", "dfm", "fem", "cam", "export", "ecad", "robotics"}.issubset(
+    assert {"core", "modeling", "dfm", "fem", "cam", "export", "robotics"}.issubset(
         toolset_membership()
     )
     assert {
@@ -130,7 +130,7 @@ def test_toolset_profiles_have_exact_membership_and_cover_every_mcp_tool() -> No
 
     registered = {tool.name for tool in asyncio.run(server.list_tools())}
     assert resolve_toolsets("all") == registered
-    assert len(registered) == 73
+    assert len(registered) == 69
 
 
 def test_toolset_parser_rejects_unknown_profile() -> None:

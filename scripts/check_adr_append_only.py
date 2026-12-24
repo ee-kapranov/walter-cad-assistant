@@ -84,7 +84,16 @@ def validate(path: str, staged: bool) -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        prog="check_adr_append_only",
+        description=__doc__,
+        epilog=(
+            "Examples:\n"
+            "  python3 scripts/check_adr_append_only.py\n"
+            "  python3 scripts/check_adr_append_only.py --staged"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument(
         "--staged",
         action="store_true",

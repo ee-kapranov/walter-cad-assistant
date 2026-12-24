@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from walter_swarm.backends import ClaudeBackend
+from walter_swarm.cli import main as swarm_main
 from walter_swarm.config import BackendSpec, SwarmConfig, trusted_config_path
 from walter_swarm.contracts import TaskPacket, WorkerVerdict
 from walter_swarm.errors import (
@@ -195,6 +196,135 @@ def test_config_only_loads_trusted_user_profile(
         SwarmConfig.load(project_config)
 
 
+def test_swarm_setup_changes_default_ai_backend(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
+    assert swarm_main(
+        [
+            "setup",
+            "--backend",
+            "claude_cli",
+            "--model",
+            "sonnet",
+            "--timeout",
+            "45",
+            "--command",
+            "claude",
+            "--extra-arg=--no-session-persistence",
+        ]
+    ) == 0
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert payload["scope"] == "default"
+    assert payload["backend"] == "claude_cli"
+    assert payload["model"] == "sonnet"
+    assert payload["timeout_seconds"] == 45
+    spec = SwarmConfig.load().default
+    assert spec.backend == "claude_cli"
+    assert spec.model == "sonnet"
+    assert spec.timeout_seconds == 45
+    assert spec.command == ("claude",)
+    assert spec.extra_args == ("--no-session-persistence",)
+
+
+def test_swarm_setup_can_override_one_role(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
+    assert swarm_main(
+        [
+            "setup",
+            "--role",
+            "qa",
+            "--backend",
+            "gemini_cli",
+            "--command",
+            "gemini",
+        ]
+    ) == 0
+
+    config = SwarmConfig.load()
+    assert config.default.backend == "mock"
+    qa = config.for_role("qa")
+    assert qa.backend == "gemini_cli"
+    assert qa.command == ("gemini",)
+    assert qa.extra_args == ()
+
+
+@pytest.mark.parametrize(
+    ("ai_name", "backend_name", "command"),
+    [
+        ("agy", "agy_cli", "agy"),
+        ("copilot", "copilot_cli", "copilot"),
+        ("claude", "claude_cli", "claude"),
+        ("gemini", "gemini_cli", "gemini"),
+        ("codex", "codex_cli", "codex"),
+    ],
+)
+def test_swarm_setup_accepts_detected_ai_names(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ai_name: str,
+    backend_name: str,
+    command: str,
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ai_name))
+    assert swarm_main(["setup", "--ai", ai_name]) == 0
+
+    spec = SwarmConfig.load().default
+    assert spec.backend == backend_name
+    assert spec.command == (command,)
+
+
+def test_swarm_setup_accepts_agy_cli_backend(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
+    assert swarm_main(["setup", "--backend", "agy_cli"]) == 0
+
+    spec = SwarmConfig.load().default
+    assert spec.backend == "agy_cli"
+    assert spec.command == ("agy",)
+
+
+def test_swarm_setup_repairs_existing_empty_agy_command(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
+    path = trusted_config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        json.dumps(
+            {
+                "default": {
+                    "backend": "agy_cli",
+                    "model": None,
+                    "timeout_seconds": 300,
+                    "command": [],
+                    "endpoint": "http://127.0.0.1:1234/v1",
+                    "extra_args": [],
+                },
+                "roles": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    path.chmod(0o600)
+
+    assert swarm_main(["setup"]) == 0
+
+    spec = SwarmConfig.load().default
+    assert spec.backend == "agy_cli"
+    assert spec.command == ("agy",)
+
+
 class RecordingBackend:
     def __init__(self) -> None:
         self.calls: list[dict[str, object]] = []
@@ -232,10 +362,10 @@ def test_runner_uses_only_current_packet_and_cleans_ephemeral_config(
     assert not runner.lease_path.exists()
     config_payload = {
         "mcpServers": {
-            "walter": {"command": "walter-mcp", "args": ["--role", "builder_solid"]}
+            "walter": {"command": "walter", "args": ["mcp", "--role", "builder_solid"]}
         }
     }
-    assert config_payload["mcpServers"]["walter"]["args"][1] == "builder_solid"
+    assert config_payload["mcpServers"]["walter"]["args"][2] == "builder_solid"
 
 
 def test_claude_uses_fresh_strict_structured_invocation(

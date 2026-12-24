@@ -799,6 +799,211 @@
       "verified_freecad_version": "1.1.1",
       "module": "walter_tools.tools.export.blender_render",
       "entrypoint": "run"
+    },
+    {
+      "id": "mesh_section_inspector",
+      "version": "1.0.0",
+      "category": "analysis",
+      "description": "Slice a native Mesh::Feature into compact bounded section-loop and circular-hole summaries.",
+      "tags": [
+        "mesh",
+        "section",
+        "hole",
+        "inspection",
+        "native"
+      ],
+      "min_freecad_version": "1.0",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "object_name",
+          "planes"
+        ],
+        "properties": {
+          "object_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "planes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "plane",
+                "offset_mm"
+              ],
+              "properties": {
+                "plane": {
+                  "type": "string",
+                  "enum": [
+                    "XY",
+                    "XZ",
+                    "YZ"
+                  ]
+                },
+                "offset_mm": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        }
+      },
+      "returns": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "object_name",
+          "facet_count",
+          "section_count",
+          "sections"
+        ],
+        "properties": {
+          "object_name": {
+            "type": "string"
+          },
+          "facet_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "section_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "native_objects_created": [],
+      "usage_count": 0,
+      "test_status": "passing",
+      "source_sha256": "cd5210db9864a36c7e1744363744dac46f4879b32a7517827a63e6e8793741f1",
+      "verified_at": "2026-12-23T23:00:00+00:00",
+      "verified_freecad_version": "26.3.0",
+      "module": "walter_tools.tools.analysis.mesh_section_inspector",
+      "entrypoint": "run"
+    },
+    {
+      "id": "mesh_to_brep_deviation",
+      "version": "1.0.0",
+      "category": "analysis",
+      "description": "Measure sampled PartDesign Body Tip surface deviations against a native Mesh::Feature.",
+      "tags": [
+        "mesh",
+        "brep",
+        "deviation",
+        "inspection",
+        "native"
+      ],
+      "min_freecad_version": "1.0",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "body_name",
+          "mesh_object_name",
+          "tolerance_mm"
+        ],
+        "properties": {
+          "body_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mesh_object_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tolerance_mm": {
+            "type": "number",
+            "minimum": 0
+          },
+          "samples_per_face": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 256
+          }
+        }
+      },
+      "returns": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "body_name",
+          "mesh_object_name",
+          "tolerance_mm",
+          "sample_count",
+          "sampled_face_count",
+          "missed_sample_count",
+          "max_deviation_mm",
+          "p95_deviation_mm",
+          "mean_deviation_mm",
+          "pass_tolerance",
+          "worst_deviation_coordinates"
+        ],
+        "properties": {
+          "body_name": {
+            "type": "string"
+          },
+          "mesh_object_name": {
+            "type": "string"
+          },
+          "tolerance_mm": {
+            "type": "number",
+            "minimum": 0
+          },
+          "sample_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "sampled_face_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "missed_sample_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_deviation_mm": {
+            "type": "number",
+            "minimum": 0
+          },
+          "p95_deviation_mm": {
+            "type": "number",
+            "minimum": 0
+          },
+          "mean_deviation_mm": {
+            "type": "number",
+            "minimum": 0
+          },
+          "pass_tolerance": {
+            "type": "boolean"
+          },
+          "worst_deviation_coordinates": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number"
+            }
+          }
+        }
+      },
+      "native_objects_created": [],
+      "usage_count": 0,
+      "test_status": "passing",
+      "source_sha256": "7641ee4717c94bfed946beb5997046cba461060aea7fda6a4f942bf4a7f120f5",
+      "verified_at": "2026-12-23T23:00:00+00:00",
+      "verified_freecad_version": "26.3.0",
+      "module": "walter_tools.tools.analysis.mesh_to_brep_deviation",
+      "entrypoint": "run"
     }
   ]
 }

@@ -3,11 +3,7 @@ from __future__ import annotations
 import struct
 from pathlib import Path
 
-import pytest
-
-from walter_bridge.ecad import run_kicad_checks
 from walter_bridge.exporter import _export_glb
-from walter_bridge.protocol import WalterRpcError
 from walter_bridge.robotics import export_robotics_model
 from walter_tools.tools.export.blender_render import run as render_blender
 
@@ -102,15 +98,6 @@ def test_robotics_export_writes_parseable_urdf(tmp_path: Path) -> None:
     assert "<joint" in payload
     assert result["verified"] is True
     assert result["state_revision"] == 12
-
-
-def test_kicad_cli_missing_is_structured(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("walter_bridge.ecad.shutil.which", lambda _name: None)
-
-    with pytest.raises(WalterRpcError, match="kicad-cli") as exc_info:
-        run_kicad_checks({"input_path": "/tmp/board.kicad_pcb", "check": "drc"})
-
-    assert exc_info.value.error_code == "TOOL_NOT_FOUND"
 
 
 def test_blender_render_reports_missing_binary(

@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from walter_bridge.inspector import sanitize_model_string
+from walter_bridge.inspector import expression_value, mesh_metrics, sanitize_model_string
 from walter_bridge.protocol import WalterRpcError
 
 SNAPSHOT_SUFFIX = ".fcstd.snapshot.json"
@@ -134,19 +134,26 @@ def _expressions(
     obj: Any,
     property_names: set[str] | None = None,
 ) -> list[dict[str, str]]:
-    expressions = []
-    for item in getattr(obj, "ExpressionEngine", []):
-        if not isinstance(item, (list, tuple)) or len(item) < 2:
-            continue
-        if property_names is not None and str(item[0]) not in property_names:
-            continue
-        expressions.append(
-            {
-                "property": sanitize_model_string(item[0]),
-                "expression": sanitize_model_string(item[1]),
-            }
+    names = (
+        sorted(property_names)
+        if property_names is not None
+        else sorted(
+            str(item[0])
+            for item in getattr(obj, "ExpressionEngine", [])
+            if isinstance(item, (list, tuple)) and len(item) >= 2
         )
-    return sorted(expressions, key=lambda item: item["property"])
+    )
+    return sorted(
+        [
+            {
+                "property": sanitize_model_string(name),
+                "expression": sanitize_model_string(expression),
+            }
+            for name in names
+            if (expression := expression_value(obj, name)) is not None
+        ],
+        key=lambda item: item["property"],
+    )
 
 
 def _shape_metrics(obj: Any) -> dict[str, Any] | None:
@@ -279,6 +286,9 @@ def semantic_object(
         shape = _shape_metrics(obj)
         if shape is not None:
             payload["shape"] = shape
+        mesh = mesh_metrics(obj)
+        if mesh is not None:
+            payload["mesh"] = mesh
     if "sketch" in selected_fields:
         sketch = _sketch_metrics(obj)
         if sketch is not None:

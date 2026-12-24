@@ -288,7 +288,7 @@ def mcp_command(config: dict[str, Any] | None = None) -> Path:
     raw = settings.get("mcp_command")
     if raw is None:
         scripts_dir = "Scripts" if sys.platform == "win32" else "bin"
-        executable = "walter-mcp.exe" if sys.platform == "win32" else "walter-mcp"
+        executable = "walter.exe" if sys.platform == "win32" else "walter"
         return workspace_path(settings) / ".venv" / scripts_dir / executable
     elif not isinstance(raw, str) or not raw.strip():
         raise ValueError("mcp_command must be a non-empty string")
@@ -646,13 +646,13 @@ def mcp_registration_commands(
         "--env",
         f"WALTER_BRIDGE_TOKEN_FILE={bridge_token_path(config)}",
     ]
-    if cli_name in {"copilot", "codex"}:
+    if cli_name == "copilot":
         walter_command = [
             *ai_cli,
             "mcp",
             "add",
-            *environment,
             "walter",
+            *environment,
             "--",
             str(server),
         ]
@@ -661,7 +661,36 @@ def mcp_registration_commands(
             if oscar_server is not None
             else None
         )
-    elif cli_name in {"agy", "claude", "gemini"}:
+    elif cli_name == "codex":
+        walter_command = [
+            *ai_cli,
+            "mcp",
+            "add",
+            "walter",
+            *environment,
+            "--",
+            str(server),
+        ]
+        oscar_command = None
+    elif cli_name == "claude":
+        walter_command = [
+            *ai_cli,
+            "mcp",
+            "add",
+            "walter",
+            "-e",
+            f"WALTER_BRIDGE_PORT={port}",
+            "-e",
+            f"WALTER_BRIDGE_TOKEN_FILE={bridge_token_path(config)}",
+            "--",
+            str(server),
+        ]
+        oscar_command = (
+            [*ai_cli, "mcp", "add", "oscar", "--", str(oscar_server)]
+            if oscar_server is not None
+            else None
+        )
+    elif cli_name in {"agy", "gemini"}:
         walter_command = [
             *ai_cli,
             "mcp",

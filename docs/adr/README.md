@@ -51,7 +51,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0045](0045-native-cam-and-fasteners-integration.md) | Native CAM and Fasteners Integration                              | Proposed | 2026-12-12 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
 | [ADR-0046](0046-assembly-fem-and-injection-molding-dfm.md) | Bonded Assembly FEM and Injection-Molding DFM                    | Accepted | 2026-12-12 | `walter_bridge`, `walter_mcp`, `tests`, `docs` |
 | [ADR-0047](0047-robotics-urdf-mjcf-export.md) | Robotics URDF, SRDF, and MJCF Export                              | Accepted | 2026-12-12 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
-| [ADR-0048](0048-bidirectional-kicad-ecad-bridge.md) | Bidirectional KiCad MCAD and ECAD Bridge                         | Accepted | 2026-12-12 | `walter_bridge`, `walter_mcp`, `walter_tools`, `skills`, `tests`, `docs` |
+| [ADR-0048](0048-bidirectional-kicad-ecad-bridge.md) | Bidirectional KiCad MCAD and ECAD Bridge                         | Superseded by ADR-0064 | 2026-12-12 | `walter_bridge`, `walter_mcp`, `walter_tools`, `skills`, `tests`, `docs` |
 | [ADR-0049](0049-glb-and-blender-presentation-renders.md) | GLB Manufacturing Export and Blender Presentation Renders        | Accepted | 2026-12-12 | `walter_bridge`, `walter_mcp`, `walter_tools`, `tests`, `docs` |
 | [ADR-0050](0050-safe-json-reading-in-controlled-python.md) | Safe JSON Reading in Controlled Python | Accepted | 2026-12-13 | `walter_bridge`, `tests` |
 | [ADR-0051](0051-qt-isolation-and-local-bridge-security.md) | Qt Isolation, Agent Activity, and Local Bridge Security | Accepted | 2026-12-14 | `walter_bridge`, `walter_mcp`, `tests`, `docs` |
@@ -66,6 +66,8 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0060](0060-semantic-edit-mode-guard.md) | Semantic Modal Edit-Mode Guard | Accepted | 2026-12-18 | `walter_bridge`, `tests`, `docs` |
 | [ADR-0061](0061-project-memory-active-document-confirmation.md) | Active-Document Project Memory Confirmation | Accepted | 2026-12-19 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
 | [ADR-0062](0062-ironclad-role-isolated-engineering-swarm.md) | Ironclad Role-Isolated Engineering Swarm | Accepted | 2026-12-19 | `walter_swarm`, `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
+| [ADR-0063](0063-freecad-263-read-only-mesh-foundation.md)    | FreeCAD 26.3 Compatibility and Read-Only Mesh Foundation | Accepted | 2026-12-23 | `walter_bridge`, `walter_tools`, `tests`, `docs` |
+| [ADR-0064](0064-remove-kicad-integration.md) | Remove KiCad Integration | Accepted | 2026-12-24 | `walter_bridge`, `walter_mcp`, `skills`, `scripts`, `tests`, `docs` |
 
 ## Quick Rules
 

@@ -21,8 +21,7 @@ dev = [
 ]
 
 [project.scripts]
-walter-mcp = "walter_mcp.cli:main"
-walter-swarm = "walter_swarm.cli:main"
+walter = "walter_mcp.launcher:main"
 
 [tool.setuptools.packages.find]
 include = ["knowledge*", "walter_bridge*", "walter_mcp*", "walter_swarm*", "walter_tools*"]

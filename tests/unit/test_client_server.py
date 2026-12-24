@@ -638,10 +638,6 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "add_fastener",
         "add_fastener_to_holes",
         "export_robotics_model",
-        "import_kicad_pcb",
-        "generate_pcb_mounting_features",
-        "export_kicad_board_outline",
-        "run_kicad_checks",
     }
     assert tools["create_box"].input_schema["required"] == ["expected_revision"]
     assert tools["save_document_as"].input_schema["required"] == [
