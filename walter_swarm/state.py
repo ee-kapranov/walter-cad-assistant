@@ -32,127 +32,209 @@ _STATE_REQUIRED = {
     "pending_stage",
     "updated_at",
 }
-_STATE_OPTIONAL = {"last_verdict", "escalation", "target_status", "document_path"}
+_STATE_OPTIONAL = {
+    "last_verdict",
+    "escalation",
+    "target_status",
+    "document_path",
+    "project_root",
+    "target_documents",
+    "project_documents",
+    "goal",
+}
+
+MAX_PROJECT_SCAN_DEPTH = 8
+MAX_PROJECT_DOCUMENTS = 10_000
 
 
 @dataclass(frozen=True)
 class SwarmContext:
-    project_root: Path | None
-    state_path: Path | None
+    project_root: Path
+    state_path: Path
     document_path: Path | None
+    target_documents: tuple[str, ...]
+    project_documents: tuple[str, ...]
     walter_docs_present: bool
     swarm_initialized: bool
-    detected_fcstd_files: tuple[Path, ...]
+    detected_fcstd_files: tuple[str, ...]
 
 
-def project_paths(document_path: str | Path) -> tuple[Path, Path]:
-    root = resolve_project_root(document_path)
+def project_paths(path: str | Path) -> tuple[Path, Path]:
+    root = resolve_project_root(path, project_rooted=True)
     state_dir = root / "walter_docs"
     return root, state_dir / "swarm_state.json"
 
 
-def _persisted_document_path(state_path: Path, project_root: Path) -> Path | None:
+def _relative_document_path(project_root: Path, document_path: Path) -> str:
+    try:
+        relative = document_path.resolve().relative_to(project_root)
+    except ValueError as exc:
+        raise ValueError("Document path must be inside the project root") from exc
+    if relative == Path(".") or not relative.name.endswith(".FCStd"):
+        raise ValueError("Document path must identify a .FCStd file in the project root")
+    return relative.as_posix()
+
+
+def discover_project_documents(project_root: str | Path) -> tuple[str, ...]:
+    """Return bounded, deterministic project-relative .FCStd file paths."""
+    root = Path(project_root).expanduser().resolve()
+    if not root.is_dir():
+        raise ValueError("project_root must identify an existing directory")
+    found: list[str] = []
+    for current_root, directory_names, file_names in os.walk(root, followlinks=False):
+        current = Path(current_root)
+        relative_parts = current.relative_to(root).parts
+        if len(relative_parts) >= MAX_PROJECT_SCAN_DEPTH:
+            directory_names[:] = []
+        else:
+            directory_names[:] = sorted(
+                name
+                for name in directory_names
+                if not name.startswith(".") and name != "walter_docs"
+            )
+        for file_name in sorted(file_names):
+            if not file_name.endswith(".FCStd"):
+                continue
+            candidate = current / file_name
+            if candidate.is_symlink():
+                continue
+            found.append(candidate.relative_to(root).as_posix())
+            if len(found) > MAX_PROJECT_DOCUMENTS:
+                raise ValueError(
+                    f"Project contains more than {MAX_PROJECT_DOCUMENTS} .FCStd files"
+                )
+    return tuple(sorted(found))
+
+
+def _load_state_file(state_path: Path) -> dict[str, Any] | None:
     try:
         with state_path.open(encoding="utf-8") as stream:
             state = json.load(stream)
     except (OSError, json.JSONDecodeError):
         return None
-    raw = state.get("document_path") if isinstance(state, dict) else None
+    return state if isinstance(state, dict) else None
+
+
+def _persisted_document_path(state: dict[str, Any], project_root: Path) -> Path | None:
+    raw = state.get("document_path")
     if not isinstance(raw, str) or not raw.strip():
         return None
     path = Path(raw).expanduser()
     return (path if path.is_absolute() else project_root / path).resolve()
 
 
-def _walk_roots(cwd: Path) -> list[Path]:
-    home = Path.home().resolve()
-    cwd_device = cwd.stat().st_dev
-    roots = [cwd]
-    current = cwd
-    while current.parent != current:
-        if current == home:
-            break
-        parent = current.parent
-        try:
-            parent_device = parent.stat().st_dev
-        except OSError:
-            break
-        if parent_device != cwd_device:
-            break
-        roots.append(parent)
-        if parent == home:
-            break
-        current = parent
-    return roots
+def normalize_document_selection(
+    project_root: Path,
+    project_documents: Sequence[str],
+    documents: Sequence[str | Path] | None = None,
+    document_path: str | Path | None = None,
+    cwd: Path | None = None,
+) -> tuple[tuple[str, ...], Path | None]:
+    if document_path is not None and documents is not None:
+        raise ValueError("--document-path cannot be combined with --documents")
+    if document_path is not None:
+        raw_document = Path(document_path).expanduser()
+        path = (
+            raw_document.resolve()
+            if raw_document.is_absolute()
+            else ((cwd or Path.cwd()) / raw_document).resolve()
+        )
+        return (_relative_document_path(project_root, path),), path
+    if documents is not None:
+        normalized: list[str] = []
+        seen: set[str] = set()
+        for raw in documents:
+            raw_path = Path(raw).expanduser()
+            path = (
+                raw_path.resolve()
+                if raw_path.is_absolute()
+                else ((cwd or Path.cwd()) / raw_path).resolve()
+            )
+            relative = _relative_document_path(project_root, path)
+            if relative not in seen:
+                normalized.append(relative)
+                seen.add(relative)
+        primary = (project_root / normalized[0]).resolve() if len(normalized) == 1 else None
+        return tuple(sorted(normalized)), primary
+    target_documents = (project_documents[0],) if len(project_documents) == 1 else ()
+    primary = (project_root / target_documents[0]).resolve() if target_documents else None
+    return target_documents, primary
 
 
 def resolve_swarm_context(
     cwd: Path,
     document_path: str | None = None,
+    *,
+    project_root: str | Path | None = None,
+    documents: Sequence[str] | None = None,
 ) -> SwarmContext:
-    """Resolve explicit or CWD-discovered project-local swarm context."""
+    """Resolve explicit or CWD-discovered project-rooted swarm context."""
     resolved_cwd = Path(cwd).expanduser().resolve()
-    if document_path is not None:
-        explicit = Path(document_path).expanduser()
-        explicit = (
-            explicit.resolve()
-            if explicit.is_absolute()
-            else (resolved_cwd / explicit).resolve()
+    explicit_project = None
+    if project_root is not None:
+        raw_project = Path(project_root).expanduser()
+        explicit_project = (
+            raw_project.resolve()
+            if raw_project.is_absolute()
+            else (resolved_cwd / raw_project).resolve()
         )
-        project_root, state_path = project_paths(explicit)
-        walter_docs = project_root / "walter_docs"
-        return SwarmContext(
-            project_root=project_root,
-            state_path=state_path,
-            document_path=explicit,
-            walter_docs_present=walter_docs.is_dir(),
-            swarm_initialized=state_path.is_file(),
-            detected_fcstd_files=tuple(),
+    if document_path is not None or documents is not None:
+        source = (
+            document_path
+            if document_path is not None
+            else documents[0]
+            if documents
+            else resolved_cwd
         )
-
-    for candidate in _walk_roots(resolved_cwd):
-        walter_docs = candidate / "walter_docs"
-        state_path = walter_docs / "swarm_state.json"
-        if state_path.is_file():
-            return SwarmContext(
-                project_root=candidate,
-                state_path=state_path,
-                document_path=_persisted_document_path(state_path, candidate),
-                walter_docs_present=True,
-                swarm_initialized=True,
-                detected_fcstd_files=tuple(),
-            )
-        if walter_docs.is_dir():
-            return SwarmContext(
-                project_root=candidate,
-                state_path=state_path,
-                document_path=None,
-                walter_docs_present=True,
-                swarm_initialized=False,
-                detected_fcstd_files=tuple(),
-            )
-
-    detected = tuple(
-        sorted(
-            (
-                path.resolve()
-                for path in resolved_cwd.glob("*.FCStd")
-                if path.is_file()
-            ),
-            key=lambda path: path.name,
+        root = explicit_project or resolve_project_root(
+            (resolved_cwd / Path(source)).resolve()
+            if source and not Path(source).is_absolute()
+            else source,
+            project_rooted=True,
         )
-    )
-    project_root: Path | None = None
-    state_path: Path | None = None
-    if detected:
-        project_root, state_path = project_paths(detected[0])
+    else:
+        root = explicit_project or resolve_project_root(
+            resolved_cwd, project_rooted=True
+        )
+    if not root.is_dir():
+        raise ValueError("project_root must identify an existing directory")
+    root = root.resolve()
+    state_path = root / "walter_docs" / "swarm_state.json"
+    project_documents = discover_project_documents(root)
+    stored = _load_state_file(state_path)
+    if document_path is None and documents is None and stored is not None:
+        raw_targets = stored.get("target_documents")
+        targets = (
+            tuple(item for item in raw_targets if isinstance(item, str))
+            if isinstance(raw_targets, list)
+            else ()
+        )
+        if "target_documents" not in stored:
+            persisted = _persisted_document_path(stored, root)
+            if persisted is not None:
+                targets = (_relative_document_path(root, persisted),)
+        primary = (
+            (root / targets[0]).resolve()
+            if len(targets) == 1
+            else _persisted_document_path(stored, root)
+        )
+    else:
+        targets, primary = normalize_document_selection(
+            root,
+            project_documents,
+            documents,
+            document_path,
+            resolved_cwd,
+        )
     return SwarmContext(
-        project_root=project_root,
+        project_root=root,
         state_path=state_path,
-        document_path=detected[0] if len(detected) == 1 else None,
-        walter_docs_present=False,
-        swarm_initialized=False,
-        detected_fcstd_files=detected,
+        document_path=primary,
+        target_documents=targets,
+        project_documents=project_documents,
+        walter_docs_present=(root / "walter_docs").is_dir(),
+        swarm_initialized=state_path.is_file(),
+        detected_fcstd_files=project_documents,
     )
 
 
@@ -235,19 +317,61 @@ class AtomicStateStore:
         document_path: str | Path | None,
         *,
         project_root: str | Path | None = None,
+        target_documents: Sequence[str] | None = None,
+        project_documents: Sequence[str] | None = None,
+        goal: str | None = None,
     ) -> None:
-        self.document_path = (
+        if project_root is not None:
+            self.project_root = Path(project_root).expanduser().resolve()
+            self.path = self.project_root / "walter_docs" / "swarm_state.json"
+        elif document_path is not None:
+            self.project_root, self.path = project_paths(document_path)
+        else:
+            raise ValueError("document_path or project_root is required")
+        explicit_document = (
             Path(document_path).expanduser().resolve()
             if document_path is not None
             else None
         )
-        if project_root is not None:
-            self.project_root = Path(project_root).expanduser().resolve()
-            self.path = self.project_root / "walter_docs" / "swarm_state.json"
-        elif self.document_path is not None:
-            self.project_root, self.path = project_paths(self.document_path)
+        if explicit_document is not None:
+            _relative_document_path(self.project_root, explicit_document)
+        inventory = list(
+            project_documents
+            if project_documents is not None
+            else discover_project_documents(self.project_root)
+        )
+        if explicit_document is not None:
+            explicit_relative = _relative_document_path(
+                self.project_root, explicit_document
+            )
+            if explicit_relative not in inventory:
+                inventory.append(explicit_relative)
+        self.project_documents = tuple(sorted(set(inventory)))
+        if target_documents is None:
+            targets = (
+                (_relative_document_path(self.project_root, explicit_document),)
+                if explicit_document is not None
+                else ((self.project_documents[0],) if len(self.project_documents) == 1 else ())
+            )
         else:
-            raise ValueError("document_path or project_root is required")
+            targets = tuple(target_documents)
+            for target in targets:
+                if not isinstance(target, str):
+                    raise ValueError("target_documents must contain relative POSIX paths")
+                _relative_document_path(self.project_root, self.project_root / target)
+                if "\\" in target or Path(target).is_absolute():
+                    raise ValueError("target_documents must use relative POSIX paths")
+        self.target_documents = tuple(sorted(set(targets)))
+        self.document_path = (
+            explicit_document
+            if explicit_document is not None
+            else (
+                (self.project_root / self.target_documents[0]).resolve()
+                if len(self.target_documents) == 1
+                else None
+            )
+        )
+        self.goal = goal
 
     @property
     def exists(self) -> bool:
@@ -264,7 +388,60 @@ class AtomicStateStore:
         if not isinstance(value, dict) or value.get("schema_version") != 1:
             raise StateConflictError("Unsupported swarm state format")
         self._validate_state(value)
-        return value
+        normalized = dict(value)
+        normalized["project_root"] = str(self.project_root)
+        if "target_documents" not in normalized:
+            legacy_document = _persisted_document_path(normalized, self.project_root)
+            if legacy_document is not None:
+                try:
+                    normalized["target_documents"] = [
+                        _relative_document_path(self.project_root, legacy_document)
+                    ]
+                except ValueError as exc:
+                    raise StateConflictError(
+                        "Swarm legacy document_path must stay inside project_root"
+                    ) from exc
+            else:
+                normalized["target_documents"] = []
+        normalized["project_documents"] = list(self.project_documents)
+        canonical_targets: list[str] = []
+        for target in normalized["target_documents"]:
+            target_path = Path(target)
+            if "\\" in target or target_path.is_absolute():
+                raise StateConflictError(
+                    "Swarm target_documents must use relative POSIX paths"
+                )
+            try:
+                canonical = _relative_document_path(
+                    self.project_root, self.project_root / target_path
+                )
+            except ValueError as exc:
+                raise StateConflictError(
+                    "Swarm target_documents must stay inside project_root"
+                ) from exc
+            if canonical != target or canonical not in self.project_documents:
+                raise StateConflictError(
+                    "Swarm target_documents must identify current project documents"
+                )
+            canonical_targets.append(canonical)
+        normalized["target_documents"] = sorted(set(canonical_targets))
+        binding = {
+            "project_documents": list(self.project_documents),
+            "target_documents": list(normalized["target_documents"]),
+        }
+        if normalized["pending_packet"] is not None:
+            normalized["pending_packet"] = {
+                **normalized["pending_packet"],
+                **binding,
+            }
+        normalized["packet_queue"] = [
+            {**packet, **binding} for packet in normalized["packet_queue"]
+        ]
+        normalized["history"] = [
+            {**record, "packet": {**record["packet"], **binding}}
+            for record in normalized["history"]
+        ]
+        return normalized
 
     @staticmethod
     def _validate_state(value: dict[str, Any]) -> None:
@@ -331,13 +508,28 @@ class AtomicStateStore:
             not isinstance(value["document_path"], str) or not value["document_path"].strip()
         ):
             raise StateConflictError("Swarm document_path must be a non-empty string")
+        if "project_root" in value and (
+            not isinstance(value["project_root"], str)
+            or not value["project_root"].strip()
+        ):
+            raise StateConflictError("Swarm project_root must be a non-empty string")
+        for name in ("target_documents", "project_documents"):
+            if name in value and (
+                not isinstance(value[name], list)
+                or any(not isinstance(item, str) or not item for item in value[name])
+            ):
+                raise StateConflictError(f"Swarm {name} must be an array of paths")
+        if "goal" in value and (
+            not isinstance(value["goal"], str) or not value["goal"].strip()
+        ):
+            raise StateConflictError("Swarm goal must be a non-empty string")
         if not isinstance(value["updated_at"], (int, float)) or isinstance(
             value["updated_at"], bool
         ):
             raise StateConflictError("Swarm updated_at must be numeric")
 
     def default_state(self) -> dict[str, Any]:
-        return {
+        state: dict[str, Any] = {
             "schema_version": 1,
             "status": "IDLE",
             "next_role": None,
@@ -348,20 +540,43 @@ class AtomicStateStore:
             "fix_order": None,
             "packet_queue": [],
             "pending_stage": None,
+            "project_root": str(self.project_root),
+            "target_documents": list(self.target_documents),
+            "project_documents": list(self.project_documents),
             "updated_at": time.time(),
         }
+        if self.document_path is not None:
+            state["document_path"] = str(self.document_path)
+        if self.goal is not None:
+            state["goal"] = self.goal
+        return state
 
     def initialize(
         self,
         packet: TaskPacket | Sequence[TaskPacket] | None = None,
+        *,
+        goal: str | None = None,
     ) -> dict[str, Any]:
         state = self.default_state()
-        if self.document_path is not None:
-            state["document_path"] = str(self.document_path)
+        selected_goal = goal if goal is not None else self.goal
+        if selected_goal is not None:
+            if not isinstance(selected_goal, str) or not selected_goal.strip():
+                raise StateConflictError("Swarm goal must be a non-empty string")
+            state["goal"] = selected_goal.strip()
         packets = list(packet) if isinstance(packet, Sequence) else [packet]
         packets = [item for item in packets if item is not None]
         if any(not isinstance(item, TaskPacket) for item in packets):
             raise StateConflictError("Swarm route must contain TaskPacket objects")
+        packets = [
+            TaskPacket.from_dict(
+                {
+                    **item.to_dict(),
+                    "project_documents": list(self.project_documents),
+                    "target_documents": list(self.target_documents),
+                }
+            )
+            for item in packets
+        ]
         if packets:
             first = packets[0]
             state.update(
@@ -379,6 +594,13 @@ class AtomicStateStore:
 
     def save(self, state: dict[str, Any]) -> None:
         state["schema_version"] = 1
+        state["project_root"] = str(self.project_root)
+        state["target_documents"] = list(
+            state.get("target_documents", self.target_documents)
+        )
+        state["project_documents"] = list(self.project_documents)
+        if self.document_path is not None:
+            state.setdefault("document_path", str(self.document_path))
         state["updated_at"] = time.time()
         _atomic_json_write(self.path, state)
 
@@ -390,6 +612,13 @@ class AtomicStateStore:
         stage: str = "default",
     ) -> dict[str, Any]:
         state = self.load()
+        packet = TaskPacket.from_dict(
+            {
+                **packet.to_dict(),
+                "project_documents": list(state["project_documents"]),
+                "target_documents": list(state["target_documents"]),
+            }
+        )
         if stage == "default":
             stage = stage_id(packet)
         if state.get("pending_packet") is not None:

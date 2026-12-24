@@ -20,28 +20,34 @@ description: Coordinate role-isolated engineering workers through the standalone
    worker owns each FreeCAD mutation.
 6. Stop for an explicit `Go`. Do not initialize state, create a lease, start a
    worker, or mutate FreeCAD before that approval.
-7. After `Go`, run `walter swarm init` once with the approved task and route.
-   Inside a project directory, a single `.FCStd` file is selected automatically;
-   use `--document-path` only for explicit selection or backwards-compatible
-   automation. Treat its JSON response as authoritative orchestration state.
-8. Run exactly one `walter swarm step` (`walter-swarm step` in architecture
-   contracts) at a time. Validate the structured JSON status before selecting
-   the next approved worker turn. From the project root or a nested project
-   folder, `walter swarm status` and `walter swarm step` resume the nearest
-   initialized `walter_docs/swarm_state.json` without path flags.
-9. Workers receive only their immutable role card and current TaskPacket.
+7. After `Go`, run `walter swarm init --goal "..."` once with the approved task
+   and route. A project may contain zero, one, or many nested `.FCStd` files.
+   Omit selection flags for project-wide work, or use `--documents PATH ...` to
+   scope the goal. `--document-path PATH` remains the one-file compatibility
+   shorthand. Treat the JSON response as authoritative orchestration state.
+8. `status`, `init`, `step`, `run`, and `release-lease` resolve the project root
+   upward from the current directory. They use existing `walter_docs/`, `.git`,
+   and standard CAD subfolders, and work from the root or nested folders without
+   path flags. `--project-root PATH` may make the root explicit.
+9. Run exactly one `walter swarm step` at a time (`walter-swarm step` is an
+   architecture label, not a supported CLI entrypoint). Validate the structured
+   JSON status before selecting the next approved worker turn. Confirm
+   `project_root`, `project_documents`, and `target_documents` before work
+   begins; an empty target list means project-wide or not yet narrowed.
+10. Workers receive only their immutable role card and current TaskPacket,
+   including the sorted project inventory and exact target-document scope.
    Never provide prior chat history, unrelated memory, hidden planning, or
    another role's unredacted prompt.
-10. Resume from `walter_docs/swarm_state.json`; never reconstruct state from
+11. Resume from `walter_docs/swarm_state.json`; never reconstruct state from
     chat. Each completed worker turn must have a durable checkpoint.
-11. Consolidate `fdm`, `electroplating`, and `painting` technologist verdicts
+12. Consolidate `fdm`, `electroplating`, and `painting` technologist verdicts
     into one Fix Order before the builder receives manufacturing feedback.
-12. If a stage exceeds two rework cycles, stop at
+13. If a stage exceeds two rework cycles, stop at
     `ESCALATE_TO_ENGINEER`. Report the blocker, evidence, and next safe choice;
     never bypass the circuit breaker.
-13. Report `DONE` with deliverables, state revision, verification evidence,
+14. Report `DONE` with deliverables, state revision, verification evidence,
     and residual constraints. Suggest `/clear` with a three-line Stage S2
     handoff after completion.
-14. The orchestrator must not edit FreeCAD, bypass worker access policy,
+15. The orchestrator must not edit FreeCAD, bypass worker access policy,
     fabricate WorkerVerdicts, release an active lease, or continue past a
     blocked or escalated state.

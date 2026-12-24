@@ -50,6 +50,7 @@ from walter_swarm.runner import SwarmRunner, doctor
 from walter_swarm.state import (
     AtomicStateStore,
     consolidate_fix_order,
+    discover_project_documents,
     resolve_swarm_context,
 )
 
@@ -1338,9 +1339,12 @@ def test_status_without_swarm_state_is_structured(
     payload = json.loads(capsys.readouterr().out)
 
     assert payload["ok"] is True
-    assert payload["project_detected"] is create_project_memory
+    assert payload["project_detected"] is True
+    assert payload["project_root"] == str(tmp_path.resolve())
     assert payload["swarm_initialized"] is False
-    assert payload["detected_fcstd_files"] == []
+    assert payload["project_document_count"] == 0
+    assert payload["project_documents"] == []
+    assert payload["target_documents"] == []
     assert isinstance(payload["hint"], str)
 
 
@@ -1359,7 +1363,8 @@ def test_swarm_context_search_stops_at_home_boundary(
     context = resolve_swarm_context(project)
 
     assert context.swarm_initialized is False
-    assert context.project_root is None
+    assert context.project_root == project.resolve()
+    assert context.project_documents == ()
 
 
 def test_init_auto_selects_single_fcstd_and_persists_document_path(
@@ -1381,25 +1386,40 @@ def test_init_auto_selects_single_fcstd_and_persists_document_path(
     )["document_path"] == str(document.resolve())
 
 
-def test_init_rejects_ambiguous_fcstd_files(
+def test_init_accepts_multi_file_project_and_reports_nested_status(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    documents = [tmp_path / "b.FCStd", tmp_path / "a.FCStd"]
+    documents = [
+        tmp_path / "00_master" / "master.FCStd",
+        tmp_path / "01_parts" / "nested" / "part.FCStd",
+    ]
     for document in documents:
+        document.parent.mkdir(parents=True, exist_ok=True)
         document.write_bytes(b"fixture")
     monkeypatch.chdir(tmp_path)
 
-    assert swarm_cli_main(["init"]) == 1
+    assert swarm_cli_main(["init", "--goal", "Review the project assembly"]) == 0
     payload = json.loads(capsys.readouterr().out)
 
-    assert payload["ok"] is False
-    assert payload["error"]["code"] == "SWARM_AMBIGUOUS_DOCUMENT"
-    assert payload["error"]["details"]["candidates"] == [
-        str(tmp_path / "a.FCStd"),
-        str(tmp_path / "b.FCStd"),
+    assert payload["ok"] is True
+    assert payload["state"]["goal"] == "Review the project assembly"
+    assert payload["state"]["project_documents"] == [
+        "00_master/master.FCStd",
+        "01_parts/nested/part.FCStd",
     ]
+    assert payload["state"]["target_documents"] == []
+    assert "document_path" not in payload["state"]
+
+    for cwd in (tmp_path, documents[1].parent):
+        monkeypatch.chdir(cwd)
+        assert swarm_cli_main(["status"]) == 0
+        status = json.loads(capsys.readouterr().out)["state"]
+        assert status["project_root"] == str(tmp_path.resolve())
+        assert status["swarm_initialized"] is True
+        assert status["project_documents"] == payload["state"]["project_documents"]
+        assert status["target_documents"] == []
 
 
 def test_explicit_document_path_overrides_cwd_discovery(
@@ -1426,6 +1446,161 @@ def test_explicit_document_path_overrides_cwd_discovery(
 
     assert payload["state"]["project_root"] == str(explicit_project.resolve())
     assert payload["state"]["document_path"] == str(explicit_document.resolve())
+    assert payload["state"]["target_documents"] == ["explicit.FCStd"]
+
+
+def test_discover_project_documents_is_recursive_sorted_and_ignored(
+    tmp_path: Path,
+) -> None:
+    included = [
+        tmp_path / "00_master" / "master.FCStd",
+        tmp_path / "01_parts" / "final" / "part.FCStd",
+    ]
+    ignored = [
+        tmp_path / ".git" / "secret.FCStd",
+        tmp_path / ".hidden" / "secret.FCStd",
+        tmp_path / "walter_docs" / "state.FCStd",
+        tmp_path / "01_parts" / "part.FCStd1",
+        tmp_path / "01_parts" / "notes.txt",
+    ]
+    for path in included + ignored:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fixture")
+
+    assert discover_project_documents(tmp_path) == (
+        "00_master/master.FCStd",
+        "01_parts/final/part.FCStd",
+    )
+
+
+def test_multi_file_step_resumes_from_root_and_nested_folder(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    first = tmp_path / "00_master" / "master.FCStd"
+    second = tmp_path / "01_parts" / "final" / "part.FCStd"
+    for document in (first, second):
+        document.parent.mkdir(parents=True, exist_ok=True)
+        document.write_bytes(b"fixture")
+    packets = [
+        {
+            "role": "qa",
+            "process_profile": None,
+            "constraints_ledger": ["verify one solid"],
+            "expected_state": "revision:1",
+            "task": "Verify master model",
+        },
+        {
+            "role": "designer",
+            "process_profile": None,
+            "constraints_ledger": ["preserve interfaces"],
+            "expected_state": "revision:2",
+            "task": "Review part interfaces",
+        },
+    ]
+    monkeypatch.setattr(
+        "walter_swarm.runner.SwarmConfig.load",
+        lambda: SwarmConfig(default=BackendSpec("mock"), roles={}),
+    )
+    monkeypatch.chdir(tmp_path)
+    assert swarm_cli_main(
+        ["init", "--packet", json.dumps(packets)]
+    ) == 0
+    capsys.readouterr()
+
+    monkeypatch.chdir(tmp_path)
+    assert swarm_cli_main(["step"]) == 0
+    root_step = json.loads(capsys.readouterr().out)
+    assert root_step["state"]["status"] == "READY"
+    assert root_step["state"]["pending_packet"]["project_documents"] == [
+        "00_master/master.FCStd",
+        "01_parts/final/part.FCStd",
+    ]
+
+    monkeypatch.chdir(second.parent)
+    assert swarm_cli_main(["step"]) == 0
+    nested_step = json.loads(capsys.readouterr().out)
+    assert nested_step["state"]["status"] == "DONE"
+    assert nested_step["state"]["target_documents"] == []
+
+
+def test_documents_flag_scopes_multi_file_packet_to_sorted_targets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    documents = [
+        tmp_path / "00_master" / "master.FCStd",
+        tmp_path / "01_parts" / "part.FCStd",
+    ]
+    for document in documents:
+        document.parent.mkdir(parents=True, exist_ok=True)
+        document.write_bytes(b"fixture")
+    packet = {
+        "role": "qa",
+        "process_profile": None,
+        "constraints_ledger": [],
+        "expected_state": "revision:1",
+        "task": "Verify selected documents",
+    }
+    monkeypatch.chdir(tmp_path)
+
+    assert swarm_cli_main(
+        [
+            "init",
+            "--documents",
+            "01_parts/part.FCStd",
+            "00_master/master.FCStd",
+            "--packet",
+            json.dumps(packet),
+        ]
+    ) == 0
+    state = json.loads(capsys.readouterr().out)["state"]
+
+    assert state["target_documents"] == [
+        "00_master/master.FCStd",
+        "01_parts/part.FCStd",
+    ]
+    assert "document_path" not in state
+    assert state["pending_packet"]["target_documents"] == state["target_documents"]
+    assert state["pending_packet"]["project_documents"] == [
+        "00_master/master.FCStd",
+        "01_parts/part.FCStd",
+    ]
+
+
+def test_legacy_single_file_state_and_document_path_are_compatible(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    document = tmp_path / "01_parts" / "legacy.FCStd"
+    document.parent.mkdir()
+    document.write_bytes(b"fixture")
+    legacy_store = AtomicStateStore(document)
+    legacy = legacy_store.default_state()
+    for key in ("project_root", "target_documents", "project_documents"):
+        legacy.pop(key, None)
+    legacy["document_path"] = str(document.resolve())
+    legacy_store.path.parent.mkdir(parents=True, exist_ok=True)
+    legacy_store.path.write_text(json.dumps(legacy), encoding="utf-8")
+    monkeypatch.chdir(document.parent)
+
+    assert swarm_cli_main(["status"]) == 0
+    status = json.loads(capsys.readouterr().out)["state"]
+
+    assert status["project_root"] == str(tmp_path.resolve())
+    assert status["document_path"] == str(document.resolve())
+    assert status["target_documents"] == ["01_parts/legacy.FCStd"]
+    assert status["project_documents"] == ["01_parts/legacy.FCStd"]
+
+    assert swarm_cli_main(
+        ["status", "--document-path", str(document.resolve())]
+    ) == 0
+    explicit = json.loads(capsys.readouterr().out)["state"]
+    assert explicit["target_documents"] == ["01_parts/legacy.FCStd"]
+    assert explicit["document_path"] == str(document.resolve())
 
 
 def test_entrypoint_is_installed() -> None:

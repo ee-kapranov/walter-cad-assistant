@@ -491,4 +491,7 @@ def test_runner_e2e_init_then_step_with_mock_config(tmp_path: Path) -> None:
     assert result["state"]["status"] == "DONE"
     assert result["state"]["last_verdict"]["role"] == "qa"
     assert not runner.lease_path.exists()
-    assert result["state"]["history"][0]["packet"] == initial.to_dict()
+    expected_packet = initial.to_dict()
+    expected_packet["project_documents"] = ["00_master/part.FCStd"]
+    expected_packet["target_documents"] = ["00_master/part.FCStd"]
+    assert result["state"]["history"][0]["packet"] == expected_packet

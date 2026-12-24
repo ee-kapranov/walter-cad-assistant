@@ -10,7 +10,7 @@ import sys
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +34,9 @@ class SwarmRunner:
         document_path: str | Path | None,
         *,
         project_root: str | Path | None = None,
+        target_documents: Sequence[str] | None = None,
+        project_documents: Sequence[str] | None = None,
+        goal: str | None = None,
         config: SwarmConfig | None = None,
         backend_factory: BackendFactory = create_backend,
         lease_ttl_seconds: float = 600.0,
@@ -44,6 +47,9 @@ class SwarmRunner:
         self.store = AtomicStateStore(
             self.document_path,
             project_root=project_root,
+            target_documents=target_documents,
+            project_documents=project_documents,
+            goal=goal,
         )
         self.config = config or SwarmConfig.load()
         self.backend_factory = backend_factory
@@ -76,8 +82,14 @@ class SwarmRunner:
         | Mapping[str, Any]
         | list[TaskPacket | Mapping[str, Any]]
         | None = None,
+        *,
+        goal: str | None = None,
     ) -> dict[str, Any]:
         route = self._normalize_route(packet)
+        if isinstance(route, list):
+            route = [self._bind_project(item) for item in route]
+        elif isinstance(route, TaskPacket):
+            route = self._bind_project(route)
         with WorkerLease(self.lease_path, "orchestrator"):
             current = self.store.load()
             if current["status"] not in {
@@ -89,7 +101,16 @@ class SwarmRunner:
                 raise StateConflictError(
                     "Cannot initialize over an active or resumable swarm stage"
                 )
-            return self.store.initialize(route)
+            return self.store.initialize(route, goal=goal)
+
+    def _bind_project(self, packet: TaskPacket) -> TaskPacket:
+        return TaskPacket.from_dict(
+            {
+                **packet.to_dict(),
+                "project_documents": list(self.store.project_documents),
+                "target_documents": list(self.store.target_documents),
+            }
+        )
 
     def _mcp_config_directory(
         self,
@@ -146,6 +167,7 @@ class SwarmRunner:
             packet = TaskPacket.from_dict(packet)
         if not isinstance(packet, TaskPacket):
             raise ContractError("packet must be a TaskPacket or strict JSON object")
+        packet = self._bind_project(packet)
         state = self.store.load()
         pending_raw = state.get("pending_packet")
         if explicit_packet and pending_raw is not None:
@@ -266,7 +288,11 @@ class SwarmRunner:
     def status(self) -> dict[str, Any]:
         state = self.store.load()
         state["lease_active"] = self.lease_path.exists()
+        state["swarm_initialized"] = True
         state["project_root"] = str(self.store.project_root)
+        state["project_document_count"] = len(self.store.project_documents)
+        state["project_documents"] = list(self.store.project_documents)
+        state["target_documents"] = list(self.store.target_documents)
         state["document_path"] = (
             str(self.document_path)
             if self.document_path is not None

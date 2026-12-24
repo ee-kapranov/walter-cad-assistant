@@ -21,16 +21,33 @@ class ProjectPathError(ValueError):
     """A project-local path violates the containment contract."""
 
 
-def resolve_project_root(doc_path: str | Path) -> Path:
-    """Resolve project memory next to the active document's project."""
+def resolve_project_root(
+    doc_path: str | Path,
+    *,
+    project_rooted: bool = False,
+) -> Path:
+    """Resolve a project, retaining legacy document memory behavior by default."""
     path = Path(doc_path).expanduser()
     path = path.resolve() if path.is_absolute() else (Path.cwd() / path).resolve()
-    start = path.parent
+    if not project_rooted:
+        start = path.parent
+        candidate = start
+        for _ in range(5):
+            if candidate.name in KNOWN_CAD_SUBFOLDERS:
+                return candidate.parent
+            if candidate.parent == candidate:
+                break
+            candidate = candidate.parent
+        return start
+    start = path.parent if path.is_file() or path.suffix.casefold() == ".fcstd" else path
+    home = Path.home().resolve()
     candidate = start
-    for _ in range(5):
+    while True:
+        if (candidate / "walter_docs").is_dir() or (candidate / ".git").exists():
+            return candidate
         if candidate.name in KNOWN_CAD_SUBFOLDERS:
             return candidate.parent
-        if candidate.parent == candidate:
+        if candidate == home or candidate.parent == candidate:
             break
         candidate = candidate.parent
     return start

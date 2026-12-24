@@ -6,6 +6,7 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
+from pathlib import PurePosixPath
 from typing import Any
 
 from .errors import ContractError
@@ -13,6 +14,7 @@ from .roles import PROCESS_PROFILES, get_role
 
 MAX_CONSTRAINTS = 15
 MAX_TASK_LENGTH = 12_000
+MAX_PROJECT_DOCUMENTS = 10_000
 _INJECTION_PATTERNS = (
     re.compile(r"(?i)\bignore\s+(all\s+)?previous\s+instructions\b"),
     re.compile(r"(?i)\byou\s+are\s+now\s+system\b"),
@@ -71,6 +73,22 @@ def _string_list(value: Any, name: str, *, maximum: int) -> list[str]:
     ]
 
 
+def _document_list(value: Any, name: str) -> tuple[str, ...]:
+    paths = _string_list(value, name, maximum=MAX_PROJECT_DOCUMENTS)
+    normalized: list[str] = []
+    for path in paths:
+        relative = PurePosixPath(path)
+        if (
+            "\\" in path
+            or relative.is_absolute()
+            or any(part in {"", ".", ".."} for part in relative.parts)
+            or not path.endswith(".FCStd")
+        ):
+            raise ContractError(f"{name} must contain project-relative .FCStd paths")
+        normalized.append(relative.as_posix())
+    return tuple(normalized)
+
+
 @dataclass(frozen=True)
 class TaskPacket:
     role: str
@@ -78,15 +96,30 @@ class TaskPacket:
     constraints_ledger: tuple[str, ...]
     expected_state: str
     task: str
+    project_documents: tuple[str, ...] = field(default_factory=tuple)
+    target_documents: tuple[str, ...] = field(default_factory=tuple)
 
     @classmethod
     def from_dict(cls, value: Mapping[str, Any]) -> TaskPacket:
         data = _mapping(value, "TaskPacket")
-        _exact_keys(
-            data,
-            {"role", "process_profile", "constraints_ledger", "expected_state", "task"},
-            "TaskPacket",
-        )
+        required = {
+            "role",
+            "process_profile",
+            "constraints_ledger",
+            "expected_state",
+            "task",
+        }
+        optional = {"project_documents", "target_documents"}
+        missing = required - set(data)
+        additional = set(data) - required - optional
+        if missing or additional:
+            raise ContractError(
+                "TaskPacket fields do not match the strict contract",
+                details={
+                    "missing": sorted(missing),
+                    "additional": sorted(additional),
+                },
+            )
         role_id = data["role"]
         if not isinstance(role_id, str):
             raise ContractError("TaskPacket.role must be a string")
@@ -106,11 +139,31 @@ class TaskPacket:
         task = sanitize_untrusted_text(
             data["task"], field_name="task", max_length=MAX_TASK_LENGTH
         )
-        return cls(role_id, process_profile, tuple(ledger), expected, task)
+        project_documents = _document_list(
+            data.get("project_documents", []), "project_documents"
+        )
+        target_documents = _document_list(
+            data.get("target_documents", []), "target_documents"
+        )
+        if target_documents and not set(target_documents).issubset(project_documents):
+            raise ContractError(
+                "TaskPacket.target_documents must be present in project_documents"
+            )
+        return cls(
+            role_id,
+            process_profile,
+            tuple(ledger),
+            expected,
+            task,
+            project_documents,
+            target_documents,
+        )
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["constraints_ledger"] = list(self.constraints_ledger)
+        data["project_documents"] = list(self.project_documents)
+        data["target_documents"] = list(self.target_documents)
         return data
 
 

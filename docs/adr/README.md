@@ -70,6 +70,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0064](0064-remove-kicad-integration.md) | Remove KiCad Integration | Accepted | 2026-12-24 | `walter_bridge`, `walter_mcp`, `skills`, `scripts`, `tests`, `docs` |
 | [ADR-0065](0065-parametric-reverse-engineering-from-imported-solid.md) | Parametric Reverse Engineering from an Imported Solid | Accepted | 2026-12-24 | `walter_bridge`, `skills`, `docs` |
 | [ADR-0066](0066-lmstudio-stdio-mcp-worker.md) | LM Studio Stdio MCP Worker Loop | Proposed | 2026-12-24 | `walter_swarm`, `walter_mcp`, `tests`, `docs` |
+| [ADR-0067](0067-project-rooted-multi-file-swarm.md) | Project-Rooted Multi-File Swarm | Proposed | 2026-12-24 | `walter_bridge`, `walter_swarm`, `skills`, `tests`, `docs` |
 
 ## Quick Rules
 

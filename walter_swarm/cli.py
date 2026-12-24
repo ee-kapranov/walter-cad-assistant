@@ -19,8 +19,6 @@ from .config import (
 )
 from .contracts import TaskPacket, decode_json_object
 from .errors import (
-    SwarmAmbiguousDocumentError,
-    SwarmDocumentRequiredError,
     SwarmError,
     SwarmNotInitializedError,
 )
@@ -73,7 +71,7 @@ def _normalize_backend(value: str | None) -> str | None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="walter swarm",
-        description="Run structured W.A.L.T.E.R. swarm workflows against a saved FreeCAD document.",
+        description="Run structured W.A.L.T.E.R. swarm workflows in a multi-file CAD project.",
         epilog=(
             "Examples:\n"
             "  walter swarm status\n"
@@ -87,10 +85,23 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
+        "--project-root",
+        required=False,
+        metavar="PATH",
+        help="W.A.L.T.E.R. project root (resolved upward from CWD if omitted)",
+    )
+    document_selection = common.add_mutually_exclusive_group()
+    document_selection.add_argument(
         "--document-path",
         required=False,
         metavar="PATH",
-        help="Saved FreeCAD document (auto-detected from the current project if omitted)",
+        help="Legacy shorthand selecting one saved FreeCAD document",
+    )
+    document_selection.add_argument(
+        "--documents",
+        nargs="+",
+        metavar="PATH",
+        help="One or more project-relative or explicit .FCStd target paths",
     )
 
     init = commands.add_parser(
@@ -109,6 +120,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--packet",
         metavar="JSON",
         help="Strict TaskPacket JSON or an ordered JSON array of packets",
+    )
+    init.add_argument(
+        "--goal",
+        metavar="TEXT",
+        help="Engineering goal to persist with project-local swarm state",
     )
 
     step = commands.add_parser(
@@ -284,23 +300,12 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _fcstd_files(cwd: Path) -> tuple[Path, ...]:
-    return tuple(
-        sorted(
-            (path.resolve() for path in cwd.glob("*.FCStd") if path.is_file()),
-            key=lambda path: path.name,
-        )
-    )
-
-
 def _runner(context: SwarmContext) -> SwarmRunner:
-    if context.project_root is None:
-        raise SwarmNotInitializedError(
-            "No W.A.L.T.E.R. project with initialized swarm state was found",
-        )
     return SwarmRunner(
         context.document_path,
         project_root=context.project_root,
+        target_documents=context.target_documents,
+        project_documents=context.project_documents,
     )
 
 
@@ -309,58 +314,26 @@ def _require_initialized(context: SwarmContext) -> SwarmRunner:
         raise SwarmNotInitializedError(
             "Initialize swarm state in this project before running this command",
             details={
-                "project_root": str(context.project_root)
-                if context.project_root is not None
-                else None,
-                "hint": "Run `walter swarm init` from the folder containing one .FCStd file.",
+                "project_root": str(context.project_root),
+                "hint": "Run `walter swarm init` from the project root or a nested folder.",
             },
         )
     return _runner(context)
 
 
-def _resolve_init_context(
-    cwd: Path,
-    context: SwarmContext,
-) -> SwarmContext:
-    if context.document_path is not None:
-        return context
-    candidates = _fcstd_files(cwd)
-    if len(candidates) > 1:
-        raise SwarmAmbiguousDocumentError(
-            "Multiple FreeCAD documents were found; select one explicitly",
-            details={"candidates": [str(path) for path in candidates]},
-        )
-    if not candidates:
-        raise SwarmDocumentRequiredError(
-            "No FreeCAD document was found in the current directory",
-            details={
-                "cwd": str(cwd),
-                "hint": "Pass `--document-path PATH` or run init beside a single .FCStd file.",
-            },
-        )
-    return resolve_swarm_context(cwd, str(candidates[0]))
-
-
 def _uninitialized_status(context: SwarmContext, cwd: Path) -> dict[str, Any]:
-    detected = context.detected_fcstd_files or _fcstd_files(cwd)
-    project_detected = (
-        context.project_root is not None
-        or context.walter_docs_present
-        or bool(detected)
-    )
+    del cwd
+    targets = list(context.target_documents)
     return {
-        "project_detected": project_detected,
-        "project_root": str(context.project_root)
-        if context.project_root is not None
-        else None,
+        "project_detected": True,
+        "project_root": str(context.project_root),
         "swarm_initialized": False,
         "walter_docs_present": context.walter_docs_present,
-        "detected_fcstd_files": [str(path) for path in detected],
-        "hint": (
-            "Run `walter swarm init` to initialize swarm state."
-            if project_detected
-            else "Open a W.A.L.T.E.R. project directory or pass --document-path."
-        ),
+        "target_documents": targets,
+        "project_documents": list(context.project_documents),
+        "project_document_count": len(context.project_documents),
+        "detected_fcstd_files": list(context.detected_fcstd_files),
+        "hint": "Run `walter swarm init` to initialize swarm state.",
     }
 
 
@@ -460,11 +433,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return 0
         cwd = Path.cwd().resolve()
-        context = resolve_swarm_context(cwd, arguments.document_path)
+        context = resolve_swarm_context(
+            cwd,
+            arguments.document_path,
+            project_root=arguments.project_root,
+            documents=arguments.documents,
+        )
         if arguments.command == "init":
-            context = _resolve_init_context(cwd, context)
             runner = _runner(context)
-            _emit({"state": runner.init(_packet_from_args(arguments))})
+            _emit(
+                {
+                    "state": runner.init(
+                        _packet_from_args(arguments),
+                        goal=arguments.goal,
+                    )
+                }
+            )
         elif arguments.command == "step":
             runner = _require_initialized(context)
             packet = _packet_from_args(arguments)
