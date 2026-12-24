@@ -53,7 +53,7 @@ CHAT_BACKEND_ALIASES = {
 }
 
 DEFAULT_CONNECT_TIMEOUT_SECONDS = 15.0
-DEFAULT_TURN_TIMEOUT_SECONDS = 120.0
+DEFAULT_TURN_TIMEOUT_SECONDS = 20.0
 SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 
 CHAT_TOOLS: tuple[dict[str, Any], ...] = (
@@ -1017,7 +1017,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=None,
         metavar="SECONDS",
-        help="Overall chat turn timeout in seconds (default: trusted backend config)",
+        help="Overall chat turn timeout in seconds (default: 20)",
     )
     return parser
 
