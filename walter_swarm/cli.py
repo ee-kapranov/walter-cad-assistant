@@ -205,6 +205,31 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Release the lease even when it belongs to another active worker",
     )
+    steer = commands.add_parser(
+        "steer",
+        parents=[common],
+        help="Add an engineer correction to the current swarm route",
+        description="Atomically update the current constraints ledger.",
+        epilog=(
+            "Examples:\n"
+            '  walter swarm steer --note "Keep the mounting face unchanged"\n'
+            '  walter swarm steer --note "Preserve the approved clearance" '
+            "--rewind-to designer"
+        ),
+        formatter_class=WalterHelpFormatter,
+    )
+    steer.add_argument(
+        "--note",
+        required=True,
+        metavar="TEXT",
+        help="Constraint or correction to append to pending stages",
+    )
+    steer.add_argument(
+        "--rewind-to",
+        choices=sorted(ROLE_REGISTRY),
+        metavar="ROLE",
+        help="Rewind the route to the latest completed stage for this role",
+    )
 
     doctor_parser = commands.add_parser(
         "doctor",
@@ -470,6 +495,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif arguments.command == "release-lease":
             runner = _require_initialized(context)
             _emit({"released": release_lease(runner.lease_path, force=arguments.force)})
+        elif arguments.command == "steer":
+            runner = _require_initialized(context)
+            _emit(
+                {
+                    "state": runner.steer(
+                        arguments.note,
+                        rewind_to=arguments.rewind_to,
+                    )
+                }
+            )
         return 0
     except SwarmError as exc:
         _emit({"error": exc.as_dict()}, ok=False)

@@ -13,7 +13,12 @@ from typing import Any
 
 from walter_bridge.project import resolve_project_root
 
-from .contracts import TaskPacket, WorkerVerdict
+from .contracts import (
+    MAX_CONSTRAINTS,
+    TaskPacket,
+    WorkerVerdict,
+    sanitize_untrusted_text,
+)
 from .errors import CircuitBreakerError, StateConflictError
 from .permissions import restrict_private
 
@@ -603,6 +608,77 @@ class AtomicStateStore:
             state.setdefault("document_path", str(self.document_path))
         state["updated_at"] = time.time()
         _atomic_json_write(self.path, state)
+
+    def steer(
+        self,
+        note: str,
+        *,
+        rewind_to: str | None = None,
+    ) -> dict[str, Any]:
+        constraint = sanitize_untrusted_text(
+            note,
+            field_name="steering note",
+            max_length=2_000,
+        )
+        state = self.load()
+        packets: list[dict[str, Any]] = []
+        if state.get("pending_packet") is not None:
+            packets.append(dict(state["pending_packet"]))
+        packets.extend(dict(item) for item in state["packet_queue"])
+        if rewind_to is None and not packets:
+            raise StateConflictError("No pending swarm route is available to steer")
+
+        if rewind_to is not None:
+            from .roles import get_role
+
+            get_role(rewind_to)
+            matches = [
+                index
+                for index, record in enumerate(state["history"])
+                if record["packet"]["role"] == rewind_to
+            ]
+            if not matches:
+                raise StateConflictError(
+                    f"No completed swarm stage is available for role {rewind_to}"
+                )
+            rewind_index = matches[-1]
+            prior_packet = dict(state["history"][rewind_index]["packet"])
+            prior_packet["expected_state"] = state["expected_state"]
+            packets = [
+                prior_packet,
+                *[
+                    dict(record["packet"])
+                    for record in state["history"][rewind_index + 1 :]
+                ],
+                *packets,
+            ]
+            state["history"] = state["history"][:rewind_index]
+            state["last_verdict"] = (
+                dict(state["history"][-1]["verdict"]) if state["history"] else None
+            )
+            state["fix_order"] = None
+            state["rework_cycles"] = {}
+            state.pop("escalation", None)
+
+        normalized: list[dict[str, Any]] = []
+        for raw_packet in packets:
+            ledger = list(raw_packet["constraints_ledger"])
+            if constraint not in ledger:
+                if len(ledger) >= MAX_CONSTRAINTS:
+                    raise StateConflictError(
+                        "Steering would exceed the 15-entry constraints ledger"
+                    )
+                ledger.append(constraint)
+            raw_packet["constraints_ledger"] = ledger
+            normalized.append(TaskPacket.from_dict(raw_packet).to_dict())
+        state["pending_packet"] = normalized[0]
+        state["packet_queue"] = normalized[1:]
+        state["next_role"] = normalized[0]["role"]
+        state["pending_stage"] = stage_id(TaskPacket.from_dict(normalized[0]))
+        state["expected_state"] = normalized[0]["expected_state"]
+        state["status"] = "READY"
+        self.save(state)
+        return state
 
     def checkpoint(
         self,

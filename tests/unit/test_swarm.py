@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 import socket
@@ -28,6 +29,12 @@ from walter_swarm.backends import (
     LMStudioBackend,
     MockBackend,
     WorkerBackend,
+)
+from walter_swarm.chat import (
+    CHAT_TOOLS,
+    LMStudioChatREPL,
+    _run_external_chat,
+    build_copilot_chat_command,
 )
 from walter_swarm.cli import main as swarm_cli_main
 from walter_swarm.config import BackendSpec, SwarmConfig
@@ -296,6 +303,250 @@ def _verdict_json(packet: TaskPacket, status: str = "PASS") -> str:
             (),
         ).to_dict()
     )
+
+
+def test_unified_walter_routes_chat_and_preserves_existing_subcommands(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, list[str]]] = []
+    monkeypatch.setattr(
+        "walter_swarm.chat.main",
+        lambda arguments: calls.append(("chat", list(arguments))) or 0,
+    )
+    monkeypatch.setattr(
+        "walter_swarm.cli.main",
+        lambda arguments: calls.append(("swarm", list(arguments))) or 0,
+    )
+    monkeypatch.setattr(
+        "walter_mcp.cli.main",
+        lambda arguments: calls.append(("mcp", list(arguments))) or 0,
+    )
+
+    assert walter_main([]) == 0
+    assert walter_main(["chat", "--debug"]) == 0
+    assert walter_main(["swarm", "status"]) == 0
+    assert walter_main(["mcp", "doctor"]) == 0
+    assert walter_main(["msp", "doctor"]) == 0
+    assert calls == [
+        ("chat", []),
+        ("chat", ["--debug"]),
+        ("swarm", ["status"]),
+        ("mcp", ["doctor"]),
+        ("mcp", ["doctor"]),
+    ]
+
+
+def test_copilot_chat_builder_uses_verified_interactive_flags(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("walter_swarm.chat.shutil.which", lambda name: f"/bin/{name}")
+    command = build_copilot_chat_command(
+        BackendSpec(
+            backend="copilot_cli",
+            model="gpt-test",
+            command=("copilot-custom", "--base"),
+            extra_args=("--no-mouse",),
+        ),
+        tmp_path,
+        prompt="W.A.L.T.E.R. instructions",
+    )
+
+    assert command[:4] == ["copilot-custom", "--base", "-C", str(tmp_path)]
+    assert "--disable-builtin-mcps" in command
+    assert "--disable-client-telemetry" in command
+    assert command[command.index("-i") + 1] == "W.A.L.T.E.R. instructions"
+    assert command[-3:] == ["--model", "gpt-test", "--no-mouse"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission assertion")
+def test_copilot_chat_uses_private_zero_mcp_home_and_cleans_up(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("walter_swarm.chat.shutil.which", lambda name: f"/bin/{name}")
+    captured: dict[str, Any] = {}
+
+    def fake_run(
+        command: list[str],
+        *,
+        cwd: Path,
+        env: dict[str, str],
+        check: bool,
+    ) -> subprocess.CompletedProcess[list[str]]:
+        assert check is False
+        home = Path(env["HOME"])
+        copilot_home = Path(env["COPILOT_HOME"])
+        config = copilot_home / "mcp-config.json"
+        captured.update(
+            {
+                "command": command,
+                "cwd": cwd,
+                "home": home,
+                "mode": stat.S_IMODE(home.stat().st_mode),
+                "mcp": json.loads(config.read_text(encoding="utf-8")),
+            }
+        )
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr("walter_swarm.chat.subprocess.run", fake_run)
+
+    assert (
+        _run_external_chat(
+            BackendSpec(backend="copilot_cli", command=("copilot",)),
+            tmp_path,
+            debug=False,
+        )
+        == 0
+    )
+    assert captured["cwd"] == tmp_path
+    assert captured["mode"] == 0o700
+    assert captured["mcp"] == {"mcpServers": {}}
+    assert "--disable-mcp-server" in captured["command"]
+    assert "--disable-builtin-mcps" in captured["command"]
+    assert captured["home"].exists() is False
+
+
+def test_lmstudio_repl_dispatches_only_five_narrow_tools_over_loopback(
+    tmp_path: Path,
+) -> None:
+    packet = _packet()
+    calls = [
+        ("get_project_status", {}, "call-status"),
+        (
+            "init_project_plan",
+            {"goal": "Improve the approved part", "route": [packet.to_dict()]},
+            "call-plan",
+        ),
+        (
+            "steer_constraints",
+            {"note": "Keep the mounting face unchanged"},
+            "call-steer",
+        ),
+        ("run_next_step", {}, "call-step"),
+        ("release_lock", {}, "call-release"),
+    ]
+    responses = [
+        (
+            200,
+            _completion(
+                tool_calls=[
+                    _tool_call(name, arguments, call_id)
+                    for name, arguments, call_id in calls
+                ]
+            ),
+        ),
+        (200, _completion("The approved plan is complete.")),
+    ]
+    runner = SwarmRunner(
+        None,
+        project_root=tmp_path,
+        config=SwarmConfig(default=BackendSpec("mock"), roles={}),
+    )
+    output = io.StringIO()
+    prompts = iter(["Go", "/exit"])
+
+    with _mock_lmstudio(responses) as (endpoint, server):
+        repl = LMStudioChatREPL(
+            BackendSpec(
+                backend="lmstudio_api",
+                model="test-model",
+                endpoint=endpoint,
+            ),
+            runner,
+            input_func=lambda _prompt: next(prompts),
+            output=output,
+        )
+        assert repl.run() == 0
+
+    assert [item["function"]["name"] for item in CHAT_TOOLS] == [
+        "get_project_status",
+        "init_project_plan",
+        "run_next_step",
+        "steer_constraints",
+        "release_lock",
+    ]
+    assert len(server.requests) == 2
+    assert [
+        item["function"]["name"] for item in server.requests[0]["tools"]
+    ] == [
+        "get_project_status",
+        "init_project_plan",
+        "run_next_step",
+        "steer_constraints",
+        "release_lock",
+    ]
+    assert "W.A.L.T.E.R.: The approved plan is complete." in output.getvalue()
+    state = runner.status()
+    assert state["status"] == "DONE"
+    assert state["history"][0]["packet"]["constraints_ledger"] == [
+        "one valid solid",
+        "Keep the mounting face unchanged",
+    ]
+
+
+def test_lmstudio_repl_offline_error_has_start_command(tmp_path: Path) -> None:
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    runner = SwarmRunner(
+        None,
+        project_root=tmp_path,
+        config=SwarmConfig(default=BackendSpec("mock"), roles={}),
+    )
+    repl = LMStudioChatREPL(
+        BackendSpec(
+            backend="lmstudio_api",
+            endpoint=f"http://127.0.0.1:{port}/v1",
+            timeout_seconds=0.2,
+        ),
+        runner,
+    )
+
+    with pytest.raises(BackendError) as exc_info:
+        repl.run()
+    assert exc_info.value.details["hint"] == (
+        "lms server start --bind 127.0.0.1 --port 1234"
+    )
+
+
+def test_swarm_steer_updates_pending_ledger_and_atomically_rewinds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    document = tmp_path / "part.FCStd"
+    document.write_bytes(b"fixture")
+    route = [_packet("qa"), _packet("designer", expected_state="mock:revision:7")]
+    config = SwarmConfig(default=BackendSpec("mock"), roles={})
+    runner = SwarmRunner(document, config=config)
+    runner.init(route)
+    runner.step(backend_override=MockBackend())
+
+    pending = runner.steer("Preserve the approved clearance")
+    assert pending["pending_packet"]["constraints_ledger"][-1] == (
+        "Preserve the approved clearance"
+    )
+
+    rewound = runner.steer(
+        "Preserve the datum origin",
+        rewind_to="qa",
+    )
+    assert rewound["status"] == "READY"
+    assert rewound["history"] == []
+    assert rewound["pending_packet"]["role"] == "qa"
+    assert rewound["pending_packet"]["constraints_ledger"][-1] == (
+        "Preserve the datum origin"
+    )
+    assert rewound["packet_queue"][0]["role"] == "designer"
+    assert runner.store.load() == rewound
+
+    monkeypatch.chdir(tmp_path)
+    assert swarm_cli_main(
+        ["steer", "--note", "Keep the verified face", "--rewind-to", "qa"]
+    ) == 1
+    error = json.loads(capsys.readouterr().out)
+    assert error["error"]["code"] == "SWARM_STATE_CONFLICT"
 
 
 @pytest.mark.parametrize("role", ["orchestrator", "techwriter"])

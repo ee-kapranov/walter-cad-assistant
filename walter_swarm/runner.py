@@ -300,6 +300,15 @@ class SwarmRunner:
         )
         return state
 
+    def steer(
+        self,
+        note: str,
+        *,
+        rewind_to: str | None = None,
+    ) -> dict[str, Any]:
+        with WorkerLease(self.lease_path, "orchestrator"):
+            return self.store.steer(note, rewind_to=rewind_to)
+
 
 def doctor(config: SwarmConfig | None = None) -> dict[str, Any]:
     selected = config or SwarmConfig.load()
