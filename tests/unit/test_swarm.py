@@ -6,6 +6,10 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -19,12 +23,27 @@ from walter_mcp.cli import main as walter_mcp_main
 from walter_mcp.client import WalterClient, WalterClientError
 from walter_mcp.launcher import main as walter_main
 from walter_mcp.toolsets import TOOLSETS
-from walter_swarm.backends import GeminiBackend, MockBackend, WorkerBackend
+from walter_swarm.backends import (
+    GeminiBackend,
+    LMStudioBackend,
+    MockBackend,
+    WorkerBackend,
+)
 from walter_swarm.cli import main as swarm_cli_main
 from walter_swarm.config import BackendSpec, SwarmConfig
 from walter_swarm.contracts import TaskPacket, WorkerVerdict
-from walter_swarm.errors import CircuitBreakerError, LeaseError, StateConflictError
+from walter_swarm.errors import (
+    BackendError,
+    CircuitBreakerError,
+    LeaseError,
+    StateConflictError,
+)
 from walter_swarm.lock import WorkerLease
+from walter_swarm.mcp_stdio import (
+    MCPStdioClient,
+    MCPStdioError,
+    resolve_walter_mcp_command,
+)
 from walter_swarm.permissions import restrict_private
 from walter_swarm.roles import ROLE_REGISTRY
 from walter_swarm.runner import SwarmRunner, doctor
@@ -109,6 +128,145 @@ class EchoDispatcher:
         return future
 
 
+class MockLMStudio:
+    def __init__(self, responses: list[tuple[int, dict[str, Any]]]) -> None:
+        self.responses = list(responses)
+        self.requests: list[dict[str, Any]] = []
+        self.models = [{"id": "test-model"}]
+
+
+@contextmanager
+def _mock_lmstudio(
+    responses: list[tuple[int, dict[str, Any]]],
+) -> Iterator[tuple[str, MockLMStudio]]:
+    state = MockLMStudio(responses)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            if self.path != "/v1/models":
+                self._respond(404, {"error": "not found"})
+                return
+            self._respond(200, {"data": state.models})
+
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers.get("Content-Length", "0"))
+            state.requests.append(json.loads(self.rfile.read(length)))
+            if self.path != "/v1/chat/completions":
+                self._respond(404, {"error": "not found"})
+                return
+            if not state.responses:
+                self._respond(500, {"error": "unexpected request"})
+                return
+            status, payload = state.responses.pop(0)
+            self._respond(status, payload)
+
+        def log_message(self, _format: str, *_args: object) -> None:
+            return
+
+        def _respond(self, status: int, payload: dict[str, Any]) -> None:
+            encoded = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(
+        target=server.serve_forever,
+        daemon=True,
+        name="mock-lmstudio",
+    )
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/v1", state
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def _completion(
+    content: str | None = None,
+    tool_calls: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    message: dict[str, Any] = {
+        "role": "assistant",
+        "content": content,
+    }
+    if tool_calls is not None:
+        message["tool_calls"] = tool_calls
+    return {"choices": [{"message": message}]}
+
+
+def _tool_call(
+    name: str,
+    arguments: dict[str, Any],
+    call_id: str = "call-1",
+) -> dict[str, Any]:
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {
+            "name": name,
+            "arguments": json.dumps(arguments, sort_keys=True),
+        },
+    }
+
+
+class RecordingMCPClient:
+    def __init__(
+        self,
+        *,
+        tools: list[dict[str, Any]] | None = None,
+        call_results: list[dict[str, Any]] | None = None,
+    ) -> None:
+        self.tools = tools or [
+            {
+                "name": "query_document",
+                "description": "Read the document",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": False,
+                },
+            }
+        ]
+        self.call_results = list(call_results or [{"isError": False}])
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.closed = False
+        self.entered = False
+
+    def __enter__(self) -> RecordingMCPClient:
+        self.entered = True
+        return self
+
+    def __exit__(
+        self,
+        _exc_type: object,
+        _exc_value: object,
+        _traceback: object,
+    ) -> None:
+        self.closed = True
+
+    def list_tools(self, *, timeout: float | None = None) -> list[dict[str, Any]]:
+        del timeout
+        return self.tools
+
+    def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        *,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        del timeout
+        self.calls.append((name, arguments))
+        if self.call_results:
+            return self.call_results.pop(0)
+        return {"isError": False}
+
+
 def _packet(
     role: str = "qa",
     *,
@@ -123,6 +281,19 @@ def _packet(
             "expected_state": expected_state,
             "task": "Verify the approved task",
         }
+    )
+
+
+def _verdict_json(packet: TaskPacket, status: str = "PASS") -> str:
+    return json.dumps(
+        WorkerVerdict(
+            packet.role,
+            packet.process_profile,
+            status,
+            packet.expected_state,
+            ("verified locally",),
+            (),
+        ).to_dict()
     )
 
 
@@ -538,6 +709,401 @@ def test_runner_writes_private_gemini_settings_with_role_allowlist(
     }
 
 
+def test_lmstudio_multi_turn_tool_loop_returns_strict_verdict(
+    tmp_path: Path,
+) -> None:
+    packet = _packet("qa")
+    client = RecordingMCPClient(
+        call_results=[
+            {
+                "isError": False,
+                "content": [{"type": "text", "text": "revision is valid"}],
+            }
+        ]
+    )
+    launched: list[tuple[str, Path | None]] = []
+
+    def factory(
+        role: str,
+        *,
+        cwd: Path | None,
+        total_deadline: float,
+    ) -> RecordingMCPClient:
+        del total_deadline
+        launched.append((role, cwd))
+        return client
+
+    with _mock_lmstudio(
+        [
+            (200, _completion(tool_calls=[_tool_call("query_document", {})])),
+            (200, _completion(_verdict_json(packet))),
+        ]
+    ) as (endpoint, server):
+        verdict = LMStudioBackend(factory).execute(
+            packet,
+            role_prompt="ROLE",
+            spec=BackendSpec(
+                backend="lmstudio_api",
+                model="test-model",
+                endpoint=endpoint,
+            ),
+            mcp_config=None,
+            cwd=tmp_path,
+        )
+
+    assert verdict.role == "qa"
+    assert launched == [("qa", tmp_path)]
+    assert client.entered is True
+    assert client.closed is True
+    assert client.calls == [("query_document", {})]
+    assert len(server.requests) == 2
+    assert server.requests[0]["tools"][0]["function"]["name"] == "query_document"
+    assert server.requests[0].get("response_format") is None
+    assert server.requests[1]["messages"][-1]["role"] == "tool"
+    assert "revision is valid" in server.requests[1]["messages"][-1]["content"]
+
+
+def test_lmstudio_zero_mcp_role_spawns_nothing_and_sends_no_tools(
+    tmp_path: Path,
+) -> None:
+    packet = _packet("orchestrator")
+
+    def forbidden_factory(*_args: object, **_kwargs: object) -> RecordingMCPClient:
+        raise AssertionError("zero-MCP role spawned MCP")
+
+    with _mock_lmstudio(
+        [(200, _completion(_verdict_json(packet)))]
+    ) as (endpoint, server):
+        verdict = LMStudioBackend(forbidden_factory).execute(
+            packet,
+            role_prompt="ROLE",
+            spec=BackendSpec(
+                backend="lmstudio_api",
+                model="test-model",
+                endpoint=endpoint,
+            ),
+            mcp_config=None,
+            cwd=tmp_path,
+        )
+
+    assert verdict.role == "orchestrator"
+    assert len(server.requests) == 1
+    assert "tools" not in server.requests[0]
+    assert server.requests[0]["response_format"]["json_schema"]["name"] == (
+        "WorkerVerdict"
+    )
+
+
+def test_lmstudio_loop_preserves_role_write_forbidden_and_tears_down(
+    tmp_path: Path,
+) -> None:
+    packet = _packet("qa")
+    client = RecordingMCPClient(
+        tools=[
+            {
+                "name": "create_box",
+                "inputSchema": {"type": "object", "properties": {}},
+            }
+        ],
+        call_results=[
+            {
+                "isError": True,
+                "content": [
+                    {
+                        "type": "text",
+                        "text": '{"error_code":"ROLE_WRITE_FORBIDDEN","role":"qa"}',
+                    }
+                ],
+            }
+        ],
+    )
+    with _mock_lmstudio(
+        [
+            (
+                200,
+                _completion(
+                    tool_calls=[_tool_call("create_box", {"length": 10})]
+                ),
+            ),
+            (200, _completion(_verdict_json(packet, "BLOCKED"))),
+        ]
+    ) as (endpoint, server):
+        verdict = LMStudioBackend(lambda *_args, **_kwargs: client).execute(
+            packet,
+            role_prompt="ROLE",
+            spec=BackendSpec(
+                backend="lmstudio_api",
+                model="test-model",
+                endpoint=endpoint,
+            ),
+            mcp_config=None,
+            cwd=tmp_path,
+        )
+
+    assert verdict.status == "BLOCKED"
+    assert client.closed is True
+    tool_message = server.requests[1]["messages"][-1]
+    assert "ROLE_WRITE_FORBIDDEN" in tool_message["content"]
+
+
+def test_lmstudio_max_tool_turns_guard_stops_and_closes(
+    tmp_path: Path,
+) -> None:
+    packet = _packet("qa")
+    client = RecordingMCPClient()
+    tool_response = (200, _completion(tool_calls=[_tool_call("query_document", {})]))
+    with _mock_lmstudio([tool_response, tool_response, tool_response]) as (
+        endpoint,
+        server,
+    ), pytest.raises(BackendError) as exc_info:
+        LMStudioBackend(lambda *_args, **_kwargs: client).execute(
+            packet,
+            role_prompt="ROLE",
+            spec=BackendSpec(
+                backend="lmstudio_api",
+                model="test-model",
+                endpoint=endpoint,
+                max_tool_turns=2,
+            ),
+            mcp_config=None,
+            cwd=tmp_path,
+        )
+
+    assert exc_info.value.details["error_code"] == (
+        "LMSTUDIO_MAX_TOOL_TURNS_EXCEEDED"
+    )
+    assert len(server.requests) == 3
+    assert len(client.calls) == 2
+    assert client.closed is True
+
+
+def test_lmstudio_repeated_error_loop_breaker_closes_client(
+    tmp_path: Path,
+) -> None:
+    packet = _packet("qa")
+    failure = {
+        "isError": True,
+        "content": [
+            {"type": "text", "text": '{"error_code":"RECOMPUTE_FAILED"}'}
+        ],
+    }
+    client = RecordingMCPClient(
+        call_results=[failure, failure, failure],
+    )
+    response = (
+        200,
+        _completion(tool_calls=[_tool_call("query_document", {"detail": True})]),
+    )
+    with _mock_lmstudio([response, response, response]) as (
+        endpoint,
+        server,
+    ), pytest.raises(BackendError) as exc_info:
+        LMStudioBackend(lambda *_args, **_kwargs: client).execute(
+            packet,
+            role_prompt="ROLE",
+            spec=BackendSpec(
+                backend="lmstudio_api",
+                model="test-model",
+                endpoint=endpoint,
+                max_tool_turns=16,
+            ),
+            mcp_config=None,
+            cwd=tmp_path,
+        )
+
+    assert exc_info.value.details["error_code"] == "LMSTUDIO_REPEATED_TOOL_ERROR"
+    assert len(server.requests) == 3
+    assert len(client.calls) == 3
+    assert client.closed is True
+
+
+def test_lmstudio_tool_calling_unsupported_has_structured_error(
+    tmp_path: Path,
+) -> None:
+    packet = _packet("qa")
+    client = RecordingMCPClient()
+    with _mock_lmstudio(
+        [(400, {"error": "tool calling is unsupported by this model"})]
+    ) as (endpoint, _server), pytest.raises(BackendError) as exc_info:
+        LMStudioBackend(lambda *_args, **_kwargs: client).execute(
+            packet,
+            role_prompt="ROLE",
+            spec=BackendSpec(
+                backend="lmstudio_api",
+                model="test-model",
+                endpoint=endpoint,
+            ),
+            mcp_config=None,
+            cwd=tmp_path,
+        )
+
+    assert exc_info.value.details["error_code"] == (
+        "LMSTUDIO_TOOL_CALLING_UNSUPPORTED"
+    )
+    assert client.closed is True
+
+
+def test_lmstudio_unreachable_has_structured_error(tmp_path: Path) -> None:
+    packet = _packet("orchestrator")
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    with pytest.raises(BackendError) as exc_info:
+        LMStudioBackend().execute(
+            packet,
+            role_prompt="ROLE",
+            spec=BackendSpec(
+                backend="lmstudio_api",
+                model="test-model",
+                endpoint=f"http://127.0.0.1:{port}/v1",
+                timeout_seconds=0.2,
+            ),
+            mcp_config=None,
+            cwd=tmp_path,
+        )
+
+    assert exc_info.value.details["error_code"] == "LMSTUDIO_UNREACHABLE"
+
+
+def test_lmstudio_no_loaded_model_has_structured_error(tmp_path: Path) -> None:
+    packet = _packet("orchestrator")
+    with _mock_lmstudio([]) as (endpoint, server):
+        server.models = []
+        with pytest.raises(BackendError) as exc_info:
+            LMStudioBackend().execute(
+                packet,
+                role_prompt="ROLE",
+                spec=BackendSpec(
+                    backend="lmstudio_api",
+                    model=None,
+                    endpoint=endpoint,
+                ),
+                mcp_config=None,
+                cwd=tmp_path,
+            )
+
+    assert exc_info.value.details["error_code"] == "LMSTUDIO_NO_MODEL_LOADED"
+
+
+def test_lmstudio_rejects_non_loopback_endpoint(tmp_path: Path) -> None:
+    with pytest.raises(BackendError) as exc_info:
+        LMStudioBackend().execute(
+            _packet("orchestrator"),
+            role_prompt="ROLE",
+            spec=BackendSpec(
+                backend="lmstudio_api",
+                endpoint="http://192.168.1.20:1234/v1",
+            ),
+            mcp_config=None,
+            cwd=tmp_path,
+        )
+
+    assert exc_info.value.details["error_code"] == (
+        "LMSTUDIO_NON_LOOPBACK_ENDPOINT"
+    )
+
+
+def test_stdio_mcp_client_handshake_and_teardown_with_real_responder(
+    tmp_path: Path,
+) -> None:
+    script = tmp_path / "fake_mcp.py"
+    script.write_text(
+        "\n".join(
+            [
+                "import json, sys, time",
+                "for line in sys.stdin:",
+                "    request = json.loads(line)",
+                "    method = request.get('method')",
+                "    if 'id' not in request:",
+                "        continue",
+                "    if method == 'initialize':",
+                "        result = {'protocolVersion':'2025-06-18','capabilities':{'tools':{}}}",
+                "    elif method == 'tools/list':",
+                "        if len(sys.argv) > 1 and sys.argv[1] == 'hang':",
+                "            time.sleep(5)",
+                "        result = {'tools':[]}",
+                "    elif method == 'tools/call':",
+                "        result = {'isError':False,'content':[]}",
+                "    else:",
+                "        result = {}",
+                "    payload = {'jsonrpc':'2.0','id':request['id'],",
+                "               'result':result}",
+                "    print(json.dumps(payload), flush=True)",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    client = MCPStdioClient(
+        "qa",
+        cwd=tmp_path,
+        command=[sys.executable, "-u", str(script)],
+    )
+    with client:
+        assert client.list_tools() == []
+        assert client.call_tool("query_document", {}) == {
+            "isError": False,
+            "content": [],
+        }
+    assert client.process is not None
+    assert client.process.poll() is not None
+
+    hanging = MCPStdioClient(
+        "qa",
+        cwd=tmp_path,
+        command=[sys.executable, "-u", str(script), "hang"],
+    )
+    with hanging, pytest.raises(MCPStdioError) as exc_info:
+        hanging.list_tools(timeout=0.05)
+    assert exc_info.value.error_code == "MCP_TIMEOUT"
+    assert hanging.process is not None
+    assert hanging.process.poll() is not None
+
+
+def test_mcp_command_resolution_is_cwd_independent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "walter_swarm.mcp_stdio.shutil.which",
+        lambda command: "/opt/walter/bin/walter" if command == "walter" else None,
+    )
+    assert resolve_walter_mcp_command("qa") == [
+        "/opt/walter/bin/walter",
+        "mcp",
+        "--role",
+        "qa",
+    ]
+
+
+def test_swarm_config_max_tool_turns_is_backwards_compatible(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "swarm_config.json"
+    path.write_text(
+        json.dumps(
+            {
+                "default": {
+                    "backend": "lmstudio_api",
+                    "model": "test-model",
+                    "timeout_seconds": 60,
+                    "command": [],
+                    "endpoint": "http://127.0.0.1:1234/v1",
+                    "extra_args": [],
+                },
+                "roles": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    path.chmod(0o600)
+    monkeypatch.setattr("walter_swarm.config.trusted_config_path", lambda: path)
+
+    loaded = SwarmConfig.load()
+
+    assert loaded.default.max_tool_turns == 16
+
+
 @pytest.mark.parametrize(
     ("http_available", "expected_http", "status_text", "expected_running"),
     [
@@ -583,6 +1149,16 @@ def test_lmstudio_doctor_reports_cli_and_http_reachability(
             def __exit__(self, *_args: object) -> None:
                 return None
 
+            def read(self) -> bytes:
+                return json.dumps(
+                    {
+                        "data": [
+                            {"id": "model-a"},
+                            {"id": "model-b"},
+                        ]
+                    }
+                ).encode("utf-8")
+
         monkeypatch.setattr(
             "walter_swarm.runner.urllib.request.urlopen",
             lambda _url, timeout: Response(),
@@ -599,14 +1175,27 @@ def test_lmstudio_doctor_reports_cli_and_http_reachability(
     report = doctor(config)["backends"]["lmstudio_api"]
 
     assert report["models_url"] == "http://127.0.0.1:1234/v1/models"
+    assert report["lmstudio_api_mode"] == (
+        "stdio MCP tool-call loop over loopback HTTP API"
+    )
+    assert report["reachable"] is expected_http
+    assert report["loaded_models"] == (2 if expected_http else 0)
+    assert report["lms_available"] is True
     assert report["http_reachable"] is expected_http
     assert report["server_status"]["available"] is True
     assert report["server_status"]["running"] is expected_running
-    assert report["execution_mode"] == "text-only HTTP verdict"
-    assert report["stdio_mcp_tool_loop"] is False
+    assert report["execution_mode"] == (
+        "stdio MCP tool-call loop over loopback HTTP API"
+    )
+    assert report["stdio_mcp_tool_loop"] is True
     assert report["terminal_chat_command"] == "lms chat [model_key]"
     assert report["server_start_command"] == (
         "lms server start --bind 127.0.0.1 --port 1234"
+    )
+    assert report["hint"] == (
+        None
+        if expected_http
+        else "lms server start --bind 127.0.0.1 --port 1234"
     )
 
 

@@ -224,7 +224,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  walter swarm setup --ai copilot\n"
             "  walter swarm setup --backend lmstudio_api "
             "--endpoint http://127.0.0.1:1234/v1 --model local-model  "
-            "# text-only HTTP verdict\n"
+            "# local stdio MCP tool loop\n"
             "  walter swarm setup --role qa --backend claude_cli --model sonnet"
         ),
         formatter_class=WalterHelpFormatter,
@@ -263,6 +263,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         metavar="SECONDS",
         help="Positive backend timeout in seconds",
+    )
+    setup_parser.add_argument(
+        "--max-tool-turns",
+        type=int,
+        metavar="COUNT",
+        help="Positive LM Studio tool-loop turn limit (default: 16)",
     )
     setup_parser.add_argument(
         "--endpoint",
@@ -405,6 +411,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "backend": backend_name,
                 "model": arguments.model,
                 "timeout_seconds": arguments.timeout,
+                "max_tool_turns": arguments.max_tool_turns,
                 "endpoint": arguments.endpoint,
                 "command": worker_command,
                 "extra_args": (
@@ -418,6 +425,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                     updates["timeout_seconds"]
                     if updates["timeout_seconds"] is not None
                     else spec.timeout_seconds
+                ),
+                max_tool_turns=(
+                    updates["max_tool_turns"]
+                    if updates["max_tool_turns"] is not None
+                    else spec.max_tool_turns
                 ),
                 command=updates["command"] if updates["command"] is not None else spec.command,
                 endpoint=updates["endpoint"] if updates["endpoint"] is not None else spec.endpoint,
@@ -440,6 +452,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "backend": selected.backend,
                     "model": selected.model,
                     "timeout_seconds": selected.timeout_seconds,
+                    "max_tool_turns": selected.max_tool_turns,
                     "command": list(selected.command),
                     "endpoint": selected.endpoint,
                     "extra_args": list(selected.extra_args),

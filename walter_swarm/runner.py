@@ -100,6 +100,8 @@ class SwarmRunner:
         directory.mkdir(mode=0o700)
         restrict_private(directory, directory=True)
         role = get_role(role_id)
+        if backend_name == "lmstudio_api":
+            return directory, None
         config: dict[str, Any] = {
             "mcpServers": {
                 "walter": {
@@ -315,24 +317,44 @@ def doctor(config: SwarmConfig | None = None) -> dict[str, Any]:
         except (OSError, subprocess.TimeoutExpired) as exc:
             lms_status["detail"] = f"lms server status failed: {type(exc).__name__}"
     http_reachable = False
+    loaded_models = 0
     http_detail = "LM Studio HTTP endpoint did not respond"
     try:
         with urllib.request.urlopen(models_url, timeout=2) as response:
             http_reachable = 200 <= response.status < 300
             http_detail = f"HTTP {response.status}"
+            if http_reachable:
+                payload = json.loads(response.read().decode("utf-8"))
+                models = payload.get("data")
+                if not isinstance(models, list):
+                    raise ValueError("models response has no data array")
+                loaded_models = len(models)
     except (OSError, TimeoutError, urllib.error.URLError) as exc:
         http_detail = f"{type(exc).__name__}: {exc}"
+    except (json.JSONDecodeError, UnicodeError, ValueError, TypeError) as exc:
+        http_reachable = False
+        loaded_models = 0
+        http_detail = f"Invalid models response: {exc}"
     report["backends"]["lmstudio_api"] = {
+        "lmstudio_api_mode": "stdio MCP tool-call loop over loopback HTTP API",
         "configured_endpoint": endpoint,
         "models_url": models_url,
+        "reachable": http_reachable,
+        "loaded_models": loaded_models,
+        "lms_available": lms_path is not None,
         "http_reachable": http_reachable,
         "http_detail": http_detail,
         "server_status": lms_status,
-        "execution_mode": "text-only HTTP verdict",
-        "stdio_mcp_tool_loop": False,
+        "execution_mode": "stdio MCP tool-call loop over loopback HTTP API",
+        "stdio_mcp_tool_loop": True,
         "terminal_chat_command": "lms chat [model_key]",
         "server_start_command": (
             "lms server start --bind 127.0.0.1 --port 1234"
+        ),
+        "hint": (
+            None
+            if http_reachable
+            else "lms server start --bind 127.0.0.1 --port 1234"
         ),
     }
     return report
