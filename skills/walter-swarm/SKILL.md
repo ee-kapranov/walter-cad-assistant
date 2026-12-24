@@ -21,10 +21,14 @@ description: Coordinate role-isolated engineering workers through the standalone
 6. Stop for an explicit `Go`. Do not initialize state, create a lease, start a
    worker, or mutate FreeCAD before that approval.
 7. After `Go`, run `walter swarm init` once with the approved task and route.
-   Treat its JSON response as authoritative orchestration state.
+   Inside a project directory, a single `.FCStd` file is selected automatically;
+   use `--document-path` only for explicit selection or backwards-compatible
+   automation. Treat its JSON response as authoritative orchestration state.
 8. Run exactly one `walter swarm step` (`walter-swarm step` in architecture
    contracts) at a time. Validate the structured JSON status before selecting
-   the next approved worker turn.
+   the next approved worker turn. From the project root or a nested project
+   folder, `walter swarm status` and `walter swarm step` resume the nearest
+   initialized `walter_docs/swarm_state.json` without path flags.
 9. Workers receive only their immutable role card and current TaskPacket.
    Never provide prior chat history, unrelated memory, hidden planning, or
    another role's unredacted prompt.

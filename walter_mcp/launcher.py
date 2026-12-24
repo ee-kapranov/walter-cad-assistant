@@ -16,7 +16,7 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             "Examples:\n"
             "  walter setup --ai agy\n"
-            "  walter swarm status --document-path /models/part.FCStd\n"
+            "  walter swarm status\n"
             "  walter mcp doctor\n"
             "  walter update --check"
         ),

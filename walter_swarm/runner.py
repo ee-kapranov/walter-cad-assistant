@@ -31,14 +31,20 @@ BackendFactory = Callable[[str], WorkerBackend]
 class SwarmRunner:
     def __init__(
         self,
-        document_path: str | Path,
+        document_path: str | Path | None,
         *,
+        project_root: str | Path | None = None,
         config: SwarmConfig | None = None,
         backend_factory: BackendFactory = create_backend,
         lease_ttl_seconds: float = 600.0,
     ) -> None:
-        self.document_path = Path(document_path)
-        self.store = AtomicStateStore(self.document_path)
+        self.document_path = (
+            Path(document_path) if document_path is not None else None
+        )
+        self.store = AtomicStateStore(
+            self.document_path,
+            project_root=project_root,
+        )
         self.config = config or SwarmConfig.load()
         self.backend_factory = backend_factory
         self.lease_path = self.store.path.parent / "swarm.lock"
@@ -258,6 +264,12 @@ class SwarmRunner:
     def status(self) -> dict[str, Any]:
         state = self.store.load()
         state["lease_active"] = self.lease_path.exists()
+        state["project_root"] = str(self.store.project_root)
+        state["document_path"] = (
+            str(self.document_path)
+            if self.document_path is not None
+            else state.get("document_path")
+        )
         return state
 
 

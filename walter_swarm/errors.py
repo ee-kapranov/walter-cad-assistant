@@ -44,3 +44,15 @@ class StateConflictError(SwarmError):
 
 class CircuitBreakerError(SwarmError):
     code = "ESCALATE_TO_ENGINEER"
+
+
+class SwarmNotInitializedError(SwarmError):
+    code = "SWARM_NOT_INITIALIZED"
+
+
+class SwarmDocumentRequiredError(SwarmError):
+    code = "SWARM_DOCUMENT_REQUIRED"
+
+
+class SwarmAmbiguousDocumentError(SwarmError):
+    code = "SWARM_AMBIGUOUS_DOCUMENT"
