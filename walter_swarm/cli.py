@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 from walter_mcp.help import WalterHelpFormatter
@@ -17,10 +18,16 @@ from .config import (
     write_trusted_default,
 )
 from .contracts import TaskPacket, decode_json_object
-from .errors import SwarmError
+from .errors import (
+    SwarmAmbiguousDocumentError,
+    SwarmDocumentRequiredError,
+    SwarmError,
+    SwarmNotInitializedError,
+)
 from .lock import release_lease
 from .roles import ROLE_REGISTRY
 from .runner import SwarmRunner, doctor
+from .state import SwarmContext, resolve_swarm_context
 
 
 def _emit(value: dict[str, Any], *, ok: bool = True) -> None:
@@ -69,9 +76,9 @@ def build_parser() -> argparse.ArgumentParser:
         description="Run structured W.A.L.T.E.R. swarm workflows against a saved FreeCAD document.",
         epilog=(
             "Examples:\n"
-            "  walter swarm status --document-path /models/part.FCStd\n"
-            "  walter swarm init --document-path /models/part.FCStd\n"
-            "  walter swarm run --document-path /models/part.FCStd --max-steps 20\n"
+            "  walter swarm status\n"
+            "  walter swarm init\n"
+            "  walter swarm run --max-steps 20\n"
             "  walter swarm setup --backend claude_cli --model sonnet\n"
             "  walter swarm doctor --init-config"
         ),
@@ -81,9 +88,9 @@ def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
         "--document-path",
-        required=True,
+        required=False,
         metavar="PATH",
-        help="Path to the saved FreeCAD document used for this swarm state",
+        help="Saved FreeCAD document (auto-detected from the current project if omitted)",
     )
 
     init = commands.add_parser(
@@ -91,7 +98,11 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[common],
         help="Initialize swarm state, optionally with an initial task packet",
         description="Initialize swarm state, optionally with an initial task packet.",
-        epilog="Example:\n  walter swarm init --document-path /models/part.FCStd",
+        epilog=(
+            "Examples:\n"
+            "  walter swarm init\n"
+            "  walter swarm init --document-path /models/part.FCStd"
+        ),
         formatter_class=WalterHelpFormatter,
     )
     init.add_argument(
@@ -105,7 +116,11 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[common],
         help="Advance one checkpoint in the swarm workflow",
         description="Advance one checkpoint in the swarm workflow.",
-        epilog="Example:\n  walter swarm step --document-path /models/part.FCStd --stage qa",
+        epilog=(
+            "Examples:\n"
+            "  walter swarm step --stage qa\n"
+            "  walter swarm step --document-path /models/part.FCStd"
+        ),
         formatter_class=WalterHelpFormatter,
     )
     step.add_argument(
@@ -125,7 +140,11 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[common],
         help="Run a swarm workflow until completion or its step limit",
         description="Run a swarm workflow until completion or its step limit.",
-        epilog="Example:\n  walter swarm run --document-path /models/part.FCStd --max-steps 20",
+        epilog=(
+            "Examples:\n"
+            "  walter swarm run --max-steps 20\n"
+            "  walter swarm run --document-path /models/part.FCStd --max-steps 20"
+        ),
         formatter_class=WalterHelpFormatter,
     )
     run.add_argument(
@@ -146,7 +165,11 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[common],
         help="Print the current swarm state as JSON",
         description="Print the current swarm state as JSON.",
-        epilog="Example:\n  walter swarm status --document-path /models/part.FCStd",
+        epilog=(
+            "Examples:\n"
+            "  walter swarm status\n"
+            "  walter swarm status --document-path /models/part.FCStd"
+        ),
         formatter_class=WalterHelpFormatter,
     )
     release = commands.add_parser(
@@ -154,7 +177,11 @@ def build_parser() -> argparse.ArgumentParser:
         parents=[common],
         help="Release this document's worker lease",
         description="Release this document's worker lease.",
-        epilog="Example:\n  walter swarm release-lease --document-path /models/part.FCStd",
+        epilog=(
+            "Examples:\n"
+            "  walter swarm release-lease\n"
+            "  walter swarm release-lease --document-path /models/part.FCStd"
+        ),
         formatter_class=WalterHelpFormatter,
     )
     release.add_argument(
@@ -251,6 +278,86 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _fcstd_files(cwd: Path) -> tuple[Path, ...]:
+    return tuple(
+        sorted(
+            (path.resolve() for path in cwd.glob("*.FCStd") if path.is_file()),
+            key=lambda path: path.name,
+        )
+    )
+
+
+def _runner(context: SwarmContext) -> SwarmRunner:
+    if context.project_root is None:
+        raise SwarmNotInitializedError(
+            "No W.A.L.T.E.R. project with initialized swarm state was found",
+        )
+    return SwarmRunner(
+        context.document_path,
+        project_root=context.project_root,
+    )
+
+
+def _require_initialized(context: SwarmContext) -> SwarmRunner:
+    if not context.swarm_initialized:
+        raise SwarmNotInitializedError(
+            "Initialize swarm state in this project before running this command",
+            details={
+                "project_root": str(context.project_root)
+                if context.project_root is not None
+                else None,
+                "hint": "Run `walter swarm init` from the folder containing one .FCStd file.",
+            },
+        )
+    return _runner(context)
+
+
+def _resolve_init_context(
+    cwd: Path,
+    context: SwarmContext,
+) -> SwarmContext:
+    if context.document_path is not None:
+        return context
+    candidates = _fcstd_files(cwd)
+    if len(candidates) > 1:
+        raise SwarmAmbiguousDocumentError(
+            "Multiple FreeCAD documents were found; select one explicitly",
+            details={"candidates": [str(path) for path in candidates]},
+        )
+    if not candidates:
+        raise SwarmDocumentRequiredError(
+            "No FreeCAD document was found in the current directory",
+            details={
+                "cwd": str(cwd),
+                "hint": "Pass `--document-path PATH` or run init beside a single .FCStd file.",
+            },
+        )
+    return resolve_swarm_context(cwd, str(candidates[0]))
+
+
+def _uninitialized_status(context: SwarmContext, cwd: Path) -> dict[str, Any]:
+    detected = context.detected_fcstd_files or _fcstd_files(cwd)
+    project_detected = (
+        context.project_root is not None
+        or context.walter_docs_present
+        or bool(detected)
+    )
+    return {
+        "project_detected": project_detected,
+        "project_root": str(context.project_root)
+        if context.project_root is not None
+        else None,
+        "swarm_initialized": False,
+        "walter_docs_present": context.walter_docs_present,
+        "detected_fcstd_files": [str(path) for path in detected],
+        "hint": (
+            "Run `walter swarm init` to initialize swarm state."
+            if project_detected
+            else "Open a W.A.L.T.E.R. project directory or pass --document-path."
+        ),
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     arguments = parser.parse_args(argv)
@@ -339,23 +446,32 @@ def main(argv: Sequence[str] | None = None) -> int:
                 }
             )
             return 0
-        runner = SwarmRunner(arguments.document_path)
+        cwd = Path.cwd().resolve()
+        context = resolve_swarm_context(cwd, arguments.document_path)
         if arguments.command == "init":
+            context = _resolve_init_context(cwd, context)
+            runner = _runner(context)
             _emit({"state": runner.init(_packet_from_args(arguments))})
         elif arguments.command == "step":
+            runner = _require_initialized(context)
             packet = _packet_from_args(arguments)
             if isinstance(packet, list):
                 raise ValueError("step requires one TaskPacket, not a route array")
             _emit(runner.step(packet, stage=arguments.stage))
         elif arguments.command == "run":
+            runner = _require_initialized(context)
             _emit(
                 runner.run(
                     _packet_from_args(arguments), stages=arguments.max_steps
                 )
             )
         elif arguments.command == "status":
-            _emit({"state": runner.status()})
+            if not context.swarm_initialized:
+                _emit(_uninitialized_status(context, cwd))
+            else:
+                _emit({"state": _runner(context).status()})
         elif arguments.command == "release-lease":
+            runner = _require_initialized(context)
             _emit({"released": release_lease(runner.lease_path, force=arguments.force)})
         return 0
     except SwarmError as exc:

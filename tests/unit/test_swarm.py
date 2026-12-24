@@ -17,8 +17,10 @@ from walter_bridge.protocol import WalterRpcError, request_message
 from walter_bridge.server import WalterBridgeServer
 from walter_mcp.cli import main as walter_mcp_main
 from walter_mcp.client import WalterClient, WalterClientError
+from walter_mcp.launcher import main as walter_main
 from walter_mcp.toolsets import TOOLSETS
 from walter_swarm.backends import GeminiBackend, MockBackend, WorkerBackend
+from walter_swarm.cli import main as swarm_cli_main
 from walter_swarm.config import BackendSpec, SwarmConfig
 from walter_swarm.contracts import TaskPacket, WorkerVerdict
 from walter_swarm.errors import CircuitBreakerError, LeaseError, StateConflictError
@@ -26,7 +28,11 @@ from walter_swarm.lock import WorkerLease
 from walter_swarm.permissions import restrict_private
 from walter_swarm.roles import ROLE_REGISTRY
 from walter_swarm.runner import SwarmRunner, doctor
-from walter_swarm.state import AtomicStateStore, consolidate_fix_order
+from walter_swarm.state import (
+    AtomicStateStore,
+    consolidate_fix_order,
+    resolve_swarm_context,
+)
 
 
 class RecordingBackend(WorkerBackend):
@@ -702,6 +708,135 @@ def test_windows_permissions_apply_owner_only_acl(
     restrict_private(tmp_path, directory=True, platform_name="nt")
 
     assert calls == [(path, False), (tmp_path, True)]
+
+
+def test_status_auto_discovers_initialized_project_from_root_and_nested_folder(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    document = tmp_path / "00_master" / "part.FCStd"
+    document.parent.mkdir()
+    document.write_bytes(b"fixture")
+    runner = SwarmRunner(document)
+    runner.init()
+    nested = tmp_path / "01_parts"
+    nested.mkdir()
+
+    for cwd in (tmp_path, nested):
+        monkeypatch.chdir(cwd)
+        assert walter_main(["swarm", "status"]) == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["state"]["project_root"] == str(tmp_path.resolve())
+        assert payload["state"]["document_path"] == str(document.resolve())
+        assert payload["state"]["status"] == "IDLE"
+
+
+@pytest.mark.parametrize("create_project_memory", [True, False])
+def test_status_without_swarm_state_is_structured(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    create_project_memory: bool,
+) -> None:
+    if create_project_memory:
+        docs = tmp_path / "walter_docs"
+        docs.mkdir()
+        (docs / "project_memory.json").write_text("{}", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    assert swarm_cli_main(["status"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+
+    assert payload["ok"] is True
+    assert payload["project_detected"] is create_project_memory
+    assert payload["swarm_initialized"] is False
+    assert payload["detected_fcstd_files"] == []
+    assert isinstance(payload["hint"], str)
+
+
+def test_swarm_context_search_stops_at_home_boundary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = tmp_path / "home"
+    project = home / "project"
+    project.mkdir(parents=True)
+    outer_document = tmp_path / "outside.FCStd"
+    outer_document.write_bytes(b"fixture")
+    AtomicStateStore(outer_document).initialize()
+    monkeypatch.setattr("walter_swarm.state.Path.home", lambda: home)
+
+    context = resolve_swarm_context(project)
+
+    assert context.swarm_initialized is False
+    assert context.project_root is None
+
+
+def test_init_auto_selects_single_fcstd_and_persists_document_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    document = tmp_path / "part.FCStd"
+    document.write_bytes(b"fixture")
+    monkeypatch.chdir(tmp_path)
+
+    assert swarm_cli_main(["init"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+
+    assert payload["ok"] is True
+    assert payload["state"]["document_path"] == str(document.resolve())
+    assert json.loads(
+        (tmp_path / "walter_docs" / "swarm_state.json").read_text(encoding="utf-8")
+    )["document_path"] == str(document.resolve())
+
+
+def test_init_rejects_ambiguous_fcstd_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    documents = [tmp_path / "b.FCStd", tmp_path / "a.FCStd"]
+    for document in documents:
+        document.write_bytes(b"fixture")
+    monkeypatch.chdir(tmp_path)
+
+    assert swarm_cli_main(["init"]) == 1
+    payload = json.loads(capsys.readouterr().out)
+
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "SWARM_AMBIGUOUS_DOCUMENT"
+    assert payload["error"]["details"]["candidates"] == [
+        str(tmp_path / "a.FCStd"),
+        str(tmp_path / "b.FCStd"),
+    ]
+
+
+def test_explicit_document_path_overrides_cwd_discovery(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cwd_project = tmp_path / "cwd-project"
+    explicit_project = tmp_path / "explicit-project"
+    cwd_project.mkdir()
+    explicit_project.mkdir()
+    cwd_document = cwd_project / "cwd.FCStd"
+    explicit_document = explicit_project / "explicit.FCStd"
+    cwd_document.write_bytes(b"fixture")
+    explicit_document.write_bytes(b"fixture")
+    SwarmRunner(cwd_document).init()
+    SwarmRunner(explicit_document).init()
+    monkeypatch.chdir(cwd_project)
+
+    assert swarm_cli_main(
+        ["status", "--document-path", str(explicit_document)]
+    ) == 0
+    payload = json.loads(capsys.readouterr().out)
+
+    assert payload["state"]["project_root"] == str(explicit_project.resolve())
+    assert payload["state"]["document_path"] == str(explicit_document.resolve())
 
 
 def test_entrypoint_is_installed() -> None:

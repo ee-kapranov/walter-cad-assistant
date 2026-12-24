@@ -7,6 +7,7 @@ import os
 import tempfile
 import time
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -31,13 +32,128 @@ _STATE_REQUIRED = {
     "pending_stage",
     "updated_at",
 }
-_STATE_OPTIONAL = {"last_verdict", "escalation", "target_status"}
+_STATE_OPTIONAL = {"last_verdict", "escalation", "target_status", "document_path"}
+
+
+@dataclass(frozen=True)
+class SwarmContext:
+    project_root: Path | None
+    state_path: Path | None
+    document_path: Path | None
+    walter_docs_present: bool
+    swarm_initialized: bool
+    detected_fcstd_files: tuple[Path, ...]
 
 
 def project_paths(document_path: str | Path) -> tuple[Path, Path]:
     root = resolve_project_root(document_path)
     state_dir = root / "walter_docs"
     return root, state_dir / "swarm_state.json"
+
+
+def _persisted_document_path(state_path: Path, project_root: Path) -> Path | None:
+    try:
+        with state_path.open(encoding="utf-8") as stream:
+            state = json.load(stream)
+    except (OSError, json.JSONDecodeError):
+        return None
+    raw = state.get("document_path") if isinstance(state, dict) else None
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    path = Path(raw).expanduser()
+    return (path if path.is_absolute() else project_root / path).resolve()
+
+
+def _walk_roots(cwd: Path) -> list[Path]:
+    home = Path.home().resolve()
+    cwd_device = cwd.stat().st_dev
+    roots = [cwd]
+    current = cwd
+    while current.parent != current:
+        if current == home:
+            break
+        parent = current.parent
+        try:
+            parent_device = parent.stat().st_dev
+        except OSError:
+            break
+        if parent_device != cwd_device:
+            break
+        roots.append(parent)
+        if parent == home:
+            break
+        current = parent
+    return roots
+
+
+def resolve_swarm_context(
+    cwd: Path,
+    document_path: str | None = None,
+) -> SwarmContext:
+    """Resolve explicit or CWD-discovered project-local swarm context."""
+    resolved_cwd = Path(cwd).expanduser().resolve()
+    if document_path is not None:
+        explicit = Path(document_path).expanduser()
+        explicit = (
+            explicit.resolve()
+            if explicit.is_absolute()
+            else (resolved_cwd / explicit).resolve()
+        )
+        project_root, state_path = project_paths(explicit)
+        walter_docs = project_root / "walter_docs"
+        return SwarmContext(
+            project_root=project_root,
+            state_path=state_path,
+            document_path=explicit,
+            walter_docs_present=walter_docs.is_dir(),
+            swarm_initialized=state_path.is_file(),
+            detected_fcstd_files=tuple(),
+        )
+
+    for candidate in _walk_roots(resolved_cwd):
+        walter_docs = candidate / "walter_docs"
+        state_path = walter_docs / "swarm_state.json"
+        if state_path.is_file():
+            return SwarmContext(
+                project_root=candidate,
+                state_path=state_path,
+                document_path=_persisted_document_path(state_path, candidate),
+                walter_docs_present=True,
+                swarm_initialized=True,
+                detected_fcstd_files=tuple(),
+            )
+        if walter_docs.is_dir():
+            return SwarmContext(
+                project_root=candidate,
+                state_path=state_path,
+                document_path=None,
+                walter_docs_present=True,
+                swarm_initialized=False,
+                detected_fcstd_files=tuple(),
+            )
+
+    detected = tuple(
+        sorted(
+            (
+                path.resolve()
+                for path in resolved_cwd.glob("*.FCStd")
+                if path.is_file()
+            ),
+            key=lambda path: path.name,
+        )
+    )
+    project_root: Path | None = None
+    state_path: Path | None = None
+    if detected:
+        project_root, state_path = project_paths(detected[0])
+    return SwarmContext(
+        project_root=project_root,
+        state_path=state_path,
+        document_path=detected[0] if len(detected) == 1 else None,
+        walter_docs_present=False,
+        swarm_initialized=False,
+        detected_fcstd_files=detected,
+    )
 
 
 def stage_id(packet: TaskPacket) -> str:
@@ -114,8 +230,24 @@ def consolidate_fix_order(
 class AtomicStateStore:
     """Atomic state store guarded by the runner's single-worker lease."""
 
-    def __init__(self, document_path: str | Path) -> None:
-        self.project_root, self.path = project_paths(document_path)
+    def __init__(
+        self,
+        document_path: str | Path | None,
+        *,
+        project_root: str | Path | None = None,
+    ) -> None:
+        self.document_path = (
+            Path(document_path).expanduser().resolve()
+            if document_path is not None
+            else None
+        )
+        if project_root is not None:
+            self.project_root = Path(project_root).expanduser().resolve()
+            self.path = self.project_root / "walter_docs" / "swarm_state.json"
+        elif self.document_path is not None:
+            self.project_root, self.path = project_paths(self.document_path)
+        else:
+            raise ValueError("document_path or project_root is required")
 
     @property
     def exists(self) -> bool:
@@ -195,6 +327,10 @@ class AtomicStateStore:
             raise StateConflictError("Swarm rework_cycles must map stages to counts")
         if value["fix_order"] is not None and not isinstance(value["fix_order"], dict):
             raise StateConflictError("Swarm fix_order must be an object or null")
+        if "document_path" in value and (
+            not isinstance(value["document_path"], str) or not value["document_path"].strip()
+        ):
+            raise StateConflictError("Swarm document_path must be a non-empty string")
         if not isinstance(value["updated_at"], (int, float)) or isinstance(
             value["updated_at"], bool
         ):
@@ -220,6 +356,8 @@ class AtomicStateStore:
         packet: TaskPacket | Sequence[TaskPacket] | None = None,
     ) -> dict[str, Any]:
         state = self.default_state()
+        if self.document_path is not None:
+            state["document_path"] = str(self.document_path)
         packets = list(packet) if isinstance(packet, Sequence) else [packet]
         packets = [item for item in packets if item is not None]
         if any(not isinstance(item, TaskPacket) for item in packets):
