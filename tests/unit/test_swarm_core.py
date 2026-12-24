@@ -245,8 +245,6 @@ def test_swarm_setup_can_override_one_role(
             "gemini_cli",
             "--command",
             "gemini",
-            "--extra-arg",
-            "{prompt}",
         ]
     ) == 0
 
@@ -255,7 +253,7 @@ def test_swarm_setup_can_override_one_role(
     qa = config.for_role("qa")
     assert qa.backend == "gemini_cli"
     assert qa.command == ("gemini",)
-    assert qa.extra_args == ("{prompt}",)
+    assert qa.extra_args == ()
 
 
 @pytest.mark.parametrize(

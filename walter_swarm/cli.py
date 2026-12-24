@@ -170,7 +170,10 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             "Examples:\n"
             "  walter swarm doctor\n"
-            "  walter swarm doctor --init-config"
+            "  walter swarm doctor --init-config\n"
+            "  lms chat [model_key]                  # interactive terminal chat\n"
+            "  lms server start --bind 127.0.0.1 --port 1234\n"
+            "                                        # local HTTP API server"
         ),
         formatter_class=WalterHelpFormatter,
     )
@@ -189,12 +192,12 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             "Examples:\n"
             "  walter swarm setup --backend claude_cli --model sonnet\n"
-            "  walter swarm setup --backend gemini_cli --command gemini "
-            "--extra-arg {prompt}\n"
+            "  walter swarm setup --backend gemini_cli --model gemini-2.5-pro\n"
             "  walter swarm setup --ai agy\n"
             "  walter swarm setup --ai copilot\n"
             "  walter swarm setup --backend lmstudio_api "
-            "--endpoint http://127.0.0.1:1234/v1 --model local-model\n"
+            "--endpoint http://127.0.0.1:1234/v1 --model local-model  "
+            "# text-only HTTP verdict\n"
             "  walter swarm setup --role qa --backend claude_cli --model sonnet"
         ),
         formatter_class=WalterHelpFormatter,
