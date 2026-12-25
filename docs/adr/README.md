@@ -73,6 +73,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0067](0067-project-rooted-multi-file-swarm.md) | Project-Rooted Multi-File Swarm | Proposed | 2026-12-24 | `walter_bridge`, `walter_swarm`, `skills`, `tests`, `docs` |
 | [ADR-0068](0068-unified-zero-plumbing-chat.md) | Unified Zero-Plumbing Engineering Chat | Proposed | 2026-12-24 | `walter_mcp`, `walter_swarm`, `skills`, `tests`, `docs` |
 | [ADR-0069](0069-chat-host-workspace-mcp-isolation.md) | Chat Host Workspace MCP Isolation | Proposed | 2026-12-25 | `walter_swarm`, `tests`, `docs` |
+| [ADR-0070](0070-zero-plumbing-chat-execution-contract.md) | Zero-Plumbing Chat Execution Contract | Proposed | 2026-12-25 | `walter_mcp`, `walter_swarm`, `skills`, `tests`, `docs` |
 
 ## Quick Rules
 
