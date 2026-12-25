@@ -342,7 +342,14 @@ def render_outputs(data: dict[str, Any]) -> tuple[str, str]:
             for tool in data["reusable_tools"]
         ],
         "adrs": [
-            {key: value for key, value in adr.items() if key != "status" or value != "Accepted"}
+            [
+                adr["id"],
+                adr["href"],
+                adr["title"],
+                None if adr["status"] == "Accepted" else adr["status"],
+                adr["date"],
+                adr["affected_modules"],
+            ]
             for adr in data["adrs"]
         ],
     }

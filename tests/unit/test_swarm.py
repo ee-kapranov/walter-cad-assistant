@@ -34,15 +34,16 @@ from walter_swarm.backends import (
 )
 from walter_swarm.chat import (
     CHAT_TOOLS,
+    DEFAULT_TURN_TIMEOUT_SECONDS,
     ChatDiagnostics,
     LiveStatus,
     LMStudioChatREPL,
-    DEFAULT_TURN_TIMEOUT_SECONDS,
     _lmstudio_request,
     _run_external_chat,
+    build_claude_chat_command,
     build_copilot_chat_command,
-    main as chat_main,
 )
+from walter_swarm.chat import main as chat_main
 from walter_swarm.cli import main as swarm_cli_main
 from walter_swarm.config import BackendSpec, SwarmConfig
 from walter_swarm.contracts import TaskPacket, WorkerVerdict
@@ -378,7 +379,11 @@ def test_copilot_chat_builder_uses_verified_interactive_flags(
     assert "--disable-builtin-mcps" in command
     assert "--disable-client-telemetry" in command
     assert command[command.index("-i") + 1] == "W.A.L.T.E.R. instructions"
-    assert command[-3:] == ["--model", "gpt-test", "--no-mouse"]
+    assert command[command.index("--model") : command.index("--model") + 2] == [
+        "--model",
+        "gpt-test",
+    ]
+    assert "--no-mouse" in command
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permission assertion")
@@ -388,6 +393,19 @@ def test_copilot_chat_uses_private_zero_mcp_home_and_cleans_up(
 ) -> None:
     monkeypatch.setattr("walter_swarm.chat.shutil.which", lambda name: f"/bin/{name}")
     captured: dict[str, Any] = {}
+    (tmp_path / ".mcp.json").write_text(
+        '{\n'
+        '  // Workspace configuration is loaded independently of COPILOT_HOME.\n'
+        '  "mcpServers": {"workspace-walter": {"command": "walter"},}, // trailing\n'
+        '}\n',
+        encoding="utf-8",
+    )
+    github_directory = tmp_path / ".github"
+    github_directory.mkdir()
+    (github_directory / "mcp.json").write_text(
+        '{"mcpServers":{"legacy-freecad":{"command":"walter"}}}\n',
+        encoding="utf-8",
+    )
 
     def fake_run(
         command: list[str],
@@ -424,9 +442,69 @@ def test_copilot_chat_uses_private_zero_mcp_home_and_cleans_up(
     assert captured["cwd"] == tmp_path
     assert captured["mode"] == 0o700
     assert captured["mcp"] == {"mcpServers": {}}
-    assert "--disable-mcp-server" in captured["command"]
+    disabled_servers = [
+        captured["command"][index + 1]
+        for index, value in enumerate(captured["command"])
+        if value == "--disable-mcp-server"
+    ]
+    assert disabled_servers == ["legacy-freecad", "walter", "workspace-walter"]
     assert "--disable-builtin-mcps" in captured["command"]
     assert captured["home"].exists() is False
+
+
+def test_claude_chat_uses_verified_bare_strict_zero_mcp_flags(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("walter_swarm.chat.shutil.which", lambda name: f"/bin/{name}")
+    empty_mcp = tmp_path / "empty-mcp.json"
+    empty_mcp.write_text('{"mcpServers":{}}\n', encoding="utf-8")
+
+    command = build_claude_chat_command(
+        BackendSpec(backend="claude_cli", command=("claude",)),
+        tmp_path,
+        empty_mcp,
+    )
+
+    assert "--bare" in command
+    assert command[command.index("--mcp-config") + 1] == str(empty_mcp)
+    assert "--strict-mcp-config" in command
+    assert command[command.index("--tools") + 1] == "Bash,Read"
+
+
+@pytest.mark.parametrize(
+    ("builder", "spec"),
+    [
+        (
+            build_copilot_chat_command,
+            BackendSpec(
+                backend="copilot_cli",
+                command=("copilot",),
+                extra_args=("--additional-mcp-config", "{}"),
+            ),
+        ),
+        (
+            build_claude_chat_command,
+            BackendSpec(
+                backend="claude_cli",
+                command=("claude",),
+                extra_args=("--mcp-config", "/tmp/project-mcp.json"),
+            ),
+        ),
+    ],
+)
+def test_external_chat_rejects_mcp_configuration_overrides(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    builder: Any,
+    spec: BackendSpec,
+) -> None:
+    monkeypatch.setattr("walter_swarm.chat.shutil.which", lambda name: f"/bin/{name}")
+    with pytest.raises(BackendError, match="additional MCP servers"):
+        if spec.backend == "copilot_cli":
+            builder(spec, tmp_path)
+        else:
+            builder(spec, tmp_path, tmp_path / "empty-mcp.json")
 
 
 def test_lmstudio_repl_dispatches_only_five_narrow_tools_over_loopback(

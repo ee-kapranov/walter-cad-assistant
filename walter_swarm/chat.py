@@ -133,12 +133,33 @@ def _command(spec: BackendSpec, default: str) -> list[str]:
     return command
 
 
+def _reject_mcp_launch_args(spec: BackendSpec, forbidden: frozenset[str]) -> None:
+    configured_arguments = (*spec.command[1:], *spec.extra_args)
+    for argument in configured_arguments:
+        option = argument.partition("=")[0]
+        if option in forbidden:
+            raise BackendError(
+                "Interactive chat cannot be configured with additional MCP servers",
+                details={"backend": spec.backend, "option": option},
+            )
+
+
 def build_copilot_chat_command(
     spec: BackendSpec,
     project_root: Path,
     *,
     prompt: str = WALTER_SYSTEM_PROMPT,
+    disabled_mcp_servers: Sequence[str] = (),
 ) -> list[str]:
+    _reject_mcp_launch_args(
+        spec,
+        frozenset(
+            {
+                "--additional-mcp-config",
+                "--enable-mcp-server",
+            }
+        ),
+    )
     command = _command(spec, "copilot")
     command += [
         "-C",
@@ -146,12 +167,14 @@ def build_copilot_chat_command(
         "--disable-builtin-mcps",
         "--disable-client-telemetry",
         "--no-auto-update",
-        "-i",
-        prompt,
+        "--no-custom-instructions",
     ]
     if spec.model:
         command += ["--model", spec.model]
     command += list(spec.extra_args)
+    for server_name in sorted({"walter", *disabled_mcp_servers}):
+        command += ["--disable-mcp-server", server_name]
+    command += ["-i", prompt]
     return command
 
 
@@ -162,8 +185,10 @@ def build_claude_chat_command(
     *,
     prompt: str = WALTER_SYSTEM_PROMPT,
 ) -> list[str]:
+    _reject_mcp_launch_args(spec, frozenset({"--mcp-config"}))
     command = _command(spec, "claude")
     command += [
+        "--bare",
         "--system-prompt",
         prompt,
         "--mcp-config",
@@ -178,6 +203,125 @@ def build_claude_chat_command(
         command += ["--model", spec.model]
     command += list(spec.extra_args)
     return command
+
+
+def _parse_jsonc(text: str, path: Path) -> Any:
+    cleaned: list[str] = []
+    index = 0
+    in_string = False
+    escaped = False
+    while index < len(text):
+        character = text[index]
+        if in_string:
+            cleaned.append(character)
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                in_string = False
+            index += 1
+            continue
+        if character == '"':
+            in_string = True
+            cleaned.append(character)
+            index += 1
+            continue
+        if character == "/" and index + 1 < len(text):
+            next_character = text[index + 1]
+            if next_character == "/":
+                index += 2
+                while index < len(text) and text[index] not in "\r\n":
+                    index += 1
+                continue
+            if next_character == "*":
+                index += 2
+                while index + 1 < len(text) and text[index : index + 2] != "*/":
+                    if text[index] in "\r\n":
+                        cleaned.append(text[index])
+                    index += 1
+                if index + 1 >= len(text):
+                    raise BackendError(
+                        "Cannot isolate invalid workspace MCP configuration",
+                        details={"path": str(path), "hint": "Close the block comment."},
+                    )
+                index += 2
+                continue
+        cleaned.append(character)
+        index += 1
+
+    uncommented = "".join(cleaned)
+    compacted: list[str] = []
+    index = 0
+    in_string = False
+    escaped = False
+    while index < len(uncommented):
+        character = uncommented[index]
+        if not in_string and character == ",":
+            lookahead = index + 1
+            while lookahead < len(uncommented) and uncommented[lookahead].isspace():
+                lookahead += 1
+            if lookahead < len(uncommented) and uncommented[lookahead] in "}]":
+                index += 1
+                continue
+        compacted.append(character)
+        if in_string:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == '"':
+                in_string = False
+        elif character == '"':
+            in_string = True
+        index += 1
+    try:
+        return json.loads("".join(compacted))
+    except json.JSONDecodeError as exc:
+        raise BackendError(
+            "Cannot isolate invalid workspace MCP configuration",
+            details={
+                "path": str(path),
+                "line": exc.lineno,
+                "column": exc.colno,
+            },
+        ) from exc
+
+
+def _workspace_mcp_server_names(project_root: Path) -> tuple[str, ...]:
+    current = project_root.resolve()
+    paths: list[Path] = []
+    while True:
+        paths.extend((current / ".mcp.json", current / ".github" / "mcp.json"))
+        if (current / ".git").exists() or current.parent == current:
+            break
+        current = current.parent
+
+    names: set[str] = set()
+    for path in paths:
+        if not path.is_file():
+            continue
+        try:
+            raw_document = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            raise BackendError(
+                "Cannot read workspace MCP configuration",
+                details={"path": str(path)},
+            ) from exc
+        document = _parse_jsonc(raw_document, path)
+        if not isinstance(document, Mapping):
+            raise BackendError(
+                "Workspace MCP configuration must be a JSON object",
+                details={"path": str(path)},
+            )
+        servers = document.get("mcpServers", {})
+        if not isinstance(servers, Mapping):
+            raise BackendError(
+                "Workspace MCP configuration has invalid mcpServers",
+                details={"path": str(path)},
+            )
+        names.update(name for name in servers if isinstance(name, str))
+    return tuple(sorted(names))
 
 
 def _private_directory() -> Path:
@@ -239,15 +383,13 @@ def _run_external_chat(
             else ""
         )
         if spec.backend == "copilot_cli":
-            command = build_copilot_chat_command(spec, project_root, prompt=prompt)
-            environment["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"] = str(isolated_home)
-            command.extend(
-                [
-                    "--no-custom-instructions",
-                    "--disable-mcp-server",
-                    "walter",
-                ]
+            command = build_copilot_chat_command(
+                spec,
+                project_root,
+                prompt=prompt,
+                disabled_mcp_servers=_workspace_mcp_server_names(project_root),
             )
+            environment["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"] = str(isolated_home)
         else:
             command = build_claude_chat_command(
                 spec,
