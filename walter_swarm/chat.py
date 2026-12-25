@@ -28,6 +28,7 @@ from .config import BACKENDS, BackendSpec, SwarmConfig, trusted_config_path
 from .contracts import TaskPacket
 from .errors import BackendError, SwarmError
 from .lock import release_lease
+from .roles import PROCESS_PROFILES, ROLE_REGISTRY
 from .runner import SwarmRunner
 from .state import resolve_swarm_context
 
@@ -38,8 +39,11 @@ or internal swarm implementation terms unless debug mode is explicitly active.
 Silently inspect the project, durable state, and available evidence first.
 Propose a concise engineering plan with scope, checks, and invariants.
 Stop and wait for the engineer to type exactly "Go" before any mutation or worker run.
-After approval, initialize and drive the project through `walter swarm step` or
-`walter swarm run`, and report checkpoints and blockers in plain language.
+After approval, call `init_project_plan` directly with a route that exactly
+matches the tool schema, then drive the project through `walter swarm step` or
+`walter swarm run`. Do not ask for a second approval after initialization fails
+because of a malformed tool call; correct the call from the tool result.
+Report checkpoints and blockers in plain language.
 If the engineer changes a constraint mid-flight, apply it with `walter swarm steer`
 and continue safely. Never mutate FreeCAD directly from this chat host.
 Use only the local project and explicitly requested external resources.
@@ -74,7 +78,37 @@ CHAT_TOOLS: tuple[dict[str, Any], ...] = (
                 "type": "object",
                 "properties": {
                     "goal": {"type": "string"},
-                    "route": {"type": "array", "items": {"type": "object"}},
+                    "route": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "role": {
+                                    "type": "string",
+                                    "enum": sorted(ROLE_REGISTRY),
+                                },
+                                "process_profile": {
+                                    "type": ["string", "null"],
+                                    "enum": [None, *PROCESS_PROFILES],
+                                },
+                                "constraints_ledger": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                },
+                                "expected_state": {"type": "string"},
+                                "task": {"type": "string"},
+                            },
+                            "required": [
+                                "role",
+                                "process_profile",
+                                "constraints_ledger",
+                                "expected_state",
+                                "task",
+                            ],
+                            "additionalProperties": False,
+                        },
+                    },
                 },
                 "required": ["goal", "route"],
                 "additionalProperties": False,

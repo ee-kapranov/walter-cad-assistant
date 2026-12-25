@@ -585,6 +585,36 @@ def test_lmstudio_repl_dispatches_only_five_narrow_tools_over_loopback(
     ]
 
 
+def test_chat_plan_schema_matches_task_packet_contract() -> None:
+    plan_tool = next(
+        tool
+        for tool in CHAT_TOOLS
+        if tool["function"]["name"] == "init_project_plan"
+    )
+    parameters = plan_tool["function"]["parameters"]
+    route = parameters["properties"]["route"]
+    packet = route["items"]
+
+    assert route["minItems"] == 1
+    assert packet["required"] == [
+        "role",
+        "process_profile",
+        "constraints_ledger",
+        "expected_state",
+        "task",
+    ]
+    assert packet["additionalProperties"] is False
+    assert packet["properties"]["role"]["enum"] == sorted(ROLE_REGISTRY)
+    assert packet["properties"]["process_profile"]["enum"] == [
+        None,
+        "fdm",
+        "electroplating",
+        "painting",
+        "cnc",
+        "sheetmetal",
+    ]
+
+
 def test_lmstudio_stream_accepts_usage_chunk_and_done(tmp_path: Path) -> None:
     output = io.StringIO()
     repl = LMStudioChatREPL(
