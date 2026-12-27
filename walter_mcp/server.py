@@ -1915,6 +1915,39 @@ def add_revolution(
 
 
 @server.tool()
+def add_loft(
+    body_name: str,
+    profile_sketch_name: str,
+    section_sketch_names: Annotated[list[str], Field(min_length=1)],
+    expected_revision: Annotated[int, Field(ge=0)],
+    loft_type: Literal["additive", "subtractive"] = "additive",
+    object_name: str = "Loft",
+    label: str = "WALTER Loft",
+    ruled: bool = False,
+    closed: bool = False,
+    refine: bool | None = None,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Add a native PartDesign AdditiveLoft or SubtractiveLoft across constrained sketches."""
+    return client.call(
+        "add_loft",
+        _params(
+            expected_revision=expected_revision,
+            body_name=body_name,
+            profile_sketch_name=profile_sketch_name,
+            section_sketch_names=section_sketch_names,
+            loft_type=loft_type,
+            object_name=object_name,
+            label=label,
+            ruled=ruled,
+            closed=closed,
+            refine=refine,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
 def add_pattern(
     body_name: str,
     original_name: str,
@@ -2342,6 +2375,10 @@ def run_reusable_tool(
     tool_id: Annotated[str, Field(min_length=1, pattern=r"^[a-z][a-z0-9_-]*$")],
     params: dict[str, Any],
     expected_revision: Annotated[int, Field(ge=0)],
+    timeout_seconds: Annotated[
+        float,
+        Field(ge=1, le=235, allow_inf_nan=False),
+    ] = 60.0,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
     """Run one stable native tool inside the standard atomic FreeCAD transaction."""
@@ -2353,6 +2390,7 @@ def run_reusable_tool(
             params=params,
             doc_name=doc_name,
         ),
+        timeout=min(240.0, timeout_seconds + 5.0),
     )
 
 

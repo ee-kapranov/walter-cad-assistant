@@ -55,6 +55,7 @@ AI_ACTIVITY_LABELS = {
     "add_pad": "Add pad",
     "add_pocket": "Add pocket",
     "add_revolution": "Add revolution",
+    "add_loft": "Add loft",
     "add_pattern": "Add pattern",
     "add_dressup": "Add fillet or chamfer",
     "add_countersunk_hole_pattern": "Add countersunk holes",

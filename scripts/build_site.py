@@ -40,6 +40,7 @@ MCP_CATEGORY_MAP: dict[str, str] = {
     "add_pad": "Modeling",
     "add_pocket": "Modeling",
     "add_revolution": "Modeling",
+    "add_loft": "Modeling",
     "add_pattern": "Modeling",
     "add_dressup": "Modeling",
     "add_countersunk_hole_pattern": "Modeling",

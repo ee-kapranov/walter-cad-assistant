@@ -32,6 +32,7 @@ from walter_mcp.server import open_document as open_document_tool
 from walter_mcp.server import query_document as query_document_tool
 from walter_mcp.server import record_engineering_lesson as record_lesson_tool
 from walter_mcp.server import run_fem_analysis as run_fem_analysis_tool
+from walter_mcp.server import run_reusable_tool as run_reusable_tool_tool
 from walter_mcp.server import save_document_as as save_document_as_tool
 from walter_mcp.server import (
     search_engineering_knowledge as search_knowledge_tool,
@@ -615,6 +616,7 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "add_pad",
         "add_pocket",
         "add_revolution",
+        "add_loft",
         "add_pattern",
         "add_dressup",
         "add_countersunk_hole_pattern",
@@ -859,6 +861,23 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "params",
         "expected_revision",
     ]
+    reusable_timeout = tools["run_reusable_tool"].input_schema["properties"][
+        "timeout_seconds"
+    ]
+    assert reusable_timeout["default"] == 60.0
+    assert reusable_timeout["maximum"] == 235
+    loft_schema = tools["add_loft"].input_schema
+    assert loft_schema["required"] == [
+        "body_name",
+        "profile_sketch_name",
+        "section_sketch_names",
+        "expected_revision",
+    ]
+    assert loft_schema["properties"]["loft_type"]["enum"] == [
+        "additive",
+        "subtractive",
+    ]
+    assert loft_schema["properties"]["section_sketch_names"]["minItems"] == 1
     fem = tools["run_fem_analysis"].input_schema
     assert fem["required"] == [
         "object_name",
@@ -1496,6 +1515,43 @@ def test_mcp_fem_forwards_deadline_and_streams_heatmap(
     assert calls[0][1]["expected_revision"] == 7
     assert calls[0][1]["loads"][0]["force_n"] == 100.0
     assert calls[0][1]["check_convergence"] is True
+
+
+def test_mcp_run_reusable_tool_forwards_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, dict[str, Any], float]] = []
+
+    def call(method: str, params: dict[str, Any], *, timeout: float) -> dict[str, Any]:
+        calls.append((method, params, timeout))
+        return {"ok": True}
+
+    monkeypatch.setattr("walter_mcp.server.client.call", call)
+
+    default_result = run_reusable_tool_tool(
+        "mesh_to_brep_deviation",
+        {"body_name": "Body", "mesh_object_name": "Mesh", "tolerance_mm": 0.5},
+        3,
+    )
+    custom_result = run_reusable_tool_tool(
+        "mesh_to_brep_deviation",
+        {"body_name": "Body", "mesh_object_name": "Mesh", "tolerance_mm": 0.5},
+        4,
+        timeout_seconds=120.0,
+        doc_name="Box",
+    )
+
+    assert default_result == {"ok": True}
+    assert custom_result == {"ok": True}
+    assert calls[0][0] == "run_reusable_tool"
+    assert calls[0][2] == 65.0
+    assert "timeout_seconds" not in calls[0][1]
+    assert calls[0][1]["expected_revision"] == 3
+    assert calls[1][0] == "run_reusable_tool"
+    assert calls[1][2] == 125.0
+    assert "timeout_seconds" not in calls[1][1]
+    assert calls[1][1]["expected_revision"] == 4
+    assert calls[1][1]["doc_name"] == "Box"
 
 
 def test_client_applies_and_restores_per_call_timeout(

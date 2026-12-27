@@ -1339,6 +1339,96 @@ def add_revolution(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def add_loft(document: Any, params: dict[str, Any]) -> dict[str, Any]:
+    body = _body(document, params)
+    profile_sketch = _constrained_sketch(document, _name(params, "profile_sketch_name"))
+    if body not in profile_sketch.InList:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Sketch {profile_sketch.Name!r} is not inside body {body.Name!r}",
+        )
+    raw_sections = params.get("section_sketch_names")
+    if (
+        not isinstance(raw_sections, list)
+        or not raw_sections
+        or any(not isinstance(item, str) or not item.strip() for item in raw_sections)
+    ):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "section_sketch_names must be a non-empty list of sketch names",
+        )
+    seen_names = {profile_sketch.Name}
+    section_sketches: list[Any] = []
+    for raw_name in raw_sections:
+        section_name = raw_name.strip()
+        if section_name in seen_names:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Duplicate loft sketch {section_name!r}",
+            )
+        section = _constrained_sketch(document, section_name)
+        if body not in section.InList:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Sketch {section.Name!r} is not inside body {body.Name!r}",
+            )
+        seen_names.add(section.Name)
+        section_sketches.append(section)
+    loft_type = _name(params, "loft_type", "additive")
+    if loft_type not in {"additive", "subtractive"}:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "loft_type must be additive or subtractive",
+        )
+    object_name = _name(params, "object_name", "Loft")
+    if document.getObject(object_name) is not None:
+        raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} already exists")
+    ruled = params.get("ruled", False)
+    if not isinstance(ruled, bool):
+        raise WalterRpcError("INVALID_REQUEST", "ruled must be a boolean")
+    closed = params.get("closed", False)
+    if not isinstance(closed, bool):
+        raise WalterRpcError("INVALID_REQUEST", "closed must be a boolean")
+    refine = params.get("refine")
+    if refine is not None and not isinstance(refine, bool):
+        raise WalterRpcError("INVALID_REQUEST", "refine must be a boolean or null")
+    insertion = _dressup_insertion(document, body)
+    _reject_dressup_dependency(profile_sketch, insertion, role="Profile sketch")
+    for section in section_sketches:
+        _reject_dressup_dependency(section, insertion, role="Section sketch")
+    type_id = (
+        "PartDesign::AdditiveLoft" if loft_type == "additive" else "PartDesign::SubtractiveLoft"
+    )
+    loft = _new_body_object(document, body, type_id, object_name, insertion)
+    loft.Label = _label(params, object_name)
+    loft.Profile = profile_sketch
+    loft.Sections = section_sketches
+    loft.Ruled = ruled
+    loft.Closed = closed
+    if refine is not None and hasattr(loft, "Refine"):
+        loft.Refine = refine
+    if insertion is None:
+        body.Tip = loft
+        document.recompute()
+        _assert_single_solid(document, body)
+    else:
+        _assert_feature_single_solid(loft)
+    dressup_insertion = _finish_dressup_insertion(document, body, loft, insertion)
+    _hide_consumed_sketch(profile_sketch)
+    for section in section_sketches:
+        _hide_consumed_sketch(section)
+    return _result(
+        loft,
+        body={"Name": body.Name, "Label": body.Label},
+        profile=_sketch_diagnostics(profile_sketch),
+        sections=[_sketch_diagnostics(section) for section in section_sketches],
+        loft_type=loft_type,
+        ruled=ruled,
+        closed=closed,
+        dressup_insertion=dressup_insertion,
+    )
+
+
 def add_pattern(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     body = _body(document, params)
     original = _object(document, _name(params, "original_name"))
@@ -1701,6 +1791,7 @@ _METHODS = {
     "add_pad": add_pad,
     "add_pocket": add_pocket,
     "add_revolution": add_revolution,
+    "add_loft": add_loft,
     "add_pattern": add_pattern,
     "add_dressup": add_dressup,
     "add_countersunk_hole_pattern": add_countersunk_hole_pattern,
