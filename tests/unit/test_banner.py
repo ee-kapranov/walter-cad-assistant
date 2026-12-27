@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import io
-import json
 from pathlib import Path
 
 import pytest
@@ -9,7 +8,6 @@ import pytest
 from walter_bridge.banner import render_banner, strip_ansi, write_banner
 from walter_bridge.runtime import launch_spec
 from walter_mcp.cli import main as mcp_main
-from walter_swarm.cli import main as swarm_main
 
 
 class TtyBuffer(io.StringIO):
@@ -116,16 +114,3 @@ def test_mcp_stdio_never_emits_banner(
 
     assert mcp_main(["--stdio"]) == 0
     assert capsys.readouterr().out == ""
-
-
-def test_swarm_json_stdout_never_gets_banner(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
-
-    assert swarm_main(["doctor"]) == 0
-    payload = json.loads(capsys.readouterr().out)
-    assert payload["ok"] is True
-    assert "W.A.L.T.E.R." not in json.dumps(payload)

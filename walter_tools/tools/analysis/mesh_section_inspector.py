@@ -112,19 +112,44 @@ def _circle_candidate(
     }
 
 
+def _resolve_mesh(obj: Any, app_module: Any) -> tuple[Any, Any]:
+    if obj.TypeId == "Mesh::Feature":
+        return obj.Mesh, obj.Placement
+    try:
+        shape = obj.Shape
+    except AttributeError:
+        shape = None
+    if shape is None or shape.isNull():
+        raise WalterRpcError(
+            "MESH_FAILED",
+            f"Object {obj.Name!r} must be a Mesh::Feature or have a non-null Shape",
+            data={"object_name": obj.Name, "actual_type": obj.TypeId},
+        )
+    import Mesh
+
+    world_shape = shape.copy()
+    try:
+        global_placement = obj.getGlobalPlacement()
+    except AttributeError:
+        global_placement = None
+    if global_placement is not None:
+        world_shape.Placement = global_placement
+    mesh = Mesh.Mesh(world_shape.tessellate(0.1))
+    return mesh, app_module.Placement()
+
+
 def run(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     import FreeCAD as App
 
     object_name = params["object_name"]
     obj = document.getObject(object_name)
-    if obj is None or obj.TypeId != "Mesh::Feature":
-        actual_type = obj.TypeId if obj is not None else None
+    if obj is None:
         raise WalterRpcError(
             "MESH_FAILED",
-            f"Object {object_name!r} must be a Mesh::Feature",
-            data={"object_name": object_name, "actual_type": actual_type},
+            f"Object {object_name!r} was not found",
+            data={"object_name": object_name, "actual_type": None},
         )
-    placement = obj.Placement
+    mesh, placement = _resolve_mesh(obj, App)
     inverse = placement.inverse()
     plane_requests = []
     for request in params["planes"]:
@@ -142,7 +167,7 @@ def run(document: Any, params: dict[str, Any]) -> dict[str, Any]:
             ((float(local_point.x), float(local_point.y), float(local_point.z)),
              (float(local_normal.x), float(local_normal.y), float(local_normal.z)))
         )
-    raw_sections = obj.Mesh.crossSections(plane_requests)
+    raw_sections = mesh.crossSections(plane_requests)
     sections = []
     for request, raw_loops in zip(params["planes"], raw_sections, strict=True):
         orientation = request["plane"]
@@ -188,7 +213,7 @@ def run(document: Any, params: dict[str, Any]) -> dict[str, Any]:
         )
     return {
         "object_name": object_name,
-        "facet_count": int(obj.Mesh.CountFacets),
+        "facet_count": int(mesh.CountFacets),
         "section_count": len(sections),
         "sections": sections,
     }

@@ -65,15 +65,16 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0059](0059-project-memory-tree-hygiene-and-fem-import-isolation.md) | Project Memory, Tree Hygiene, and FEM Import Isolation | Accepted | 2026-12-17 | `walter_bridge`, `walter_mcp`, `knowledge`, `skills`, `tests`, `docs` |
 | [ADR-0060](0060-semantic-edit-mode-guard.md) | Semantic Modal Edit-Mode Guard | Accepted | 2026-12-18 | `walter_bridge`, `tests`, `docs` |
 | [ADR-0061](0061-project-memory-active-document-confirmation.md) | Active-Document Project Memory Confirmation | Accepted | 2026-12-19 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
-| [ADR-0062](0062-ironclad-role-isolated-engineering-swarm.md) | Ironclad Role-Isolated Engineering Swarm | Accepted | 2026-12-19 | `walter_swarm`, `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
+| [ADR-0062](0062-ironclad-role-isolated-engineering-swarm.md) | Ironclad Role-Isolated Engineering Swarm | Superseded by ADR-0071 | 2026-12-19 | `walter_swarm`, `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
 | [ADR-0063](0063-freecad-263-read-only-mesh-foundation.md)    | FreeCAD 26.3 Compatibility and Read-Only Mesh Foundation | Accepted | 2026-12-23 | `walter_bridge`, `walter_tools`, `tests`, `docs` |
 | [ADR-0064](0064-remove-kicad-integration.md) | Remove KiCad Integration | Accepted | 2026-12-24 | `walter_bridge`, `walter_mcp`, `skills`, `scripts`, `tests`, `docs` |
 | [ADR-0065](0065-parametric-reverse-engineering-from-imported-solid.md) | Parametric Reverse Engineering from an Imported Solid | Accepted | 2026-12-24 | `walter_bridge`, `skills`, `docs` |
-| [ADR-0066](0066-lmstudio-stdio-mcp-worker.md) | LM Studio Stdio MCP Worker Loop | Proposed | 2026-12-24 | `walter_swarm`, `walter_mcp`, `tests`, `docs` |
-| [ADR-0067](0067-project-rooted-multi-file-swarm.md) | Project-Rooted Multi-File Swarm | Proposed | 2026-12-24 | `walter_bridge`, `walter_swarm`, `skills`, `tests`, `docs` |
-| [ADR-0068](0068-unified-zero-plumbing-chat.md) | Unified Zero-Plumbing Engineering Chat | Proposed | 2026-12-24 | `walter_mcp`, `walter_swarm`, `skills`, `tests`, `docs` |
-| [ADR-0069](0069-chat-host-workspace-mcp-isolation.md) | Chat Host Workspace MCP Isolation | Proposed | 2026-12-25 | `walter_swarm`, `tests`, `docs` |
-| [ADR-0070](0070-zero-plumbing-chat-execution-contract.md) | Zero-Plumbing Chat Execution Contract | Proposed | 2026-12-25 | `walter_mcp`, `walter_swarm`, `skills`, `tests`, `docs` |
+| [ADR-0066](0066-lmstudio-stdio-mcp-worker.md) | LM Studio Stdio MCP Worker Loop | Superseded by ADR-0071 | 2026-12-24 | `walter_swarm`, `walter_mcp`, `tests`, `docs` |
+| [ADR-0067](0067-project-rooted-multi-file-swarm.md) | Project-Rooted Multi-File Swarm | Superseded by ADR-0071 | 2026-12-24 | `walter_bridge`, `walter_swarm`, `skills`, `tests`, `docs` |
+| [ADR-0068](0068-unified-zero-plumbing-chat.md) | Unified Zero-Plumbing Engineering Chat | Superseded by ADR-0071 | 2026-12-24 | `walter_mcp`, `walter_swarm`, `skills`, `tests`, `docs` |
+| [ADR-0069](0069-chat-host-workspace-mcp-isolation.md) | Chat Host Workspace MCP Isolation | Superseded by ADR-0071 | 2026-12-25 | `walter_swarm`, `tests`, `docs` |
+| [ADR-0070](0070-zero-plumbing-chat-execution-contract.md) | Zero-Plumbing Chat Execution Contract | Superseded by ADR-0071 | 2026-12-25 | `walter_mcp`, `walter_swarm`, `skills`, `tests`, `docs` |
+| [ADR-0071](0071-native-antigravity-custom-agents-and-domain-profiles.md) | Native Antigravity Custom Agents and On-Demand Domain Profiles | Accepted | 2026-12-27 | `walter_mcp`, `skills`, `knowledge`, `tests`, `scripts`, `docs` |
 
 ## Quick Rules
 

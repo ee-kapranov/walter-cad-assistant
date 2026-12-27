@@ -12,6 +12,7 @@ from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from mcp.server.mcpserver import Image, MCPServer
+from mcp.server.mcpserver.exceptions import UnexpectedToolError
 from mcp.server.mcpserver.tools.tool_manager import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -22,19 +23,18 @@ from knowledge.index import (
 from knowledge.index import search_engineering_knowledge as search_local_engineering_knowledge
 from walter_bridge.project import normalize_document_ref
 from walter_mcp.audit import AuditMiddleware, audit_log
-from walter_mcp.client import WalterClient
+from walter_mcp.client import WalterClient, WalterClientError
 from walter_mcp.project_memory import ProjectMemoryError, ProjectMemoryStore
-from walter_mcp.toolsets import ROLE_TOOLSETS, resolve_toolsets
-from walter_swarm.roles import get_role
+from walter_mcp.toolsets import ROLE_TOOLSETS, get_role_profile, resolve_toolsets
 
-_SWARM_ROLE_ID = os.environ.get("WALTER_SWARM_ROLE")
-_SWARM_ROLE = get_role(_SWARM_ROLE_ID) if _SWARM_ROLE_ID else None
+_MCP_ROLE_ID = os.environ.get("WALTER_MCP_ROLE") or os.environ.get("WALTER_SWARM_ROLE")
+_MCP_ROLE = get_role_profile(_MCP_ROLE_ID) if _MCP_ROLE_ID else None
 
 
 class RoleMcpStartupRefused(ValueError):
     """A role with no MCP access attempted to start walter mcp."""
 
-    error_code = "SWARM_ROLE_MCP_DISABLED"
+    error_code = "ROLE_MCP_DISABLED"
 
     def __init__(self, role_id: str) -> None:
         self.role_id = role_id
@@ -48,8 +48,8 @@ class RoleMcpStartupRefused(ValueError):
         }
 
 
-if _SWARM_ROLE is not None and _SWARM_ROLE.access_mode == "none":
-    raise RoleMcpStartupRefused(_SWARM_ROLE.role_id)
+if _MCP_ROLE is not None and _MCP_ROLE.access_mode == "none":
+    raise RoleMcpStartupRefused(_MCP_ROLE.role_id)
 
 
 class RoleWriteForbidden(ToolError):
@@ -67,8 +67,32 @@ class RoleWriteForbidden(ToolError):
         return {
             "error_code": self.error_code,
             "tool": self.tool_name,
-            "role": _SWARM_ROLE_ID or "",
+            "role": _MCP_ROLE_ID or "",
         }
+
+
+def _format_tool_error(exc: BaseException | None) -> str | None:
+    if isinstance(exc, WalterClientError):
+        payload: dict[str, Any] = {
+            "error_code": exc.error_code,
+            "message": str(exc),
+        }
+        if exc.data:
+            payload["data"] = exc.data
+        return json.dumps(payload, separators=(",", ":"), sort_keys=True)
+    if isinstance(exc, ProjectMemoryError):
+        return json.dumps(
+            {"error_code": "PROJECT_MEMORY_ERROR", "message": str(exc)},
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+    if isinstance(exc, ValueError):
+        return json.dumps(
+            {"error_code": "INVALID_REQUEST", "message": str(exc)},
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+    return None
 
 
 class WalterMCPServer(MCPServer):
@@ -78,14 +102,24 @@ class WalterMCPServer(MCPServer):
         arguments: dict[str, Any],
         context: Any | None = None,
     ) -> Any:
-        if (
-            _SWARM_ROLE is not None
-            and _SWARM_ROLE.access_mode == "read_only"
-            and name in globals().get("_ALL_TOOL_NAMES", set())
-            and name not in globals().get("_READ_ONLY_TOOL_NAMES", set())
-        ):
-            raise RoleWriteForbidden(name)
-        return await super().call_tool(name, arguments, context)
+        if _MCP_ROLE is not None and _MCP_ROLE.access_mode == "read_only":
+            if name == "capture_viewport" and isinstance(arguments, dict) and (
+                arguments.get("output_dir") is not None
+            ):
+                raise RoleWriteForbidden(name)
+            if (
+                name in globals().get("_ALL_TOOL_NAMES", set())
+                and name != "capture_viewport"
+                and name not in globals().get("_READ_ONLY_TOOL_NAMES", set())
+            ):
+                raise RoleWriteForbidden(name)
+        try:
+            return await super().call_tool(name, arguments, context)
+        except UnexpectedToolError as exc:
+            formatted = _format_tool_error(exc.__cause__)
+            if formatted is not None:
+                raise ToolError(f"Error executing tool {name}: {formatted}") from exc.__cause__
+            raise
 
 
 server = WalterMCPServer(
@@ -138,7 +172,7 @@ server = WalterMCPServer(
 client = WalterClient(
     session_mode=(
         "read_only"
-        if _SWARM_ROLE is not None and _SWARM_ROLE.access_mode == "read_only"
+        if _MCP_ROLE is not None and _MCP_ROLE.access_mode == "read_only"
         else "write"
     )
 )
@@ -2411,8 +2445,8 @@ _ALL_TOOL_NAMES = frozenset(server._tool_manager._tools)
 
 def configure_toolsets(toolsets: str | None = None) -> set[str]:
     """Remove tools outside the requested profiles."""
-    if _SWARM_ROLE is not None:
-        selected = set(ROLE_TOOLSETS[_SWARM_ROLE.toolset])
+    if _MCP_ROLE is not None and _MCP_ROLE.toolset is not None:
+        selected = set(ROLE_TOOLSETS[_MCP_ROLE.toolset])
         for name in list(server._tool_manager._tools):
             if name not in selected:
                 server.remove_tool(name)

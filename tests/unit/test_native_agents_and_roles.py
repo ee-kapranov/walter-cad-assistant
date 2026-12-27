@@ -1,0 +1,341 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from walter_bridge.dispatcher import enforce_session_mode, is_mutating_method
+from walter_bridge.protocol import WalterRpcError
+from walter_mcp.cli import configure_antigravity
+from walter_mcp.cli import main as mcp_main
+from walter_mcp.client import WalterClient, WalterClientError
+from walter_mcp.toolsets import (
+    READ_ONLY,
+    ROLE_PROFILES,
+    TOOLSETS,
+    get_role_profile,
+    resolve_toolsets,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+AGENTS_DIR = ROOT / "skills" / "agents"
+DOMAINS_DIR = ROOT / "knowledge" / "domains"
+
+EXPECTED_AGENTS = {
+    "walter",
+    "walter-builder",
+    "walter-reverse-engineer",
+    "walter-fem",
+    "walter-technologist",
+    "walter-qa",
+    "walter-drafter",
+}
+EXPECTED_DOMAINS = {"uav", "ugv", "robotics", "aircraft", "marine"}
+
+
+def _parse_scalar(raw: str) -> Any:
+    value = raw.strip()
+    if value == "true":
+        return True
+    if value == "false":
+        return False
+    if value == "[]":
+        return []
+    if value == "{}":
+        return {}
+    if (value.startswith('"') and value.endswith('"')) or (
+        value.startswith("'") and value.endswith("'")
+    ):
+        return value[1:-1]
+    return value
+
+
+def _parse_frontmatter(path: Path) -> tuple[dict[str, Any], str]:
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("---\n"), f"{path} missing YAML frontmatter"
+    _, raw, body = text.split("---", maxsplit=2)
+    data: dict[str, Any] = {}
+    lines = [line for line in raw.splitlines() if line.strip()]
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        assert not line.startswith(" "), f"Unexpected indentation in {path}: {line}"
+        key, sep, rest = line.partition(":")
+        assert sep == ":", f"Malformed YAML line in {path}: {line}"
+        key = key.strip()
+        rest = rest.strip()
+        index += 1
+        if rest:
+            data[key] = _parse_scalar(rest)
+            continue
+        items: list[Any] = []
+        while index < len(lines) and lines[index].startswith("  "):
+            item_line = lines[index]
+            stripped = item_line.strip()
+            if stripped.startswith("- "):
+                content = stripped[2:].strip()
+                if ":" in content and not (
+                    content.startswith('"') or content.startswith("'")
+                ):
+                    item_key, _, item_val = content.partition(":")
+                    entry: dict[str, Any] = {item_key.strip(): _parse_scalar(item_val)}
+                    index += 1
+                    while index < len(lines) and lines[index].startswith("    "):
+                        sub = lines[index]
+                        sub_stripped = sub.strip()
+                        sub_key, _, sub_val = sub_stripped.partition(":")
+                        sub_key = sub_key.strip()
+                        sub_val = sub_val.strip()
+                        index += 1
+                        if sub_val:
+                            entry[sub_key] = _parse_scalar(sub_val)
+                        elif sub_key == "args":
+                            nested_list: list[Any] = []
+                            while index < len(lines) and lines[index].startswith("      - "):
+                                nested_list.append(
+                                    _parse_scalar(lines[index].strip()[2:])
+                                )
+                                index += 1
+                            entry[sub_key] = nested_list
+                        elif sub_key == "env":
+                            nested_map: dict[str, Any] = {}
+                            while index < len(lines) and lines[index].startswith("      "):
+                                env_key, _, env_val = lines[index].strip().partition(":")
+                                nested_map[env_key.strip()] = _parse_scalar(env_val)
+                                index += 1
+                            entry[sub_key] = nested_map
+                    items.append(entry)
+                else:
+                    items.append(_parse_scalar(content))
+                    index += 1
+            else:
+                raise AssertionError(f"Unsupported YAML block line in {path}: {item_line}")
+        data[key] = items
+    return data, body
+
+
+def test_local_toolset_remains_strictly_16_tools() -> None:
+    assert len(TOOLSETS["local"]) == 16
+    assert len(resolve_toolsets("local")) == 16
+
+
+def test_role_profiles_have_no_swarm_dependency() -> None:
+    assert "walter_swarm" not in sys.modules
+    assert get_role_profile("qa_readonly").access_mode == "read_only"
+    assert get_role_profile("orchestrator").access_mode == "none"
+    assert get_role_profile("builder").access_mode == "write"
+    assert get_role_profile("reverse_engineer").access_mode == "write"
+    assert "export_robotics_model" in resolve_toolsets("drafter")
+    assert "capture_viewport" in READ_ONLY
+    assert "run_reusable_tool" not in READ_ONLY
+    with pytest.raises(ValueError, match="Unknown W.A.L.T.E.R. role"):
+        get_role_profile("nonexistent_role")
+    assert ROLE_PROFILES["qa"].toolset == "qa_readonly"
+    assert ROLE_PROFILES["technologist"].toolset == "qa_readonly"
+
+
+def test_cli_rejects_disabled_and_invalid_roles(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert mcp_main(["--role", "orchestrator"]) == 1
+    disabled_err = json.loads(capsys.readouterr().err)
+    assert disabled_err["error_code"] == "ROLE_MCP_DISABLED"
+
+    assert mcp_main(["--role", "does_not_exist"]) == 1
+    invalid_err = json.loads(capsys.readouterr().err)
+    assert invalid_err["error_code"] == "INVALID_ROLE"
+
+
+def test_read_only_mcp_and_bridge_double_lock_without_swarm() -> None:
+    # 1) Client-side read-only lock blocks writes before hitting the socket.
+    ro_client = WalterClient(session_mode="read_only", auth_token="a" * 32)
+    with pytest.raises(WalterClientError) as client_exc:
+        ro_client.call("create_box", {"expected_revision": 0})
+    assert client_exc.value.error_code == "ROLE_WRITE_FORBIDDEN"
+
+    # 2) Bridge-side lock blocks writes (including run_reusable_tool & viewport asset)
+    #    while permitting read-only in-memory capture_viewport and audit_geometry.
+    for method in (
+        "create_box",
+        "set_parameter",
+        "run_reusable_tool",
+        "capture_viewport_asset",
+    ):
+        assert is_mutating_method(method)
+        with pytest.raises(WalterRpcError) as bridge_exc:
+            enforce_session_mode(method, "read_only")
+        assert bridge_exc.value.error_code == "READ_ONLY_SESSION_FORBIDDEN"
+
+    enforce_session_mode("capture_viewport", "read_only")
+    enforce_session_mode("audit_geometry", "read_only")
+
+    # 3) Server-side qa_readonly lock in a fresh subprocess with zero walter_swarm.
+    script = """
+import asyncio, base64, importlib, json, sys
+import walter_mcp.server as srv
+
+assert "walter_swarm" not in sys.modules
+assert srv.client.session_mode == "read_only"
+tools = set(srv.server._tool_manager._tools)
+assert "capture_viewport" in tools
+assert "create_box" not in tools
+assert "run_reusable_tool" not in tools
+
+calls = []
+def fake_call(method, params=None, timeout=None):
+    calls.append((method, params))
+    encoded = base64.b64encode(b"png").decode()
+    return {"ok": True, "images": [{"view": "iso", "data_base64": encoded}]}
+
+srv.client.call = fake_call
+
+async def run():
+    try:
+        await srv.server.call_tool("create_box", {"expected_revision": 0})
+    except srv.RoleWriteForbidden as exc:
+        assert exc.error_code == "ROLE_WRITE_FORBIDDEN"
+    else:
+        raise AssertionError("create_box was allowed in read_only role")
+
+    try:
+        await srv.server.call_tool("capture_viewport", {"output_dir": "/tmp/forbidden"})
+    except srv.RoleWriteForbidden as exc:
+        assert exc.error_code == "ROLE_WRITE_FORBIDDEN"
+    else:
+        raise AssertionError("capture_viewport with output_dir was allowed in read_only role")
+
+    result = await srv.server.call_tool("capture_viewport", {})
+    assert calls and calls[0][0] == "capture_viewport"
+    assert result is not None
+
+asyncio.run(run())
+print("OK")
+"""
+    env = {**os.environ, "WALTER_MCP_ROLE": "qa_readonly"}
+    env.pop("WALTER_SWARM_ROLE", None)
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert completed.returncode == 0, completed.stderr + completed.stdout
+    assert completed.stdout.strip().endswith("OK")
+
+
+def test_agent_manifests_schema_isolation_and_budget() -> None:
+    files = sorted(AGENTS_DIR.glob("walter*.md"))
+    assert {path.stem for path in files} == EXPECTED_AGENTS
+
+    total_chars = 0
+    for path in files:
+        total_chars += len(path.read_text(encoding="utf-8"))
+        meta, body = _parse_frontmatter(path)
+        assert meta["name"] == path.stem
+        assert isinstance(meta["description"], str) and meta["description"].strip()
+        assert meta["inheritMcp"] is False
+        assert meta["commandExecutionPolicy"] == "off"
+        tools = meta["tools"]
+        assert isinstance(tools, list)
+        assert "run_command" not in tools
+        assert body.strip()
+
+        if path.stem == "walter":
+            assert meta["mainAgent"] is True
+            assert meta["subagent"] is False
+            assert meta["mcpServers"] == []
+            assert set(meta["agents"]) == EXPECTED_AGENTS - {"walter"}
+            assert "knowledge/domains/" in body
+            assert "walter_docs/MEMORY.md" in body
+            assert "sequentially" in body
+            assert "2-iteration rework cap" in body
+            assert "freecad" in body.lower()
+            assert ".FCStd" in body
+        else:
+            assert meta["mainAgent"] is False
+            assert meta["subagent"] is True
+            servers = meta["mcpServers"]
+            assert isinstance(servers, list) and len(servers) == 1
+            server = servers[0]
+            assert server["command"] == "__WALTER_COMMAND__"
+            assert server["env"]["WALTER_BRIDGE_PORT"] == "__WALTER_BRIDGE_PORT__"
+            if path.stem in {"walter-qa", "walter-technologist"}:
+                assert server["name"] == "walter-ro"
+                assert server["args"] == ["mcp", "--role", "qa_readonly"]
+
+    # Well below Antigravity's 20,000-token customization budget (~4 chars/token).
+    assert total_chars < 24_000
+
+
+def test_domain_engineering_profiles_present_and_high_signal() -> None:
+    files = sorted(DOMAINS_DIR.glob("*.md"))
+    assert {path.stem for path in files} == EXPECTED_DOMAINS
+    for path in files:
+        content = path.read_text(encoding="utf-8").strip()
+        assert len(content) > 400, f"{path} is too sparse"
+
+    aircraft = (DOMAINS_DIR / "aircraft.md").read_text(encoding="utf-8")
+    assert "CFD" in aircraft and "linear static" in aircraft.lower()
+    marine = (DOMAINS_DIR / "marine.md").read_text(encoding="utf-8").lower()
+    assert "galvanic" in marine and "o-ring" in marine
+
+
+def test_configure_antigravity_installs_atomically_and_preserves_other_agents(
+    tmp_path: Path,
+) -> None:
+    agents_dir = tmp_path / ".gemini" / "config" / "agents"
+    agents_dir.mkdir(parents=True)
+    unrelated = agents_dir / "custom-user.md"
+    unrelated.write_text("---\nname: custom-user\ndescription: keep me\n---\n", encoding="utf-8")
+
+    result = configure_antigravity(
+        home=tmp_path,
+        command="/opt/walter",
+        port=49123,
+    )
+    assert result["client"] == "antigravity"
+    assert Path(str(result["agents_dir"])) == agents_dir
+    assert set(result["agent_names"]) == EXPECTED_AGENTS
+    assert len(result["installed_agents"]) == 7
+
+    assert unrelated.exists()
+    assert "keep me" in unrelated.read_text(encoding="utf-8")
+
+    for installed in result["installed_agents"]:
+        installed_path = Path(str(installed))
+        assert installed_path.is_file()
+        content = installed_path.read_text(encoding="utf-8")
+        assert "__WALTER_COMMAND__" not in content
+        assert "__WALTER_BRIDGE_PORT__" not in content
+        if installed_path.stem != "walter":
+            assert "/opt/walter" in content
+            assert "49123" in content
+
+    # Verify CLI smoke invocation with an isolated HOME.
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "walter_mcp.launcher",
+            "mcp",
+            "configure",
+            "antigravity",
+            "--command",
+            "/opt/walter",
+            "--port",
+            "49123",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "HOME": str(tmp_path)},
+    )
+    assert completed.returncode == 0, completed.stderr
+    cli_payload = json.loads(completed.stdout)
+    assert set(cli_payload["agent_names"]) == EXPECTED_AGENTS

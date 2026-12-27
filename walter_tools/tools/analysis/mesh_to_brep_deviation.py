@@ -45,7 +45,35 @@ def _percentile95(values: list[float]) -> float:
     return ordered[index]
 
 
+def _resolve_target_mesh(target_obj: Any, app_module: Any) -> tuple[Any, Any]:
+    if target_obj.TypeId == "Mesh::Feature":
+        return target_obj.Mesh, target_obj.getGlobalPlacement()
+    try:
+        shape = target_obj.Shape
+    except AttributeError:
+        shape = None
+    if shape is None or shape.isNull():
+        raise WalterRpcError(
+            "MESH_FAILED",
+            f"Object {target_obj.Name!r} must be a Mesh::Feature or have a non-null Shape",
+            data={"actual_type": target_obj.TypeId},
+        )
+    import Mesh
+
+    world_shape = shape.copy()
+    try:
+        global_placement = target_obj.getGlobalPlacement()
+    except AttributeError:
+        global_placement = None
+    if global_placement is not None:
+        world_shape.Placement = global_placement
+    mesh = Mesh.Mesh(world_shape.tessellate(0.1))
+    return mesh, app_module.Placement()
+
+
 def run(document: Any, params: dict[str, Any]) -> dict[str, Any]:
+    import FreeCAD as App
+
     body_name = params["body_name"]
     mesh_name = params["mesh_object_name"]
     body = document.getObject(body_name)
@@ -55,17 +83,17 @@ def run(document: Any, params: dict[str, Any]) -> dict[str, Any]:
             "MESH_FAILED",
             f"Object {body_name!r} must be a PartDesign::Body",
         )
-    if mesh_object is None or mesh_object.TypeId != "Mesh::Feature":
-        actual_type = mesh_object.TypeId if mesh_object is not None else None
+    if mesh_object is None:
         raise WalterRpcError(
             "MESH_FAILED",
-            f"Object {mesh_name!r} must be a Mesh::Feature",
-            data={"actual_type": actual_type},
+            f"Object {mesh_name!r} was not found",
+            data={"actual_type": None},
         )
+    target_mesh, target_placement = _resolve_target_mesh(mesh_object, App)
     tip = body.Tip
     shape = tip.Shape.copy() if tip is not None else body.Shape.copy()
     shape.Placement = body.getGlobalPlacement()
-    target_inverse = mesh_object.getGlobalPlacement().inverse()
+    target_inverse = target_placement.inverse()
     requested_samples = int(params.get("samples_per_face", 25))
     axis_samples = max(2, math.ceil(math.sqrt(requested_samples)))
     deviations: list[float] = []
@@ -86,7 +114,7 @@ def run(document: Any, params: dict[str, Any]) -> dict[str, Any]:
                 normal = face.normalAt(u, v)
                 local_point = target_inverse.multVec(point)
                 local_normal = target_inverse.Rotation.multVec(normal)
-                hit = _closest_ray_hit(mesh_object.Mesh, local_point, local_normal)
+                hit = _closest_ray_hit(target_mesh, local_point, local_normal)
                 if hit is None:
                     missed_points += 1
                     continue

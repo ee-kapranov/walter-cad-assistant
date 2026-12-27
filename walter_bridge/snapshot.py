@@ -14,6 +14,7 @@ from walter_bridge.inspector import expression_value, mesh_metrics, sanitize_mod
 from walter_bridge.protocol import WalterRpcError
 
 SNAPSHOT_SUFFIX = ".fcstd.snapshot.json"
+MAX_IS_VALID_FACES = 1500
 
 _IGNORED_PROPERTIES = {
     "ExpressionEngine",
@@ -161,7 +162,9 @@ def _shape_metrics(obj: Any) -> dict[str, Any] | None:
     if shape is None or getattr(shape, "isNull", lambda: True)():
         return None
     box = shape.BoundBox
-    return {
+    face_count = len(shape.Faces)
+    skip_validity = face_count > MAX_IS_VALID_FACES
+    result: dict[str, Any] = {
         "bounding_box": {
             "x_min": _json_number(box.XMin),
             "y_min": _json_number(box.YMin),
@@ -175,13 +178,16 @@ def _shape_metrics(obj: Any) -> dict[str, Any] | None:
         },
         "area": _json_number(getattr(shape, "Area", 0.0)),
         "volume": _json_number(getattr(shape, "Volume", 0.0)),
-        "is_valid": bool(shape.isValid()),
+        "is_valid": None if skip_validity else bool(shape.isValid()),
         "is_closed": bool(shape.isClosed()),
         "solid_count": len(shape.Solids),
-        "face_count": len(shape.Faces),
+        "face_count": face_count,
         "edge_count": len(shape.Edges),
         "vertex_count": len(shape.Vertexes),
     }
+    if skip_validity:
+        result["validity_check_skipped"] = True
+    return result
 
 
 def _constraint_value(constraint: Any) -> dict[str, Any]:

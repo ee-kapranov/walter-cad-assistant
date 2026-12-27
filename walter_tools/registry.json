@@ -804,7 +804,7 @@
       "id": "mesh_section_inspector",
       "version": "1.0.0",
       "category": "analysis",
-      "description": "Slice a native Mesh::Feature into compact bounded section-loop and circular-hole summaries.",
+      "description": "Slice a native Mesh::Feature or solid Shape object (Part::Feature, PartDesign::Body) into compact bounded section-loop and circular-hole summaries.",
       "tags": [
         "mesh",
         "section",
@@ -883,9 +883,9 @@
         }
       },
       "native_objects_created": [],
-      "usage_count": 0,
+      "usage_count": 3,
       "test_status": "passing",
-      "source_sha256": "cd5210db9864a36c7e1744363744dac46f4879b32a7517827a63e6e8793741f1",
+      "source_sha256": "bae9623fe7176049779a26f51ddf2cb8e31e779d9a303a853814c0c4b9612f28",
       "verified_at": "2026-12-23T23:00:00+00:00",
       "verified_freecad_version": "26.3.0",
       "module": "walter_tools.tools.analysis.mesh_section_inspector",
@@ -895,7 +895,7 @@
       "id": "mesh_to_brep_deviation",
       "version": "1.0.0",
       "category": "analysis",
-      "description": "Measure sampled PartDesign Body Tip surface deviations against a native Mesh::Feature.",
+      "description": "Measure sampled PartDesign Body Tip surface deviations against a native Mesh::Feature or solid Shape object (Part::Feature, PartDesign::Body).",
       "tags": [
         "mesh",
         "brep",
@@ -997,9 +997,9 @@
         }
       },
       "native_objects_created": [],
-      "usage_count": 0,
+      "usage_count": 2,
       "test_status": "passing",
-      "source_sha256": "7641ee4717c94bfed946beb5997046cba461060aea7fda6a4f942bf4a7f120f5",
+      "source_sha256": "f6f0c31083b298877f183f9561f45f696958a21ded31eefd8571c84513108387",
       "verified_at": "2026-12-23T23:00:00+00:00",
       "verified_freecad_version": "26.3.0",
       "module": "walter_tools.tools.analysis.mesh_to_brep_deviation",

@@ -83,3 +83,7 @@ steering, host-specific flag verification, and the offline LM Studio path.
   behavior, and the exact 16-tool `local` set.
 - No `.github/workflows` files are added or modified and no existing ADR is
   edited.
+
+## Append-Only Log
+
+- **2026-12-27:** Superseded by [ADR-0071](0071-native-antigravity-custom-agents-and-domain-profiles.md). Replaced standalone `walter_swarm/` orchestration with native Gemini Antigravity custom agents and on-demand `knowledge/domains/` profiles while preserving the defense-in-depth read-only MCP/Bridge lock.

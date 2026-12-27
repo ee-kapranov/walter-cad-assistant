@@ -1571,3 +1571,136 @@ def test_project_knowledge_tools_resolve_active_saved_document(
         scope="project",
     ) == {"recorded": True}
     assert calls[-1]["document_path"] == str(document)
+
+
+def test_client_does_not_retry_read_on_timeout_but_retries_on_disconnect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = WalterClient(timeout=2.5)
+    attempts = 0
+
+    class FakeSocket:
+        def settimeout(self, _timeout: float) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    client._socket = FakeSocket()  # type: ignore[assignment]
+
+    def timeout_exchange(_method: str, _params: dict[str, Any]) -> dict[str, Any]:
+        nonlocal attempts
+        attempts += 1
+        raise TimeoutError("timed out")
+
+    def reconnect() -> None:
+        client._socket = FakeSocket()  # type: ignore[assignment]
+
+    monkeypatch.setattr(client, "_exchange_unlocked", timeout_exchange)
+    monkeypatch.setattr(client, "_connect_unlocked", reconnect)
+
+    with pytest.raises(WalterClientError, match="not retried") as exc_info:
+        client.call("query_document", {"fields": ["shape"]})
+
+    assert attempts == 1
+    assert exc_info.value.error_code == "TIMEOUT_EXCEEDED"
+    assert exc_info.value.data == {
+        "method": "query_document",
+        "timeout_seconds": 2.5,
+    }
+
+    attempts = 0
+    client._socket = FakeSocket()  # type: ignore[assignment]
+
+    def flaky_exchange(_method: str, _params: dict[str, Any]) -> dict[str, Any]:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise ConnectionError("dropped")
+        return {"ok": True}
+
+    monkeypatch.setattr(client, "_exchange_unlocked", flaky_exchange)
+
+    assert client.call("query_document", {"fields": ["identity"]}) == {"ok": True}
+    assert attempts == 2
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected_code", "expected_message"),
+    [
+        (
+            WalterClientError(
+                "views must be a list containing: iso, front, top, right",
+                error_code="INVALID_REQUEST",
+                data={"views": ["back"]},
+            ),
+            "INVALID_REQUEST",
+            "views must be a list containing: iso, front, top, right",
+        ),
+        (
+            ProjectMemoryError("A saved active FCStd document is required"),
+            "PROJECT_MEMORY_ERROR",
+            "A saved active FCStd document is required",
+        ),
+        (
+            ValueError("bad argument"),
+            "INVALID_REQUEST",
+            "bad argument",
+        ),
+    ],
+)
+def test_mcp_server_surfaces_structured_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    exc: BaseException,
+    expected_code: str,
+    expected_message: str,
+) -> None:
+    def failing_call(
+        _method: str,
+        _params: dict[str, Any] | None = None,
+        **_kwargs: Any,
+    ) -> dict[str, Any]:
+        raise exc
+
+    monkeypatch.setattr("walter_mcp.server.client.call", failing_call)
+    result = asyncio.run(
+        mcp_server._handle_call_tool(
+            SimpleNamespace(),  # type: ignore[arg-type]
+            SimpleNamespace(name="query_document", arguments={}),  # type: ignore[arg-type]
+        )
+    )
+
+    assert result.is_error is True
+    text = result.content[0].text
+    assert expected_code in text
+    assert expected_message in text
+    payload = json.loads(text.split(": ", 1)[1])
+    assert payload["error_code"] == expected_code
+    assert payload["message"] == expected_message
+
+
+def test_audit_middleware_marks_mapping_and_object_errors(
+    tmp_path: Path,
+) -> None:
+    audit = McpAuditLog(tmp_path / "audit.jsonl")
+    middleware = AuditMiddleware(audit)
+
+    async def return_mapping(_context: Any) -> dict[str, Any]:
+        return {"isError": True, "content": []}
+
+    async def return_object(_context: Any) -> SimpleNamespace:
+        return SimpleNamespace(is_error=True, content=[])
+
+    context = SimpleNamespace(
+        method="tools/call",
+        request_id=1,
+        params={"name": "audit_geometry", "arguments": {}},
+    )
+    asyncio.run(middleware(context, return_mapping))
+    asyncio.run(middleware(context, return_object))
+
+    events = audit.summary()["recent"]
+    assert len(events) == 2
+    assert events[0]["status"] == "error"
+    assert events[0]["result"]["isError"] is True
+    assert events[1]["status"] == "error"

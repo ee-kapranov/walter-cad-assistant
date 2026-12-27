@@ -16,37 +16,13 @@ def build_parser() -> argparse.ArgumentParser:
         description="W.A.L.T.E.R. command-line tools.",
         epilog=(
             "Examples:\n"
-            "  walter\n"
-            "  walter chat --backend copilot\n"
-            "  walter setup --ai agy\n"
-            "  walter swarm status\n"
             "  walter mcp doctor\n"
+            "  walter mcp configure antigravity\n"
             "  walter update --check"
         ),
         formatter_class=WalterHelpFormatter,
     )
     commands = parser.add_subparsers(dest="command")
-
-    chat = commands.add_parser(
-        "chat",
-        add_help=False,
-        help="Start an isolated interactive engineering chat",
-    )
-    chat.add_argument("arguments", nargs=argparse.REMAINDER)
-
-    setup = commands.add_parser(
-        "setup",
-        add_help=False,
-        help="Configure the AI backend used by W.A.L.T.E.R. swarm workers",
-    )
-    setup.add_argument("arguments", nargs=argparse.REMAINDER)
-
-    swarm = commands.add_parser(
-        "swarm",
-        add_help=False,
-        help="Run structured W.A.L.T.E.R. swarm workflows",
-    )
-    swarm.add_argument("arguments", nargs=argparse.REMAINDER)
 
     mcp = commands.add_parser(
         "mcp",
@@ -68,9 +44,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     raw_arguments = list(sys.argv[1:] if argv is None else argv)
     if not raw_arguments:
-        from walter_swarm.chat import main as chat_main
-
-        return chat_main([])
+        build_parser().print_help()
+        return 0
 
     first = raw_arguments[0]
     if first in {"-h", "--help"}:
@@ -82,23 +57,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         except PackageNotFoundError:
             print("unknown")
         return 0
-    if first not in {"chat", "setup", "swarm", "mcp", "msp", "update"}:
+    if first not in {"mcp", "msp", "update"}:
         build_parser().parse_args(raw_arguments)
         return 2
 
     forwarded = raw_arguments[1:]
-    if first == "chat":
-        from walter_swarm.chat import main as chat_main
-
-        return chat_main(forwarded)
-    if first == "setup":
-        from walter_swarm.cli import main as swarm_main
-
-        return swarm_main(["setup", *forwarded])
-    if first == "swarm":
-        from walter_swarm.cli import main as swarm_main
-
-        return swarm_main(forwarded)
     if first in {"mcp", "msp"}:
         from walter_mcp.cli import main as mcp_main
 

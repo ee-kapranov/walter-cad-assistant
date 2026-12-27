@@ -10,6 +10,7 @@ from walter_bridge.inspector import object_summary, tree_hygiene_warnings
 from walter_bridge.protocol import WalterRpcError
 
 DEFAULT_INTERFERENCE_THRESHOLD = 0.05
+MAX_BOP_CHECK_FACES = 1500
 
 
 def _object_names(value: Any) -> list[str]:
@@ -128,25 +129,50 @@ def world_shape_copy(obj: Any) -> Any:
         ) from exc
 
 
-def _shape_result(obj: Any, shape: Any) -> dict[str, Any]:
+def _shape_result(
+    obj: Any,
+    shape: Any,
+    *,
+    force_bop_check: bool = False,
+) -> dict[str, Any]:
     try:
-        bop_messages = _bop_messages(shape.check(True))
-        valid = bool(shape.isValid())
+        faces = shape.Faces
+        face_count = len(faces)
+        skip_bop = face_count > MAX_BOP_CHECK_FACES and not force_bop_check
+        if skip_bop:
+            bop_messages = [
+                f"Skipped full OpenCASCADE BOPCheck for {obj.Name!r} "
+                f"({face_count} faces exceeds {MAX_BOP_CHECK_FACES}-face "
+                "interactive limit)."
+            ]
+            bop_check: dict[str, Any] = {
+                "valid": False,
+                "skipped": True,
+                "reason": "HIGH_FACE_COUNT_TESSELLATED_SHAPE",
+                "face_count": face_count,
+                "max_faces": MAX_BOP_CHECK_FACES,
+                "messages": bop_messages,
+            }
+            valid: bool | None = None
+        else:
+            bop_messages = _bop_messages(shape.check(True))
+            bop_check = {
+                "valid": not bop_messages,
+                "messages": bop_messages,
+            }
+            valid = bool(shape.isValid())
         closed = bool(shape.isClosed())
         volume = float(shape.Volume)
         center = _center_of_mass(shape)
         result = {
             **object_summary(obj, include_visibility=False),
-            "bop_check": {
-                "valid": not bop_messages,
-                "messages": bop_messages,
-            },
+            "bop_check": bop_check,
             "is_valid": valid,
             "is_closed": closed,
             "shape_type": str(shape.ShapeType),
             "solid_count": len(shape.Solids),
             "shell_count": len(shape.Shells),
-            "face_count": len(shape.Faces),
+            "face_count": face_count,
             "edge_count": len(shape.Edges),
             "vertex_count": len(shape.Vertexes),
             "volume": volume,
@@ -162,7 +188,7 @@ def _shape_result(obj: Any, shape: Any) -> dict[str, Any]:
             data={"object_name": obj.Name, "object_type": obj.TypeId},
         ) from exc
     result["valid_geometry"] = (
-        valid
+        bool(valid)
         and closed
         and not bop_messages
         and len(shape.Solids) >= 1
@@ -287,10 +313,22 @@ def audit_geometry(
         (obj, world_shape_copy(obj))
         for obj in objects
     ]
+    force_bop_check = bool(params.get("force_bop_check", False))
     object_results = [
-        _shape_result(obj, shape)
+        _shape_result(obj, shape, force_bop_check=force_bop_check)
         for obj, shape in selected_world_objects
     ]
+    for item in object_results:
+        if item["bop_check"].get("skipped"):
+            warnings.append(
+                {
+                    "code": "BOP_CHECK_SKIPPED_HIGH_FACE_COUNT",
+                    "object_name": item["Name"],
+                    "face_count": item["face_count"],
+                    "max_faces": MAX_BOP_CHECK_FACES,
+                    "message": item["bop_check"]["messages"][0],
+                }
+            )
     pairs = [
         _pair_result(first, first_shape, second, second_shape, threshold)
         for (first, first_shape), (second, second_shape) in combinations(
@@ -309,6 +347,10 @@ def audit_geometry(
         "tree_hygiene_warnings": tree_hygiene_warnings(document),
         "warnings": sorted(
             warnings,
-            key=lambda warning: (warning["code"], warning["body_name"]),
+            key=lambda warning: (
+                warning["code"],
+                warning.get("body_name", ""),
+                warning.get("object_name", ""),
+            ),
         ),
     }

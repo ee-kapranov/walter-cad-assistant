@@ -53,7 +53,7 @@ def test_routing_contract_matches_the_skill_files() -> None:
     expected_names = set(CONTRACT["skills"])
     actual_names = {path.parent.name for path in skill_files}
 
-    assert len(skill_files) == 7
+    assert len(skill_files) == 6
     assert actual_names == expected_names
     for path in skill_files:
         definition = CONTRACT["skills"][path.parent.name]
@@ -63,7 +63,7 @@ def test_routing_contract_matches_the_skill_files() -> None:
 
 
 def test_skill_trigger_phrases_are_unambiguous_and_complete() -> None:
-    assert len(CONTRACT["cases"]) == 26
+    assert len(CONTRACT["cases"]) == 23
     prompts = [case["prompt"] for case in CONTRACT["cases"]]
     assert len(prompts) == len(set(prompts))
     owners: dict[str, str] = {}
@@ -282,37 +282,3 @@ def test_skill_files_have_no_forbidden_legacy_references() -> None:
         if forbidden.casefold() in content
     ]
     assert found == []
-
-
-def test_swarm_skill_owns_orchestration_without_direct_freecad_access() -> None:
-    definition = CONTRACT["skills"]["walter-swarm"]
-    swarm = (SKILLS / "walter-swarm" / "SKILL.md").read_text(encoding="utf-8")
-
-    assert "swarm orchestration" in definition["owns"]
-    assert "must never call FreeCAD MCP tools" in swarm
-    assert "explicit `Go`" in swarm
-    assert "`walter-swarm step`" in swarm
-    assert "ESCALATE_TO_ENGINEER" in swarm
-
-
-def test_swarm_role_cards_are_bounded_and_strictly_isolated() -> None:
-    role_cards = sorted((SKILLS / "swarm").glob("*.md"))
-    expected = {
-        "analyst_fem",
-        "builder_sheetmetal",
-        "builder_solid",
-        "builder_truss",
-        "designer",
-        "drafter",
-        "qa",
-        "technologist",
-        "techwriter",
-    }
-
-    assert {path.stem for path in role_cards} == expected
-    for path in role_cards:
-        lines = path.read_text(encoding="utf-8").splitlines()
-        assert 25 <= len(lines) <= 40, path
-
-    no_mcp = (SKILLS / "swarm" / "techwriter.md").read_text(encoding="utf-8")
-    assert "zero MCP access" in no_mcp

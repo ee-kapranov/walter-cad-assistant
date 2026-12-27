@@ -1,6 +1,11 @@
-"""Named MCP toolset profiles for W.A.L.T.E.R."""
+"""Named MCP toolset and role profiles for W.A.L.T.E.R."""
 
 from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Literal
 
 CORE = {
     "bridge_hello",
@@ -108,6 +113,7 @@ READ_ONLY = {
     "search_reusable_tools",
     "search_engineering_knowledge",
     "list_toolsets",
+    "capture_viewport",
 }
 
 DFM = {"audit_dfm"}
@@ -136,6 +142,12 @@ ROBOTICS = {"export_robotics_model"}
 
 ROLE_TOOLSETS = {
     "qa_readonly": READ_ONLY,
+    "builder": READ_ONLY
+    | (PARTDESIGN - {"execute_freecad_python"})
+    | ASSEMBLY
+    | SHEETMETAL
+    | FASTENERS
+    | {"audit_dfm", "export_semantic_snapshot"},
     "builder_solid": READ_ONLY
     | (PARTDESIGN - {"execute_freecad_python", "run_reusable_tool"})
     | ASSEMBLY
@@ -162,11 +174,55 @@ ROLE_TOOLSETS = {
     | ASSEMBLY
     | FASTENERS
     | {"export_semantic_snapshot"},
+    "reverse_engineer": READ_ONLY
+    | (PARTDESIGN - {"execute_freecad_python"})
+    | {"audit_dfm", "export_semantic_snapshot"},
     "analyst_fem": READ_ONLY | FEM | {"export_semantic_snapshot"},
     "drafter": READ_ONLY
     | {"create_document", "save_document_as", "open_document", "activate_document"}
-    | EXPORT,
+    | EXPORT
+    | ROBOTICS,
 }
+
+
+@dataclass(frozen=True)
+class RoleProfile:
+    role_id: str
+    access_mode: Literal["none", "read_only", "write"]
+    toolset: str | None = None
+
+
+ROLE_PROFILES: Mapping[str, RoleProfile] = MappingProxyType(
+    {
+        "orchestrator": RoleProfile("orchestrator", "none"),
+        "qa_readonly": RoleProfile("qa_readonly", "read_only", "qa_readonly"),
+        "read_only": RoleProfile("read_only", "read_only", "qa_readonly"),
+        "qa": RoleProfile("qa", "read_only", "qa_readonly"),
+        "technologist": RoleProfile("technologist", "read_only", "qa_readonly"),
+        "builder": RoleProfile("builder", "write", "builder"),
+        "builder_solid": RoleProfile("builder_solid", "write", "builder_solid"),
+        "builder_sheetmetal": RoleProfile(
+            "builder_sheetmetal", "write", "builder_sheetmetal"
+        ),
+        "builder_truss": RoleProfile("builder_truss", "write", "builder_truss"),
+        "reverse_engineer": RoleProfile(
+            "reverse_engineer", "write", "reverse_engineer"
+        ),
+        "analyst_fem": RoleProfile("analyst_fem", "write", "analyst_fem"),
+        "drafter": RoleProfile("drafter", "write", "drafter"),
+    }
+)
+
+
+def get_role_profile(role_id: str) -> RoleProfile:
+    """Resolve an immutable MCP role profile."""
+    try:
+        return ROLE_PROFILES[role_id]
+    except (KeyError, TypeError) as exc:
+        raise ValueError(
+            f"Unknown W.A.L.T.E.R. role {role_id!r}; "
+            f"choose from {', '.join(ROLE_PROFILES)}"
+        ) from exc
 
 TOOLSETS: dict[str, set[str]] = {
     "local": LOCAL,

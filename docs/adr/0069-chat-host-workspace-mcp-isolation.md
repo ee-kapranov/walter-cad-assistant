@@ -65,3 +65,7 @@ configuration.
   explicitly empty MCP file.
 - `./scripts/verify_local.sh`
 - The `local` MCP toolset remains exactly 16 tools.
+
+## Append-Only Log
+
+- **2026-12-27:** Superseded by [ADR-0071](0071-native-antigravity-custom-agents-and-domain-profiles.md). Replaced standalone `walter_swarm/` orchestration with native Gemini Antigravity custom agents and on-demand `knowledge/domains/` profiles while preserving the defense-in-depth read-only MCP/Bridge lock.

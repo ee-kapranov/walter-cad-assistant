@@ -10,9 +10,9 @@
   "counts": {
     "mcp_tools": 69,
     "reusable_tools": 10,
-    "adrs": 70,
-    "unit_tests": 604,
-    "headless_tests": 59,
+    "adrs": 71,
+    "unit_tests": 489,
+    "headless_tests": 61,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
@@ -1243,7 +1243,7 @@
     {
       "id": "mesh_section_inspector",
       "category": "analysis",
-      "description": "Slice a native Mesh::Feature into compact bounded section-loop and circular-hole summaries.",
+      "description": "Slice a native Mesh::Feature or solid Shape object (Part::Feature, PartDesign::Body) into compact bounded section-loop and circular-hole summaries.",
       "tags": [
         "mesh",
         "section",
@@ -1262,7 +1262,7 @@
     {
       "id": "mesh_to_brep_deviation",
       "category": "analysis",
-      "description": "Measure sampled PartDesign Body Tip surface deviations against a native Mesh::Feature.",
+      "description": "Measure sampled PartDesign Body Tip surface deviations against a native Mesh::Feature or solid Shape object (Part::Feature, PartDesign::Body).",
       "tags": [
         "mesh",
         "brep",
@@ -2088,7 +2088,7 @@
       "id": "ADR-0062",
       "href": "adr/0062-ironclad-role-isolated-engineering-swarm.md",
       "title": "Ironclad Role-Isolated Engineering Swarm",
-      "status": "Accepted",
+      "status": "Superseded by ADR-0071",
       "date": "2026-12-19",
       "affected_modules": [
         "walter_swarm",
@@ -2143,7 +2143,7 @@
       "id": "ADR-0066",
       "href": "adr/0066-lmstudio-stdio-mcp-worker.md",
       "title": "LM Studio Stdio MCP Worker Loop",
-      "status": "Proposed",
+      "status": "Superseded by ADR-0071",
       "date": "2026-12-24",
       "affected_modules": [
         "walter_swarm",
@@ -2156,7 +2156,7 @@
       "id": "ADR-0067",
       "href": "adr/0067-project-rooted-multi-file-swarm.md",
       "title": "Project-Rooted Multi-File Swarm",
-      "status": "Proposed",
+      "status": "Superseded by ADR-0071",
       "date": "2026-12-24",
       "affected_modules": [
         "walter_bridge",
@@ -2170,7 +2170,7 @@
       "id": "ADR-0068",
       "href": "adr/0068-unified-zero-plumbing-chat.md",
       "title": "Unified Zero-Plumbing Engineering Chat",
-      "status": "Proposed",
+      "status": "Superseded by ADR-0071",
       "date": "2026-12-24",
       "affected_modules": [
         "walter_mcp",
@@ -2184,7 +2184,7 @@
       "id": "ADR-0069",
       "href": "adr/0069-chat-host-workspace-mcp-isolation.md",
       "title": "Chat Host Workspace MCP Isolation",
-      "status": "Proposed",
+      "status": "Superseded by ADR-0071",
       "date": "2026-12-25",
       "affected_modules": [
         "walter_swarm",
@@ -2196,7 +2196,7 @@
       "id": "ADR-0070",
       "href": "adr/0070-zero-plumbing-chat-execution-contract.md",
       "title": "Zero-Plumbing Chat Execution Contract",
-      "status": "Proposed",
+      "status": "Superseded by ADR-0071",
       "date": "2026-12-25",
       "affected_modules": [
         "walter_mcp",
@@ -2205,15 +2205,30 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0071",
+      "href": "adr/0071-native-antigravity-custom-agents-and-domain-profiles.md",
+      "title": "Native Antigravity Custom Agents and On-Demand Domain Profiles",
+      "status": "Accepted",
+      "date": "2026-12-27",
+      "affected_modules": [
+        "walter_mcp",
+        "skills",
+        "knowledge",
+        "tests",
+        "scripts",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 604,
-    "unit_test_functions": 446,
-    "unit_test_files": 35,
-    "headless_tests": 59,
+    "unit_tests": 489,
+    "unit_test_functions": 358,
+    "unit_test_files": 34,
+    "headless_tests": 61,
     "headless_test_files": 14,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",

@@ -134,6 +134,8 @@ def result_summary(value: Any) -> dict[str, Any]:
         scalar_keys = (
             "bridge_instance_id",
             "error_code",
+            "isError",
+            "is_error",
             "method",
             "protocol_version",
             "request_id",
@@ -624,7 +626,14 @@ class AuditMiddleware:
             )
             raise
         else:
-            status = "error" if getattr(result, "is_error", False) is True else "ok"
+            if isinstance(result, Mapping):
+                is_error = result.get("isError") is True or result.get("is_error") is True
+            else:
+                is_error = (
+                    getattr(result, "is_error", False) is True
+                    or getattr(result, "isError", False) is True
+                )
+            status = "error" if is_error else "ok"
             self.audit_log.record(
                 event_type,
                 status=status,

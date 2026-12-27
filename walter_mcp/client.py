@@ -248,20 +248,32 @@ class WalterClient:
                 self._socket.settimeout(timeout)
             try:
                 return self._exchange_unlocked(method, request_params)
-            except (ConnectionError, TimeoutError, OSError) as exc:
+            except TimeoutError as exc:
                 self._close_unlocked()
                 if method not in _RETRY_SAFE_METHODS:
-                    if isinstance(exc, TimeoutError):
-                        raise WalterClientError(
-                            "W.A.L.T.E.R. request timed out after it was sent; the "
-                            "operation outcome is uncertain and was not retried.",
-                            error_code="TIMEOUT_EXCEEDED",
-                            data={
-                                "method": method,
-                                "request_outcome": "unknown",
-                                "request_id": request_id,
-                            },
-                        ) from exc
+                    raise WalterClientError(
+                        "W.A.L.T.E.R. request timed out after it was sent; the "
+                        "operation outcome is uncertain and was not retried.",
+                        error_code="TIMEOUT_EXCEEDED",
+                        data={
+                            "method": method,
+                            "request_outcome": "unknown",
+                            "request_id": request_id,
+                        },
+                    ) from exc
+                raise WalterClientError(
+                    f"W.A.L.T.E.R. bridge request {method!r} timed out after "
+                    f"{effective_timeout:g}s; FreeCAD's main thread may still be busy. "
+                    "Request was not retried to avoid queuing duplicate work.",
+                    error_code="TIMEOUT_EXCEEDED",
+                    data={
+                        "method": method,
+                        "timeout_seconds": effective_timeout,
+                    },
+                ) from exc
+            except (ConnectionError, OSError) as exc:
+                self._close_unlocked()
+                if method not in _RETRY_SAFE_METHODS:
                     raise WalterClientError(
                         "W.A.L.T.E.R. connection failed after the request was sent; "
                         "the operation outcome is uncertain and was not retried.",
