@@ -1175,6 +1175,28 @@ def test_bridge_read_only_session_rejects_mutation_before_dispatch() -> None:
     ]
 
 
+def test_read_only_client_hello_preserves_session_mode() -> None:
+    dispatcher = EchoDispatcher()
+    server = WalterBridgeServer(dispatcher, port=0)  # type: ignore[arg-type]
+    server.start()
+    try:
+        client = WalterClient(
+            port=server.bound_port,
+            session_mode="read_only",
+            auth_token=server.auth_token,
+        )
+        result = client.call("walter.hello")
+        client.close()
+    finally:
+        server.stop()
+
+    assert result["session_mode"] == "read_only"
+    assert dispatcher.submitted == [
+        ("walter.hello", {"session_mode": "read_only"}),
+        ("walter.hello", {"session_mode": "read_only"}),
+    ]
+
+
 def test_dispatcher_defense_rejects_read_only_before_queue() -> None:
     dispatcher = BridgeDispatcher(SimpleNamespace())
     with pytest.raises(WalterRpcError) as exc_info:
@@ -2523,3 +2545,164 @@ def test_entrypoint_is_installed() -> None:
     payload = json.loads(completed.stdout)
     assert payload["ok"] is True
     assert payload["doctor"]["backends"]["mock"] is True
+
+
+def test_isolated_chat_environment_preserves_swarm_config_and_token(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from walter_swarm.chat import isolated_chat_environment
+
+    real_home = tmp_path / "real"
+    real_config_dir = real_home / ".config" / "walter-cad"
+    real_config_dir.mkdir(parents=True)
+    real_swarm_config = real_config_dir / "swarm_config.json"
+    real_swarm_config.write_text('{"default":{"backend":"copilot_cli"},"roles":{}}\n')
+    real_token = real_config_dir / "bridge.token"
+    real_token.write_text("a" * 44 + "\n")
+    monkeypatch.setattr("walter_swarm.chat.trusted_config_path", lambda: real_swarm_config)
+    monkeypatch.setattr("walter_swarm.chat.bridge_token_path", lambda: real_token)
+    monkeypatch.delenv("WALTER_BRIDGE_TOKEN_FILE", raising=False)
+
+    isolated_home = tmp_path / "isolated"
+    isolated_home.mkdir()
+    env = isolated_chat_environment(isolated_home)
+
+    copied = Path(env["XDG_CONFIG_HOME"]) / "walter-cad" / "swarm_config.json"
+    assert copied.is_file()
+    assert json.loads(copied.read_text())["default"]["backend"] == "copilot_cli"
+    assert env["WALTER_BRIDGE_TOKEN_FILE"] == str(real_token)
+    mcp_cfg = json.loads((Path(env["COPILOT_HOME"]) / "mcp-config.json").read_text())
+    assert mcp_cfg == {"mcpServers": {}}
+
+
+def test_lmstudio_stream_response_ignores_sse_control_fields(
+    tmp_path: Path,
+) -> None:
+    from walter_swarm.chat import LiveStatus
+
+    class FakeStream:
+        def __init__(self, lines: list[bytes]) -> None:
+            self._lines = iter(lines)
+
+        def readline(self) -> bytes:
+            return next(self._lines, b"")
+
+    runner = SwarmRunner(
+        None,
+        project_root=tmp_path,
+        config=SwarmConfig(default=BackendSpec("mock"), roles={}),
+    )
+    output = io.StringIO()
+    repl = LMStudioChatREPL(BackendSpec("lmstudio_api"), runner, output=output)
+    status = LiveStatus(output, repl.diagnostics)
+    response = FakeStream(
+        [
+            b"event: message\n",
+            b"id: 1\n",
+            b'data: {"choices":[{"delta":{"content":"OK"}}]}\n',
+            b"\n",
+            b"data: [DONE]\n",
+            b"\n",
+            b"trailing-non-sse-line\n",
+        ]
+    )
+    message = repl._stream_response(response, time.monotonic() + 5.0, status)
+    assert message["content"] == "OK"
+
+
+def test_swarm_init_task_shorthand_and_validation(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = tmp_path / "proj"
+    project.mkdir()
+    (project / "part.FCStd").write_bytes(b"fixture")
+    monkeypatch.chdir(project)
+
+    assert (
+        swarm_cli_main(["init", "--goal", "Bracket", "--task", "Create L-bracket"])
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert payload["state"]["pending_packet"]["role"] == "builder_solid"
+    assert [p["role"] for p in payload["state"]["packet_queue"]] == ["qa"]
+
+    # Process profile auto-adds technologist stage and carries constraints
+    project2 = tmp_path / "proj2"
+    project2.mkdir()
+    (project2 / "part.FCStd").write_bytes(b"fixture")
+    monkeypatch.chdir(project2)
+    assert (
+        swarm_cli_main(
+            [
+                "init",
+                "--goal",
+                "Bracket",
+                "--task",
+                "Create FDM bracket",
+                "--process",
+                "fdm",
+                "--constraint",
+                "Min wall 2mm",
+            ]
+        )
+        == 0
+    )
+    payload2 = json.loads(capsys.readouterr().out)
+    queued = payload2["state"]["packet_queue"]
+    assert [p["role"] for p in queued] == ["qa", "technologist"]
+    assert queued[1]["process_profile"] == "fdm"
+    assert queued[1]["constraints_ledger"] == ["Min wall 2mm"]
+
+    # Reject --packet combined with --task
+    assert (
+        swarm_cli_main(["init", "--task", "Do thing", "--packet", "{}"]) == 1
+    )
+    assert json.loads(capsys.readouterr().out)["ok"] is False
+
+    # Reject technologist without --process
+    assert (
+        swarm_cli_main(["init", "--task", "Do thing", "--roles", "technologist"])
+        == 1
+    )
+    assert json.loads(capsys.readouterr().out)["ok"] is False
+
+
+def test_extract_verdict_tolerates_fenced_and_prose_wrapped_json() -> None:
+    from walter_swarm.backends import _extract_verdict
+
+    packet = _packet("qa")
+    verdict_json = json.dumps(
+        {
+            "role": "qa",
+            "process_profile": None,
+            "status": "PASS",
+            "state_header": "revision:7",
+            "findings": ["checked"],
+            "new_constraints": [],
+        }
+    )
+    fenced = f"Here is the verdict:\n```json\n{verdict_json}\n```\nDone."
+    assert _extract_verdict(fenced, packet).status == "PASS"
+
+    prose = f"Result follows: {verdict_json} (end)"
+    assert _extract_verdict(prose, packet).status == "PASS"
+
+    wrong_role_json = json.dumps(
+        {
+            "role": "designer",
+            "process_profile": None,
+            "status": "PASS",
+            "state_header": "revision:7",
+            "findings": ["checked"],
+            "new_constraints": [],
+        }
+    )
+    with pytest.raises(BackendError, match="identity"):
+        _extract_verdict(wrong_role_json, packet)
+
+    with pytest.raises(BackendError, match="invalid verdict"):
+        _extract_verdict("no json here", packet)

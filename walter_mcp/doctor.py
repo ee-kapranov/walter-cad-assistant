@@ -225,6 +225,16 @@ def check_lmstudio(
             LMSTUDIO_CONFIGURE_COMMAND,
         )
 
+    if Path(command).name.casefold() in {"walter", "walter.exe"}:
+        args = walter.get("args")
+        if not isinstance(args, list) or not args or args[0] != "mcp":
+            return _check(
+                "LM Studio",
+                "WARN",
+                "LM Studio invokes bare walter without the mcp subcommand",
+                LMSTUDIO_CONFIGURE_COMMAND,
+            )
+
     local_cli = next(
         (binary for binary in ("lms", "llmster") if shutil.which(binary)),
         None,

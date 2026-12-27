@@ -276,6 +276,7 @@ def test_windows_connection_setup_builds_native_command(
                 f"WALTER_BRIDGE_TOKEN_FILE={BRIDGE_TOKEN_PATH}",
                 "--",
                 str(walter_bin),
+                "mcp",
             ],
         )
     ]
@@ -384,7 +385,7 @@ def test_mcp_registration_command_is_non_interactive(
             "--env",
             f"WALTER_BRIDGE_TOKEN_FILE={BRIDGE_TOKEN_PATH}",
         ]
-    assert command[-1] == str(walter_bin)
+    assert command[-2:] == [str(walter_bin), "mcp"]
 
 
 @pytest.mark.parametrize("cli", ["copilot", "agy"])

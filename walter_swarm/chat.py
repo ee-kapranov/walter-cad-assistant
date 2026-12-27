@@ -21,7 +21,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TextIO
 
-from walter_bridge.runtime import sanitize_launch_environment
+from walter_bridge.banner import write_banner
+from walter_bridge.runtime import bridge_token_path, sanitize_launch_environment
 from walter_mcp.help import WalterHelpFormatter
 
 from .config import BACKENDS, BackendSpec, SwarmConfig, trusted_config_path
@@ -46,6 +47,22 @@ because of a malformed tool call; correct the call from the tool result.
 Report checkpoints and blockers in plain language.
 If the engineer changes a constraint mid-flight, apply it with `walter swarm steer`
 and continue safely. Never mutate FreeCAD directly from this chat host.
+Use only the local project and explicitly requested external resources.
+"""
+
+EXTERNAL_CHAT_SYSTEM_PROMPT = """You are W.A.L.T.E.R., an engineering assistant.
+Greet the engineer in one short sentence and wait for their CAD request.
+Do not run git status, git log, or broad file searches on startup.
+When asked to work on a project, check `walter swarm status` first, propose a
+concise 3-line plan (goal, scope, verification), and wait for exact "Go".
+After "Go", start and run the multi-agent pipeline via:
+`walter swarm init --goal "<goal>" --task "<task>" [--process <profile>] [--roles <roles>]`
+followed by `walter swarm run`.
+If the engineer changes a constraint mid-flight, run `walter swarm steer --note "<note>"`
+and continue safely. Summarize results in plain engineering language.
+Never expose raw JSON, TaskPacket, WorkerVerdict, swarm.lock, or role IDs
+unless debug mode is active.
+Never mutate FreeCAD directly from this chat host.
 Use only the local project and explicitly requested external resources.
 """
 
@@ -366,9 +383,12 @@ def _private_directory() -> Path:
 
 
 def isolated_chat_environment(home: Path) -> dict[str, str]:
+    real_swarm_config = trusted_config_path()
+    real_token_path = bridge_token_path()
     environment = sanitize_launch_environment(os.environ)
     copilot_home = home / ".copilot"
     cache_home = home / ".cache"
+    config_home = home / ".config"
     copilot_home.mkdir(mode=0o700)
     cache_home.mkdir(mode=0o700)
     (copilot_home / "mcp-config.json").write_text(
@@ -378,10 +398,21 @@ def isolated_chat_environment(home: Path) -> dict[str, str]:
     if os.name != "nt":
         for path in (copilot_home, cache_home, copilot_home / "mcp-config.json"):
             path.chmod(0o700 if path.is_dir() else 0o600)
+    if real_swarm_config.is_file() and not real_swarm_config.is_symlink():
+        isolated_walter_dir = config_home / "walter-cad"
+        isolated_walter_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        copied_config = isolated_walter_dir / "swarm_config.json"
+        copied_config.write_bytes(real_swarm_config.read_bytes())
+        if os.name != "nt":
+            config_home.chmod(0o700)
+            isolated_walter_dir.chmod(0o700)
+            copied_config.chmod(0o600)
+    if "WALTER_BRIDGE_TOKEN_FILE" not in environment and real_token_path.is_file():
+        environment["WALTER_BRIDGE_TOKEN_FILE"] = str(real_token_path)
     environment.update(
         {
             "HOME": str(home),
-            "XDG_CONFIG_HOME": str(home / ".config"),
+            "XDG_CONFIG_HOME": str(config_home),
             "XDG_CACHE_HOME": str(cache_home),
             "COPILOT_HOME": str(copilot_home),
             "COPILOT_CACHE_HOME": str(cache_home / "copilot"),
@@ -411,11 +442,12 @@ def _run_external_chat(
         empty_mcp.write_text('{"mcpServers":{}}\n', encoding="utf-8")
         if os.name != "nt":
             empty_mcp.chmod(0o600)
-        prompt = WALTER_SYSTEM_PROMPT + (
+        prompt = EXTERNAL_CHAT_SYSTEM_PROMPT + (
             "\nDebug mode is active; structured diagnostics may be shown to the engineer."
             if debug
             else ""
         )
+        write_banner(sys.stdout)
         if spec.backend == "copilot_cli":
             command = build_copilot_chat_command(
                 spec,
@@ -879,10 +911,11 @@ class LMStudioChatREPL:
                         break
                     parse_stream_payload(data)
                 continue
-            if decoded_line.startswith(":"):
+            if decoded_line.startswith((":", "event:", "id:", "retry:")):
                 continue
             if not decoded_line.startswith("data:"):
-                raw_lines.append(decoded_line)
+                if not saw_valid_payload and not streamed and not calls_by_index:
+                    raw_lines.append(decoded_line)
                 continue
             data = decoded_line[5:].lstrip()
             if data:
@@ -891,7 +924,7 @@ class LMStudioChatREPL:
             data = "\n".join(event_data)
             if data != "[DONE]":
                 parse_stream_payload(data)
-        if raw_lines:
+        if raw_lines and not saw_valid_payload and not streamed and not calls_by_index:
             raw_payload = "\n".join(raw_lines)
             try:
                 value = json.loads(raw_payload)
@@ -1119,6 +1152,7 @@ class LMStudioChatREPL:
                 "The configured LM Studio model is not loaded",
                 details={"model": model, "loaded_models": models},
             )
+        write_banner(self.output)
         print("W.A.L.T.E.R. is ready. Type /exit to leave.", file=self.output)
         while True:
             try:

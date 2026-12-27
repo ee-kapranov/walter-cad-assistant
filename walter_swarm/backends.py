@@ -186,9 +186,64 @@ def _terminate_process_tree(process: subprocess.Popen[str]) -> None:
         process.wait()
 
 
+_FENCED_JSON_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", flags=re.DOTALL | re.IGNORECASE)
+
+
+def _extract_balanced_json_object(text: str) -> str | None:
+    start = text.find("{")
+    while start != -1:
+        depth = 0
+        in_string = False
+        escaped = False
+        for index in range(start, len(text)):
+            char = text[index]
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    in_string = False
+                continue
+            if char == '"':
+                in_string = True
+            elif char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    candidate = text[start : index + 1]
+                    try:
+                        parsed = json.loads(candidate)
+                    except json.JSONDecodeError:
+                        break
+                    if isinstance(parsed, dict):
+                        return candidate
+                    break
+        start = text.find("{", start + 1)
+    return None
+
+
+def _decode_verdict_payload(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as direct_error:
+        for match in _FENCED_JSON_RE.finditer(text):
+            try:
+                parsed = json.loads(match.group(1))
+            except json.JSONDecodeError:
+                continue
+            if isinstance(parsed, dict):
+                return parsed
+        balanced = _extract_balanced_json_object(text)
+        if balanced is not None:
+            return json.loads(balanced)
+        raise direct_error
+
+
 def _extract_verdict(raw: str, packet: TaskPacket) -> WorkerVerdict:
     try:
-        value: Any = json.loads(raw)
+        value: Any = _decode_verdict_payload(raw)
         if isinstance(value, dict) and "result" in value:
             value = value["result"]
         if isinstance(value, dict) and "response" in value:
@@ -196,7 +251,7 @@ def _extract_verdict(raw: str, packet: TaskPacket) -> WorkerVerdict:
         if isinstance(value, dict) and "structured_output" in value:
             value = value["structured_output"]
         if isinstance(value, str):
-            value = json.loads(value)
+            value = _decode_verdict_payload(value)
         if not isinstance(value, dict):
             raise ValueError("backend result is not an object")
         verdict = WorkerVerdict.from_dict(value)

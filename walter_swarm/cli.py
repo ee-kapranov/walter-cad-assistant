@@ -23,7 +23,7 @@ from .errors import (
     SwarmNotInitializedError,
 )
 from .lock import release_lease
-from .roles import ROLE_REGISTRY
+from .roles import PROCESS_PROFILES, ROLE_REGISTRY, get_role
 from .runner import SwarmRunner, doctor
 from .state import SwarmContext, resolve_swarm_context
 
@@ -32,9 +32,78 @@ def _emit(value: dict[str, Any], *, ok: bool = True) -> None:
     print(json.dumps({"ok": ok, **value}, ensure_ascii=False, sort_keys=True))
 
 
+def _build_route_from_task(
+    *,
+    goal: str | None,
+    task: str,
+    roles_raw: str | None,
+    process_profile: str | None,
+    constraints: Sequence[str] | None,
+) -> list[TaskPacket]:
+    clean_task = task.strip()
+    if not clean_task:
+        raise ValueError("--task must be a non-empty string")
+    if roles_raw is not None:
+        role_names = [item.strip() for item in roles_raw.split(",") if item.strip()]
+        if not role_names:
+            raise ValueError("--roles must specify at least one role")
+    else:
+        role_names = ["builder_solid", "qa"]
+    if process_profile is not None and "technologist" not in role_names:
+        role_names.append("technologist")
+    ledger = [item.strip() for item in (constraints or ()) if item.strip()]
+    label = (goal or clean_task).strip()
+    packets: list[TaskPacket] = []
+    for role_id in role_names:
+        role = get_role(role_id)
+        if role.role_id == "technologist":
+            if process_profile is None:
+                raise ValueError(
+                    "technologist role requires --process "
+                    f"({', '.join(PROCESS_PROFILES)})"
+                )
+            stage_profile: str | None = process_profile
+            stage_task = f"Review {process_profile} manufacturability for: {clean_task}"
+            expected_state = f"{process_profile}_review_complete:{label[:80]}"
+        else:
+            stage_profile = None
+            stage_task = (
+                clean_task
+                if role.role_id.startswith("builder_")
+                else f"Run {role.role_id} check for: {clean_task}"
+            )
+            expected_state = f"{role.role_id}_complete:{label[:80]}"
+        packets.append(
+            TaskPacket(
+                role=role.role_id,
+                process_profile=stage_profile,
+                constraints_ledger=tuple(ledger),
+                expected_state=expected_state,
+                task=stage_task,
+            )
+        )
+    return packets
+
+
 def _packet_from_args(
     arguments: argparse.Namespace,
 ) -> TaskPacket | list[TaskPacket] | None:
+    if getattr(arguments, "task", None) is not None:
+        if arguments.packet is not None:
+            raise ValueError("--task cannot be combined with --packet")
+        return _build_route_from_task(
+            goal=getattr(arguments, "goal", None),
+            task=arguments.task,
+            roles_raw=getattr(arguments, "roles", None),
+            process_profile=getattr(arguments, "process_profile", None),
+            constraints=getattr(arguments, "constraints", None),
+        )
+    if (
+        getattr(arguments, "roles", None) is not None
+        or getattr(arguments, "process_profile", None) is not None
+        or getattr(arguments, "constraints", None)
+    ):
+        raise ValueError("--roles, --process, and --constraint require --task")
     if arguments.packet is None:
         return None
     raw = json.loads(arguments.packet)
@@ -125,6 +194,30 @@ def build_parser() -> argparse.ArgumentParser:
         "--goal",
         metavar="TEXT",
         help="Engineering goal to persist with project-local swarm state",
+    )
+    init.add_argument(
+        "--task",
+        metavar="TEXT",
+        help="Plain-English engineering task (builds a multi-agent route automatically)",
+    )
+    init.add_argument(
+        "--roles",
+        metavar="LIST",
+        help="Comma-separated roles for --task (default: builder_solid,qa)",
+    )
+    init.add_argument(
+        "--process",
+        dest="process_profile",
+        choices=PROCESS_PROFILES,
+        help="Manufacturing process profile (auto-adds technologist stage for --task)",
+    )
+    init.add_argument(
+        "--constraint",
+        dest="constraints",
+        action="append",
+        default=None,
+        metavar="TEXT",
+        help="Constraint to include on generated --task stages (repeatable)",
     )
 
     step = commands.add_parser(

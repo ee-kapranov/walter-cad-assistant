@@ -214,6 +214,8 @@ class WalterClient:
         if timeout is not None and (timeout <= 0 or timeout > 240):
             raise ValueError("timeout must be greater than zero and at most 240 seconds")
         request_params = dict(params or {})
+        if method == "walter.hello" and "session_mode" not in request_params:
+            request_params["session_mode"] = self.session_mode
         if method in _MUTATING_METHODS and self.session_mode == "read_only":
             raise WalterClientError(
                 f"{method} is forbidden for a read-only W.A.L.T.E.R. role",

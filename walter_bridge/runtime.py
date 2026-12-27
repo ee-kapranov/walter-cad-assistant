@@ -703,6 +703,7 @@ def mcp_registration_commands(
             *environment,
             "--",
             str(server),
+            "mcp",
         ]
         oscar_command = (
             [*ai_cli, "mcp", "add", "oscar", "--", str(oscar_server)]
@@ -718,6 +719,7 @@ def mcp_registration_commands(
             *environment,
             "--",
             str(server),
+            "mcp",
         ]
         oscar_command = None
     elif cli_name == "claude":
@@ -732,6 +734,7 @@ def mcp_registration_commands(
             f"WALTER_BRIDGE_TOKEN_FILE={bridge_token_path(config)}",
             "--",
             str(server),
+            "mcp",
         ]
         oscar_command = (
             [*ai_cli, "mcp", "add", "oscar", "--", str(oscar_server)]
@@ -746,6 +749,7 @@ def mcp_registration_commands(
             *environment,
             "walter",
             str(server),
+            "mcp",
         ]
         oscar_command = (
             [*ai_cli, "mcp", "add", "oscar", str(oscar_server)]

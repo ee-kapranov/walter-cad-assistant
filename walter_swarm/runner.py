@@ -123,13 +123,19 @@ class SwarmRunner:
         role = get_role(role_id)
         if backend_name == "lmstudio_api":
             return directory, None
+        server_entry: dict[str, Any] = {
+            "command": "walter",
+            "args": ["mcp", "--role", role.mcp_role_id],
+        }
+        env_passthrough = {
+            name: os.environ[name]
+            for name in ("WALTER_BRIDGE_TOKEN_FILE", "WALTER_BRIDGE_PORT")
+            if os.environ.get(name)
+        }
+        if env_passthrough:
+            server_entry["env"] = env_passthrough
         config: dict[str, Any] = {
-            "mcpServers": {
-                "walter": {
-                    "command": "walter",
-                    "args": ["mcp", "--role", role.mcp_role_id],
-                }
-            }
+            "mcpServers": {"walter": server_entry}
             if role.access_mode != "none"
             else {}
         }

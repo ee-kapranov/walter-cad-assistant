@@ -67,3 +67,31 @@ def test_refresh_mcp_registrations_uses_detected_clients(monkeypatch) -> None:
 
     assert refreshed == ["copilot", "claude"]
     assert seen == [("copilot", 43111), ("claude", 43111)]
+
+
+def test_refresh_lmstudio_registration_updates_existing_dir(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    config_path = tmp_path / ".lmstudio" / "mcp.json"
+    config_path.parent.mkdir()
+    seen: list[tuple[Path, int]] = []
+    monkeypatch.setattr("walter_mcp.doctor.lmstudio_config_path", lambda: config_path)
+    monkeypatch.setattr(
+        "walter_mcp.cli.configure_lmstudio",
+        lambda *, config_path, port: seen.append((config_path, port))
+        or (config_path, "lmstudio://add_mcp"),
+    )
+
+    assert updater.refresh_lmstudio_registration(port=43111) is True
+    assert seen == [(config_path, 43111)]
+
+
+def test_refresh_lmstudio_registration_skips_when_absent(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    config_path = tmp_path / "missing" / ".lmstudio" / "mcp.json"
+    monkeypatch.setattr("walter_mcp.doctor.lmstudio_config_path", lambda: config_path)
+
+    assert updater.refresh_lmstudio_registration(port=43111) is False

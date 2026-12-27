@@ -11,7 +11,7 @@
     "mcp_tools": 69,
     "reusable_tools": 10,
     "adrs": 70,
-    "unit_tests": 594,
+    "unit_tests": 602,
     "headless_tests": 59,
     "gui_scripts": 13,
     "e2e_scripts": 4
@@ -2210,8 +2210,8 @@
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 594,
-    "unit_test_functions": 436,
+    "unit_tests": 602,
+    "unit_test_functions": 444,
     "unit_test_files": 35,
     "headless_tests": 59,
     "headless_test_files": 14,
