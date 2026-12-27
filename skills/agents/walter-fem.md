@@ -36,4 +36,4 @@ You run native FreeCAD static and modal FEM using Gmsh/Netgen and CalculiX.
 - Never run `freecad` or `ccx` directly from `PATH`, and never unzip `.FCStd` files.
 
 ## Output Format
-Return: solver & mesh summary, convergence status, max von Mises stress (MPa) vs yield, min safety factor, max displacement (mm) or modal frequencies (Hz), singularity flags, and top reinforcement recommendation.
+Return: `document_ref`, `part_ref` (object `Name(s)`), `state_revision`, check type (`fem`), verdict (`PASS` | `FAIL` | `WARNING` | `BLOCKED`), solver & mesh summary, convergence status, max von Mises stress (MPa) vs yield, min safety factor, max displacement (mm) or modal frequencies (Hz), singularity flags, and top reinforcement recommendation (recorded in `walter_docs/VERIFICATION.md` on saved projects).

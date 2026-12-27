@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from walter_bridge.analysis import world_shape_copy
+from walter_bridge.inspector import sanitize_model_string
 from walter_bridge.protocol import WalterRpcError
 
 DEFAULT_DIMENSIONAL_TOLERANCE = 0.01
@@ -752,6 +753,7 @@ def export_manufacturing(
         os.replace(temporary_path, output_path)
         return {
             "doc_name": document.Name,
+            "file_path": sanitize_model_string(getattr(document, "FileName", "") or "") or None,
             "state_revision": state_revision,
             "format": export_format,
             "object_names": names,

@@ -35,8 +35,8 @@ You perform independent, **strictly read-only** geometric and visual QA. Your MC
 - Never run `freecad` from `PATH` or unzip `.FCStd` files directly.
 
 ## Output Format
-Return a crisp structured verdict:
-- **Verdict:** `PASS` | `FAIL` | `BLOCKED`
-- **Document & Revision:** `<doc_name>` @ `rev <N>`
+Return a crisp structured verdict (ready for `walter_docs/VERIFICATION.md`; `audit_geometry` auto-records when saved):
+- **Check Type & Verdict:** `geometry` / `visual_qa` — `PASS` | `FAIL` | `WARNING` | `BLOCKED`
+- **Document, Part & Revision:** `<document_ref>` | `part_ref`: `<object Name(s)>` | `rev <N>`
 - **Checks:** BOPCheck, solid count, interference (mm^3), DoF/recompute errors, visual check notes
 - **Defects (if any):** severity, object/sub-element `Name`, measured vs expected, concrete fix request

@@ -24,8 +24,13 @@ from knowledge.index import search_engineering_knowledge as search_local_enginee
 from walter_bridge.project import normalize_document_ref
 from walter_mcp.audit import AuditMiddleware, audit_log
 from walter_mcp.client import WalterClient, WalterClientError
-from walter_mcp.project_memory import ProjectMemoryError, ProjectMemoryStore
+from walter_mcp.project_memory import (
+    ProjectMemoryError,
+    ProjectMemoryStore,
+    normalize_part_ref,
+)
 from walter_mcp.toolsets import ROLE_TOOLSETS, get_role_profile, resolve_toolsets
+from walter_mcp.verification_log import VerificationLogError, VerificationLogStore
 
 _MCP_ROLE_ID = os.environ.get("WALTER_MCP_ROLE") or os.environ.get("WALTER_SWARM_ROLE")
 _MCP_ROLE = get_role_profile(_MCP_ROLE_ID) if _MCP_ROLE_ID else None
@@ -138,7 +143,9 @@ server = WalterMCPServer(
         "For read-only model or audit data, use query_document and query_mcp_audit; "
         "use query_sub_elements for FaceN/EdgeN/VertexN and get_mcp_result for a "
         "bounded prior structured result; use query_project_memory for prior "
-        "durable project decisions. "
+        "durable project/file/part decisions (walter_docs/decisions.json, DECISIONS.md) "
+        "and query_verification_results for verification evidence "
+        "(walter_docs/verification.json, VERIFICATION.md). "
         "never generate client-side Python, shell parsers, or scripts to read, filter, "
         "summarize, or inspect project data. "
         "For document lifecycle work, use create_document, save_document_as, "
@@ -147,10 +154,12 @@ server = WalterMCPServer(
         "confirmation. open_document both opens and activates the requested "
         "FCStd. When the bridge is healthy, never instruct the engineer to open "
         "or switch FCStd files manually; report a precise error only if the tool fails. "
-        "Before multi-step or resumed project work, call get_project_memory and use "
-        "durable entries as project-specific constraints, decisions, and preferences. "
-        "After an engineer confirms a durable project decision, stage it with "
-        "append_project_memory, show the returned active-document project_memory_path, "
+        "Before multi-step or resumed project work, call get_project_memory and "
+        "get_verification_results and use durable entries as project-specific "
+        "constraints, decisions, and verification history. "
+        "After an engineer confirms a durable project, file, or part decision, stage it with "
+        "append_project_memory (with optional part_ref and supersedes), show the returned "
+        "active-document project_memory_path, "
         "and ask the engineer to confirm that exact path. Call append_project_memory "
         "again with the returned confirmation_token only after explicit approval; "
         "never use a project directory from the MCP working directory. Never store "
@@ -210,6 +219,137 @@ def _active_project_document_path() -> str:
             "A saved active FCStd document is required for project memory"
         )
     return str(Path(document_path).expanduser().resolve())
+
+
+def _verification_log_store(
+    *,
+    project_dir: str | None = None,
+    document_path: str | None = None,
+) -> VerificationLogStore:
+    if project_dir is None and document_path is None:
+        document_path = _active_project_document_path()
+    if document_path is not None:
+        store = VerificationLogStore.for_document(document_path)
+        if (
+            project_dir is not None
+            and store.root != Path(project_dir).expanduser().resolve()
+        ):
+            raise VerificationLogError(
+                "project_dir does not match the root resolved from document_path"
+            )
+        return store
+    assert project_dir is not None
+    return VerificationLogStore(Path(project_dir))
+
+
+def _auto_record_verification(
+    result: dict[str, Any],
+    *,
+    check_type: str,
+    status: str,
+    summary: str,
+    part_ref: str | None = None,
+    source: str,
+    metrics: dict[str, Any] | None = None,
+    defects: list[dict[str, Any]] | None = None,
+    dedupe_key: str | None = None,
+) -> None:
+    file_path = result.get("file_path")
+    if not isinstance(file_path, str) or not file_path.strip():
+        return
+    raw_rev = result.get("state_revision")
+    state_revision = (
+        raw_rev
+        if isinstance(raw_rev, int) and not isinstance(raw_rev, bool) and raw_rev >= 0
+        else None
+    )
+    try:
+        store = VerificationLogStore.for_document(file_path)
+        recorded = store.append(
+            check_type=check_type,
+            status=status,
+            summary=summary,
+            document_path=file_path,
+            part_ref=part_ref,
+            state_revision=state_revision,
+            source=source,
+            metrics=metrics,
+            defects=defects,
+            dedupe_key=dedupe_key,
+        )
+        result["verification_record_id"] = recorded["entry_id"]
+    except (VerificationLogError, ProjectMemoryError, ValueError, OSError) as exc:
+        result["verification_log_warning"] = str(exc)
+
+
+def _auto_record_fem_result(
+    payload: dict[str, Any],
+    *,
+    fallback_part_ref: str | None = None,
+    dedupe_key: str | None = None,
+) -> None:
+    if not isinstance(payload, dict) or payload.get("solved") is not True:
+        return
+    results = payload.get("results") if isinstance(payload.get("results"), dict) else {}
+    analysis_type = str(payload.get("analysis_type") or "static")
+    safety_factor = results.get("safety_factor")
+    convergence = payload.get("convergence")
+    status = "pass"
+    if (
+        (isinstance(safety_factor, (int, float)) and safety_factor < 1.0)
+        or (isinstance(convergence, dict) and convergence.get("converged") is False)
+    ):
+        status = "warning"
+    sources = payload.get("sources")
+    source_names = [
+        str(item.get("Name"))
+        for item in (sources if isinstance(sources, list) else [])
+        if isinstance(item, dict) and isinstance(item.get("Name"), str)
+    ]
+    part_ref = ", ".join(source_names) if source_names else fallback_part_ref
+    metrics: dict[str, Any] = {"analysis_type": analysis_type}
+    for key in (
+        "max_von_mises_mpa",
+        "max_displacement_mm",
+        "safety_factor",
+        "modal_frequencies_hz",
+        "eigenfrequencies_hz",
+    ):
+        if key in results and results[key] is not None:
+            metrics[key] = results[key]
+    if isinstance(convergence, dict):
+        metrics["convergence"] = {
+            key: convergence[key]
+            for key in (
+                "converged",
+                "stress_delta_pct",
+                "displacement_delta_pct",
+                "coarse_mesh_size_mm",
+                "fine_mesh_size_mm",
+            )
+            if key in convergence
+        }
+    summary = f"FEM {analysis_type} solve completed ({status})."
+    if isinstance(results.get("max_von_mises_mpa"), (int, float)):
+        summary = (
+            f"FEM {analysis_type} solve: max von Mises "
+            f"{results['max_von_mises_mpa']:.2f} MPa"
+        )
+        if isinstance(results.get("max_displacement_mm"), (int, float)):
+            summary += f", max disp {results['max_displacement_mm']:.4f} mm"
+        if isinstance(safety_factor, (int, float)):
+            summary += f", SF {safety_factor:.2f}"
+        summary += "."
+    _auto_record_verification(
+        payload,
+        check_type="fem",
+        status=status,
+        summary=summary,
+        part_ref=part_ref,
+        source="auto:run_fem_analysis",
+        metrics=metrics,
+        dedupe_key=dedupe_key,
+    )
 
 
 def _active_project_memory_target() -> tuple[ProjectMemoryStore, str, str]:
@@ -564,7 +704,14 @@ def get_background_job_status(
     job_id: Annotated[str, Field(min_length=1)],
 ) -> dict[str, Any]:
     """Return the bounded status of one isolated background job."""
-    return client.call("get_background_job_status", {"job_id": job_id})
+    result = client.call("get_background_job_status", {"job_id": job_id})
+    if (
+        isinstance(result, dict)
+        and result.get("status") == "completed"
+        and isinstance(result.get("result"), dict)
+    ):
+        _auto_record_fem_result(result["result"], dedupe_key=f"job:{job_id}")
+    return result
 
 
 @server.tool()
@@ -702,10 +849,12 @@ def query_project_memory(
     project_dir: Annotated[str | None, Field(min_length=1)] = None,
     document_path: Annotated[str | None, Field(min_length=1)] = None,
     document_ref: Annotated[str | None, Field(min_length=1)] = None,
+    part_ref: Annotated[str | None, Field(min_length=1)] = None,
+    status: Literal["active", "superseded"] | None = None,
     offset: Annotated[int, Field(ge=0)] = 0,
     limit: Annotated[int, Field(ge=1, le=200)] = 50,
 ) -> dict[str, Any]:
-    """Query bounded durable project-memory entries by category and text."""
+    """Query bounded durable project, file, and part decisions."""
     return _project_memory_store(
         project_dir=project_dir,
         document_path=document_path,
@@ -715,6 +864,8 @@ def query_project_memory(
         since=since,
         until=until,
         document_ref=document_ref,
+        part_ref=part_ref,
+        status=status,
         offset=offset,
         limit=limit,
     )
@@ -725,16 +876,22 @@ def append_project_memory(
     category: Literal["constraint", "decision", "note", "preference", "workflow"],
     content: Annotated[str, Field(min_length=1, max_length=8_000)],
     document_ref: Annotated[str | None, Field(min_length=1)] = None,
+    part_ref: Annotated[str | None, Field(min_length=1)] = None,
+    supersedes: Annotated[str | None, Field(min_length=1)] = None,
     confirmation_token: Annotated[str | None, Field(min_length=1)] = None,
 ) -> dict[str, Any]:
-    """Stage or confirm one active-document, non-DAG project-memory entry."""
+    """Stage or confirm one active-document, non-DAG decision-log entry."""
     store, document_path, active_document_ref = _active_project_memory_target()
     resolved_ref = document_ref or active_document_ref
+    resolved_part = normalize_part_ref(part_ref)
+    resolved_supersedes = ProjectMemoryStore._validate_supersedes(supersedes)
     pending = {
         "category": category,
         "content": content,
         "document_path": document_path,
         "document_ref": resolved_ref,
+        "part_ref": resolved_part,
+        "supersedes": resolved_supersedes,
         "memory_path": str(store.path),
         "created_at": time.monotonic(),
     }
@@ -755,11 +912,13 @@ def append_project_memory(
             "requires_engineer_confirmation": True,
             "active_document_path": document_path,
             "document_ref": resolved_ref,
+            "part_ref": resolved_part,
+            "supersedes": resolved_supersedes,
             "project_dir": str(store.root),
             "project_memory_path": str(store.path),
             "confirmation_token": token,
             "message": (
-                f"Ask the engineer to confirm project memory path {store.path}. "
+                f"Ask the engineer to confirm decision log path {store.path}. "
                 "Do not append until the engineer explicitly approves this exact path."
             ),
         }
@@ -779,7 +938,15 @@ def append_project_memory(
         )
     if any(
         expected[key] != pending[key]
-        for key in ("category", "content", "document_path", "document_ref", "memory_path")
+        for key in (
+            "category",
+            "content",
+            "document_path",
+            "document_ref",
+            "part_ref",
+            "supersedes",
+            "memory_path",
+        )
     ):
         raise ProjectMemoryError(
             "The active document or staged project-memory entry changed; request "
@@ -790,6 +957,121 @@ def append_project_memory(
         content,
         document_path=document_path,
         document_ref=resolved_ref,
+        part_ref=resolved_part,
+        supersedes=resolved_supersedes,
+    )
+
+
+@server.tool()
+def get_verification_results(
+    project_dir: Annotated[str | None, Field(min_length=1)] = None,
+    document_path: Annotated[str | None, Field(min_length=1)] = None,
+) -> dict[str, Any]:
+    """Read verification results and latest matrix from one resolved CAD project."""
+    return _verification_log_store(
+        project_dir=project_dir,
+        document_path=document_path,
+    ).read()
+
+
+@server.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    )
+)
+def query_verification_results(
+    check_types: Annotated[
+        list[
+            Literal[
+                "geometry",
+                "dfm",
+                "fem",
+                "export",
+                "visual_qa",
+                "reverse_engineering",
+                "photo_compare",
+                "custom",
+            ]
+        ],
+        Field(min_length=1, max_length=8),
+    ]
+    | None = None,
+    statuses: Annotated[
+        list[Literal["pass", "fail", "warning", "blocked"]],
+        Field(min_length=1, max_length=4),
+    ]
+    | None = None,
+    document_ref: Annotated[str | None, Field(min_length=1)] = None,
+    part_ref: Annotated[str | None, Field(min_length=1)] = None,
+    state_revision: Annotated[int | None, Field(ge=0)] = None,
+    contains: Annotated[str | None, Field(min_length=1)] = None,
+    since: Annotated[str | None, Field(min_length=1)] = None,
+    until: Annotated[str | None, Field(min_length=1)] = None,
+    project_dir: Annotated[str | None, Field(min_length=1)] = None,
+    document_path: Annotated[str | None, Field(min_length=1)] = None,
+    offset: Annotated[int, Field(ge=0)] = 0,
+    limit: Annotated[int, Field(ge=1, le=200)] = 50,
+) -> dict[str, Any]:
+    """Query bounded verification results by check type, status, file, part, and revision."""
+    return _verification_log_store(
+        project_dir=project_dir,
+        document_path=document_path,
+    ).query(
+        check_types=check_types,
+        statuses=statuses,
+        document_ref=document_ref,
+        part_ref=part_ref,
+        state_revision=state_revision,
+        contains=contains,
+        since=since,
+        until=until,
+        offset=offset,
+        limit=limit,
+    )
+
+
+@server.tool()
+def record_verification_result(
+    check_type: Literal[
+        "geometry",
+        "dfm",
+        "fem",
+        "export",
+        "visual_qa",
+        "reverse_engineering",
+        "photo_compare",
+        "custom",
+    ],
+    status: Literal["pass", "fail", "warning", "blocked"],
+    summary: Annotated[str, Field(min_length=1, max_length=4_000)],
+    part_ref: Annotated[str | None, Field(min_length=1)] = None,
+    state_revision: Annotated[int | None, Field(ge=0)] = None,
+    metrics: dict[str, Any] | None = None,
+    defects: list[dict[str, Any]] | None = None,
+    document_ref: Annotated[str | None, Field(min_length=1)] = None,
+    source: Annotated[str, Field(min_length=1, max_length=120)] = "manual",
+) -> dict[str, Any]:
+    """Record one verification result for the active saved FCStd document."""
+    document_path = _active_project_document_path()
+    store = VerificationLogStore.for_document(document_path)
+    resolved_ref = document_ref or normalize_document_ref(
+        store.root,
+        document_path=document_path,
+    )
+    return store.append(
+        check_type=check_type,
+        status=status,
+        summary=summary,
+        document_path=document_path,
+        document_ref=resolved_ref,
+        part_ref=part_ref,
+        state_revision=state_revision,
+        source=source,
+        metrics=metrics,
+        defects=defects,
     )
 
 
@@ -1207,6 +1489,10 @@ def run_fem_analysis(
         timeout=min(60.0, timeout_seconds + 5.0),
     )
     heatmap = result.pop("heatmap", None)
+    _auto_record_fem_result(
+        result,
+        fallback_part_ref=", ".join(object_names) if object_names else object_name,
+    )
     content: list[Any] = [result]
     if isinstance(heatmap, dict) and "data_base64" in heatmap:
         result["heatmap"] = {
@@ -1233,7 +1519,7 @@ def audit_geometry(
     doc_name: str | None = None,
 ) -> dict[str, Any]:
     """Audit native geometry validity and thresholded pairwise interference read-only."""
-    return client.call(
+    result = client.call(
         "audit_geometry",
         _params(
             doc_name=doc_name,
@@ -1241,6 +1527,59 @@ def audit_geometry(
             interference_threshold=interference_threshold,
         ),
     )
+    if isinstance(result, dict):
+        valid_geom = bool(result.get("valid_geometry", False))
+        has_interference = bool(result.get("interference", False))
+        pairs = result.get("pairs") if isinstance(result.get("pairs"), list) else []
+        objects = result.get("objects") if isinstance(result.get("objects"), list) else []
+        warnings = result.get("warnings") if isinstance(result.get("warnings"), list) else []
+        defects: list[dict[str, Any]] = []
+        for obj in objects:
+            if isinstance(obj, dict) and obj.get("valid_geometry") is False:
+                defects.append(
+                    {
+                        "severity": "major",
+                        "target": str(obj.get("Name") or ""),
+                        "message": "Invalid geometry or BOP check failure",
+                    }
+                )
+        for pair in pairs:
+            if isinstance(pair, dict) and pair.get("interference") is True:
+                defects.append(
+                    {
+                        "severity": "major",
+                        "target": f"{pair.get('first', '')} vs {pair.get('second', '')}",
+                        "message": "Pairwise solid interference detected",
+                        "measured": pair.get("common_volume"),
+                        "expected": f"<= {interference_threshold}",
+                    }
+                )
+        status = "pass" if valid_geom and not has_interference else "fail"
+        collision_count = sum(
+            1 for pair in pairs if isinstance(pair, dict) and pair.get("interference") is True
+        )
+        _auto_record_verification(
+            result,
+            check_type="geometry",
+            status=status,
+            summary=(
+                f"Geometry audit on {len(object_names)} object(s): "
+                f"valid={valid_geom}, interference={has_interference}, "
+                f"collisions={collision_count}."
+            ),
+            part_ref=", ".join(object_names),
+            source="auto:audit_geometry",
+            metrics={
+                "valid_geometry": valid_geom,
+                "interference": has_interference,
+                "object_count": len(objects) or len(object_names),
+                "collision_count": collision_count,
+                "warning_count": len(warnings),
+                "interference_threshold": interference_threshold,
+            },
+            defects=defects[:50],
+        )
+    return result
 
 
 @server.tool()
@@ -1342,7 +1681,7 @@ def audit_dfm(
             "max_wall_thickness_ratio": max_wall_thickness_ratio,
         },
     }[process]
-    return client.call(
+    result = client.call(
         "audit_dfm",
         _params(
             doc_name=doc_name,
@@ -1354,6 +1693,63 @@ def audit_dfm(
             **process_params,
         ),
     )
+    if isinstance(result, dict):
+        is_valid = bool(result.get("valid", False))
+        violations = result.get("violations") if isinstance(result.get("violations"), list) else []
+        scope_limits = (
+            result.get("scope_limitations")
+            if isinstance(result.get("scope_limitations"), list)
+            else []
+        )
+        geom = result.get("geometry") if isinstance(result.get("geometry"), dict) else {}
+        geom_bad = (
+            geom.get("valid_geometry") is False or geom.get("interference") is True
+        )
+        if is_valid:
+            dfm_status = "pass"
+        elif not violations and not geom_bad and scope_limits:
+            dfm_status = "warning"
+        else:
+            dfm_status = "fail"
+        defects: list[dict[str, Any]] = []
+        for item in violations[:50]:
+            if isinstance(item, dict):
+                defect: dict[str, Any] = {
+                    "severity": str(item.get("severity") or "major"),
+                    "target": str(
+                        item.get("sub_element")
+                        or item.get("object_name")
+                        or item.get("code")
+                        or ""
+                    ),
+                    "message": str(item.get("message") or item.get("code") or "DFM violation"),
+                }
+                if item.get("measured") is not None:
+                    defect["measured"] = item["measured"]
+                if item.get("limit") is not None:
+                    defect["expected"] = item["limit"]
+                defects.append(defect)
+        _auto_record_verification(
+            result,
+            check_type="dfm",
+            status=dfm_status,
+            summary=(
+                f"DFM audit ({process}"
+                + (f"/{vendor_profile}" if vendor_profile else "")
+                + f"): {len(violations)} violation(s), {len(scope_limits)} scope limitation(s)."
+            ),
+            part_ref=", ".join(object_names),
+            source="auto:audit_dfm",
+            metrics={
+                "process": process,
+                "vendor_profile": vendor_profile,
+                "violation_count": len(violations),
+                "scope_limitation_count": len(scope_limits),
+                "valid": is_valid,
+            },
+            defects=defects,
+        )
+    return result
 
 
 @server.tool()
@@ -1399,7 +1795,7 @@ def export_manufacturing(
     doc_name: str | None = None,
 ) -> dict[str, Any]:
     """Export STEP, 3MF, STL, GLB, or face-normal DXF only after round-trip verification."""
-    return client.call(
+    result = client.call(
         "export_manufacturing",
         _params(
             doc_name=doc_name,
@@ -1413,6 +1809,35 @@ def export_manufacturing(
             overwrite=overwrite,
         ),
     )
+    if isinstance(result, dict) and result.get("verified") is True:
+        verification = (
+            result.get("verification")
+            if isinstance(result.get("verification"), dict)
+            else {}
+        )
+        export_metrics: dict[str, Any] = {
+            "format": format,
+            "output_path": str(result.get("output_path") or output_path),
+            "byte_size": result.get("byte_size"),
+            "sha256": result.get("sha256"),
+            "verified": True,
+        }
+        for key in ("passed", "max_bbox_delta_mm", "volume_relative_error"):
+            if key in verification and verification[key] is not None:
+                export_metrics[key] = verification[key]
+        _auto_record_verification(
+            result,
+            check_type="export",
+            status="pass",
+            summary=(
+                f"Verified {format.upper()} export to "
+                f"{result.get('output_path') or output_path}."
+            ),
+            part_ref=", ".join(object_names),
+            source="auto:export_manufacturing",
+            metrics=export_metrics,
+        )
+    return result
 
 
 @server.tool(
@@ -2367,6 +2792,8 @@ _READ_ONLY_TOOL_NAMES = {
     "get_mcp_result",
     "get_project_memory",
     "query_project_memory",
+    "get_verification_results",
+    "query_verification_results",
     "get_workbench_capabilities",
     "get_fem_capabilities",
     "get_cam_capabilities",
@@ -2387,6 +2814,7 @@ _EXTERNAL_SIDE_EFFECT_TOOL_NAMES = {
     "create_document",
     "save_document_as",
     "append_project_memory",
+    "record_verification_result",
     "record_engineering_lesson",
     "export_manufacturing",
     "export_semantic_snapshot",
@@ -2406,6 +2834,7 @@ _POTENTIALLY_DESTRUCTIVE_TOOL_NAMES = {
     "create_document",
     "save_document_as",
     "append_project_memory",
+    "record_verification_result",
     "export_manufacturing",
     "export_semantic_snapshot",
     "resize_box",

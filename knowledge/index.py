@@ -55,7 +55,7 @@ class EngineeringKnowledgeError(ValueError):
 
 
 def ensure_project_memory_scaffold(doc_path: str | Path) -> Path | None:
-    """Ensure saved CAD projects have canonical, non-DAG project memory files."""
+    """Ensure saved CAD projects have canonical decision and verification logs."""
     if isinstance(doc_path, str) and not doc_path.strip():
         return None
     if not isinstance(doc_path, (str, Path)):
@@ -65,9 +65,12 @@ def ensure_project_memory_scaffold(doc_path: str | Path) -> Path | None:
         return None
     from walter_bridge.project import resolve_project_root
     from walter_mcp.project_memory import ProjectMemoryStore
+    from walter_mcp.verification_log import VerificationLogStore
 
     root = resolve_project_root(path)
-    return ProjectMemoryStore(root).ensure_scaffold()
+    docs_dir = ProjectMemoryStore(root).ensure_scaffold()
+    VerificationLogStore(root).ensure_scaffold()
+    return docs_dir
 
 
 def _require_string(
@@ -323,6 +326,7 @@ class EngineeringKnowledgeIndex:
                 rows.extend(
                     [
                         *self._project_memory_rows(),
+                        *self._verification_result_rows(),
                         *self._project_document_rows(),
                     ]
                 )
@@ -405,7 +409,11 @@ class EngineeringKnowledgeIndex:
             rows = self._connection.execute(
                 f"""
                 SELECT source_file, entry_id, document_ref, version, kind, payload,
-                       CASE WHEN kind = 'project_memory' THEN 0 ELSE 1 END AS priority,
+                       CASE
+                           WHEN kind = 'project_memory' THEN 0
+                           WHEN kind = 'verification_result' THEN 1
+                           ELSE 2
+                       END AS priority,
                        bm25(knowledge) AS score
                 FROM knowledge
                 WHERE {' AND '.join(clauses)}
@@ -564,11 +572,34 @@ class EngineeringKnowledgeIndex:
                 source_file=memory["path"],
                 entry_id=entry["id"],
                 document_ref=entry["document_ref"],
-                version=1,
-                title=f"{entry['category']} {entry['document_ref']}",
+                version=2,
+                title=f"{entry['category']} {entry['document_ref']} {entry.get('part_ref', '*')}",
                 data=entry,
             )
             for entry in memory["entries"]
+        ]
+
+    def _verification_result_rows(self) -> list[tuple[Any, ...]]:
+        from walter_mcp.verification_log import VerificationLogStore
+
+        store = VerificationLogStore(self.project_root)
+        verification = store.read()
+        return [
+            self._row(
+                kind="verification_result",
+                process="",
+                category=entry["check_type"],
+                source_file=verification["path"],
+                entry_id=entry["id"],
+                document_ref=entry["document_ref"],
+                version=1,
+                title=(
+                    f"{entry['check_type']} {entry['status']} "
+                    f"{entry['document_ref']} {entry['part_ref']}"
+                ),
+                data=entry,
+            )
+            for entry in verification["entries"]
         ]
 
     def _project_document_rows(self) -> list[tuple[Any, ...]]:
@@ -581,7 +612,7 @@ class EngineeringKnowledgeIndex:
             )
         rows = []
         for path in sorted(directory.glob("*.md")):
-            if path.name == "MEMORY.md":
+            if path.name in {"MEMORY.md", "DECISIONS.md", "VERIFICATION.md"}:
                 continue
             if path.is_symlink() or not path.is_file():
                 raise EngineeringKnowledgeError(

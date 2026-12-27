@@ -20,6 +20,9 @@ CORE = {
     "get_project_memory",
     "query_project_memory",
     "append_project_memory",
+    "get_verification_results",
+    "query_verification_results",
+    "record_verification_result",
     "get_workbench_capabilities",
     "get_fem_capabilities",
     "inspect_document",
@@ -110,6 +113,8 @@ READ_ONLY = {
     "audit_geometry",
     "audit_dfm",
     "get_selection",
+    "get_verification_results",
+    "query_verification_results",
     "search_reusable_tools",
     "search_engineering_knowledge",
     "list_toolsets",
@@ -147,12 +152,12 @@ ROLE_TOOLSETS = {
     | ASSEMBLY
     | SHEETMETAL
     | FASTENERS
-    | {"audit_dfm", "export_semantic_snapshot"},
+    | {"audit_dfm", "export_semantic_snapshot", "record_verification_result"},
     "builder_solid": READ_ONLY
     | (PARTDESIGN - {"execute_freecad_python", "run_reusable_tool"})
     | ASSEMBLY
     | FASTENERS
-    | {"audit_dfm", "export_semantic_snapshot"},
+    | {"audit_dfm", "export_semantic_snapshot", "record_verification_result"},
     "builder_sheetmetal": READ_ONLY
     | {
         "create_document",
@@ -168,20 +173,21 @@ ROLE_TOOLSETS = {
     }
     | SHEETMETAL
     | FASTENERS
-    | {"audit_dfm", "export_semantic_snapshot"},
+    | {"audit_dfm", "export_semantic_snapshot", "record_verification_result"},
     "builder_truss": READ_ONLY
     | (PARTDESIGN - {"execute_freecad_python", "run_reusable_tool"})
     | ASSEMBLY
     | FASTENERS
-    | {"export_semantic_snapshot"},
+    | {"export_semantic_snapshot", "record_verification_result"},
     "reverse_engineer": READ_ONLY
     | (PARTDESIGN - {"execute_freecad_python"})
-    | {"audit_dfm", "export_semantic_snapshot"},
-    "analyst_fem": READ_ONLY | FEM | {"export_semantic_snapshot"},
+    | {"audit_dfm", "export_semantic_snapshot", "record_verification_result"},
+    "analyst_fem": READ_ONLY | FEM | {"export_semantic_snapshot", "record_verification_result"},
     "drafter": READ_ONLY
     | {"create_document", "save_document_as", "open_document", "activate_document"}
     | EXPORT
-    | ROBOTICS,
+    | ROBOTICS
+    | {"record_verification_result"},
 }
 
 

@@ -16,6 +16,10 @@ description: Review native geometry with BOP and collision audits, multi-view or
    analysis/DFM workflow; do not duplicate their rules here.
 9. After review, use `cleanup_model_tree` to hide retained reference objects and
    delete confirmed temporary geometry in one revision-locked transaction.
+10. For every saved project, confirm the QA verdict (`document_ref`, `part_ref`,
+    `state_revision`, status, and defects) is recorded in
+    `walter_docs/verification.json` / `VERIFICATION.md` (`audit_geometry`
+    auto-records; log visual QA findings with `record_verification_result`).
 
 This skill does not define geometry creation, process-specific DFM thresholds,
 FEM behavior, manufacturing export verification, or reusable-tool promotion.

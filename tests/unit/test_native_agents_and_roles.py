@@ -132,6 +132,9 @@ def test_role_profiles_have_no_swarm_dependency() -> None:
     assert get_role_profile("reverse_engineer").access_mode == "write"
     assert "export_robotics_model" in resolve_toolsets("drafter")
     assert "capture_viewport" in READ_ONLY
+    assert "get_verification_results" in READ_ONLY
+    assert "query_verification_results" in READ_ONLY
+    assert "record_verification_result" not in READ_ONLY
     assert "run_reusable_tool" not in READ_ONLY
     with pytest.raises(ValueError, match="Unknown W.A.L.T.E.R. role"):
         get_role_profile("nonexistent_role")
@@ -252,7 +255,8 @@ def test_agent_manifests_schema_isolation_and_budget() -> None:
             assert meta["mcpServers"] == []
             assert set(meta["agents"]) == EXPECTED_AGENTS - {"walter"}
             assert "knowledge/domains/" in body
-            assert "walter_docs/MEMORY.md" in body
+            assert "walter_docs/DECISIONS.md" in body
+            assert "walter_docs/VERIFICATION.md" in body
             assert "sequentially" in body
             assert "2-iteration rework cap" in body
             assert "freecad" in body.lower()

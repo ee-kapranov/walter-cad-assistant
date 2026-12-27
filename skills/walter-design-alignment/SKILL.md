@@ -58,8 +58,10 @@ description: Align ambiguous or multi-step FreeCAD work before mutation by groun
    with `append_project_memory`, show the exact returned `project_memory_path`,
    and ask the engineer to confirm that path before submitting the returned
    `confirmation_token`. Persist agreed Step 2 non-DAG intent in
-   `<project_root>/.walter/project_memory.json` with `document_ref="*"`, or use
-   the active POSIX-relative `.FCStd` path for part-specific intent. Never
+   `<project_root>/walter_docs/decisions.json` (rendered to `DECISIONS.md`) with
+   `document_ref="*"` for project-wide intent, or use the active POSIX-relative
+   `.FCStd` path and optional `part_ref` (plus `supersedes` when replacing a
+   prior decision) for file- or part-specific intent. Never
    write project memory for an unsaved document or infer a path from the MCP
    working directory. Never copy transient chat,
    credentials, live geometry dimensions, feature trees, or sketches into this

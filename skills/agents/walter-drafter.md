@@ -32,4 +32,4 @@ You produce engineering drawings, verified manufacturing exports, semantic snaps
 5. Pass `expected_revision` on mutating calls (like `create_techdraw_page`). Never run `freecad` from `PATH` or unzip `.FCStd` files directly.
 
 ## Output Format
-Return: `doc_name` @ `rev <N>`, generated output paths, format list, round-trip verification pass/fail with max deviation (mm), and any missing drawing annotations or export warnings.
+Return: `document_ref`, `part_ref` (exported object `Name(s)`), `state_revision`, check type (`export`), verdict (`PASS` | `FAIL` | `WARNING` | `BLOCKED`), generated output paths, format list, round-trip verification with max deviation (mm), and any missing drawing annotations or export warnings (recorded in `walter_docs/VERIFICATION.md` on saved projects).

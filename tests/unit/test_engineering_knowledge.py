@@ -151,6 +151,7 @@ def test_project_memory_and_markdown_are_retrievable_with_provenance(
     tmp_path: Path,
 ) -> None:
     from walter_mcp.project_memory import ProjectMemoryStore
+    from walter_mcp.verification_log import VerificationLogStore
 
     project_root = tmp_path / "project"
     project_root.mkdir()
@@ -159,6 +160,17 @@ def test_project_memory_and_markdown_are_retrievable_with_provenance(
         "decision",
         "Use satin anodized 6061 aluminum for the enclosure.",
         document_ref="01_parts/enclosure.FCStd",
+        part_ref="Body_Enclosure",
+    )
+    verification_store = VerificationLogStore(project_root)
+    verified = verification_store.append(
+        check_type="geometry",
+        status="pass",
+        summary="BOPCheck passed with zero interference.",
+        document_ref="01_parts/enclosure.FCStd",
+        part_ref="Body_Enclosure",
+        state_revision=5,
+        source="auto:audit_geometry",
     )
     notes_dir = project_root / "walter_docs"
     notes_dir.mkdir(exist_ok=True)
@@ -172,17 +184,21 @@ def test_project_memory_and_markdown_are_retrievable_with_provenance(
         scope="project",
     ) as index:
         memory = index.search("satin anodized 6061 enclosure")
+        verification = index.search("BOPCheck interference")
         document = index.search("approved anodizer masking coupons")
-        generated = index.search("Canonical data lives in project")
+        generated = index.search("Canonical data lives in walter_docs")
 
     assert memory[0]["kind"] == "project_memory"
     assert memory[0]["entry_id"] == recorded["entry_id"]
     assert memory[0]["document_ref"] == "01_parts/enclosure.FCStd"
     assert memory[0]["source_file"] == str(store.path)
+    assert verification[0]["kind"] == "verification_result"
+    assert verification[0]["entry_id"] == verified["entry_id"]
+    assert verification[0]["source_file"] == str(verification_store.path)
     assert document[0]["kind"] == "project_doc"
     assert document[0]["source_file"].endswith("notes.md")
     assert all(
-        Path(item["source_file"]).name != "MEMORY.md"
+        Path(item["source_file"]).name not in {"MEMORY.md", "DECISIONS.md", "VERIFICATION.md"}
         for item in generated
     )
 
@@ -208,7 +224,7 @@ def test_project_lesson_recording_uses_visible_document_memory(tmp_path: Path) -
     assert recorded["kind"] == "project_memory"
     assert recorded["document_ref"] == "01_parts/bracket.FCStd"
     assert matches[0]["kind"] == "project_memory"
-    assert matches[0]["source_file"].endswith(".walter/project_memory.json")
+    assert matches[0]["source_file"].endswith("walter_docs/decisions.json")
 
 
 def test_project_memory_results_rank_ahead_of_global_matches(tmp_path: Path) -> None:
