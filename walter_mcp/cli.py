@@ -12,13 +12,14 @@ import tempfile
 from pathlib import Path
 from urllib.parse import quote
 
+from walter_bridge.banner import write_banner
 from walter_bridge.runtime import ensure_bridge_token
 from walter_mcp.doctor import format_doctor, lmstudio_config_path, run_doctor
 from walter_mcp.help import WalterHelpFormatter
-from walter_mcp.toolsets import parse_toolsets
-from walter_swarm.roles import get_role
+from walter_mcp.toolsets import get_role_profile, parse_toolsets
 
 SUPPORTED_CLIENTS = (
+    "antigravity",
     "claude-code",
     "gemini-cli",
     "codex",
@@ -60,6 +61,84 @@ def _config_for_client(client: str, command: str, port: int) -> dict[str, object
     }
 
 
+def antigravity_agents_dir(home: Path | None = None) -> Path:
+    """Return the global Antigravity custom agents directory."""
+    return (home or Path.home()) / ".gemini" / "config" / "agents"
+
+
+def packaged_agent_files() -> list[Path]:
+    """Discover trusted W.A.L.T.E.R. Antigravity custom agent manifests."""
+    candidates = (
+        Path(__file__).resolve().parents[1] / "skills" / "agents",
+        Path(sys.prefix) / "share" / "walter-cad" / "skills" / "agents",
+    )
+    for directory in candidates:
+        files = sorted(directory.glob("walter*.md"))
+        if files:
+            return files
+    raise FileNotFoundError(
+        "No W.A.L.T.E.R. Antigravity agent manifests found in skills/agents/"
+    )
+
+
+def _atomic_write_text(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            temporary.write(content)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        os.replace(temporary_path, path)
+    except OSError:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+        raise
+
+
+def configure_antigravity(
+    *,
+    agents_dir: Path | None = None,
+    home: Path | None = None,
+    command: str | None = None,
+    port: int = DEFAULT_BRIDGE_PORT,
+) -> dict[str, object]:
+    """Atomically install W.A.L.T.E.R. Antigravity custom agents."""
+    if not 1 <= port <= 65535:
+        raise ValueError(f"port must be from 1 to 65535, got {port}")
+    executable = resolve_walter_mcp_command(command)
+    target_dir = agents_dir or antigravity_agents_dir(home)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    installed_agents: list[str] = []
+    agent_names: list[str] = []
+    for source in packaged_agent_files():
+        rendered = (
+            source.read_text(encoding="utf-8")
+            .replace("__WALTER_COMMAND__", executable)
+            .replace("__WALTER_BRIDGE_PORT__", str(port))
+        )
+        destination = target_dir / source.name
+        _atomic_write_text(destination, rendered)
+        installed_agents.append(str(destination))
+        agent_names.append(source.stem)
+    return {
+        "client": "antigravity",
+        "agents_dir": str(target_dir),
+        "command": executable,
+        "port": port,
+        "installed_agents": installed_agents,
+        "agent_names": agent_names,
+    }
+
+
 def configure_client(
     client: str,
     *,
@@ -70,6 +149,14 @@ def configure_client(
         raise ValueError(
             f"Unsupported MCP client {client!r}; choose from {', '.join(SUPPORTED_CLIENTS)}"
         )
+    if client == "antigravity":
+        executable = resolve_walter_mcp_command(command)
+        return {
+            "client": "antigravity",
+            "agents_dir": str(antigravity_agents_dir()),
+            "command": executable,
+            "port": port,
+        }
     if client == "lmstudio":
         return lmstudio_server_config(command=command, port=port)
     executable = command or str(Path(sys.executable).with_name("walter"))
@@ -214,7 +301,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--role",
         metavar="ROLE",
-        help="Swarm role identifier that restricts MCP access",
+        help="Role profile identifier that restricts MCP access",
     )
     parser.add_argument(
         "--pair-bridge",
@@ -229,6 +316,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description="Check the FreeCAD bridge, MCP executable, and local configuration.",
         epilog="Example:\n  walter mcp doctor",
         formatter_class=WalterHelpFormatter,
+    )
+    doctor.add_argument(
+        "--no-banner",
+        action="store_true",
+        help="Suppress the interactive terminal greeting",
     )
     doctor.set_defaults(action="doctor")
 
@@ -317,16 +409,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    role_id = args.role or os.environ.get("WALTER_SWARM_ROLE")
+    role_id = (
+        args.role
+        or os.environ.get("WALTER_MCP_ROLE")
+        or os.environ.get("WALTER_SWARM_ROLE")
+    )
     if role_id:
         try:
-            role = get_role(role_id)
+            role = get_role_profile(role_id)
         except ValueError as exc:
             print(
                 json.dumps(
                     {
                         "ok": False,
-                        "error_code": "INVALID_SWARM_ROLE",
+                        "error_code": "INVALID_ROLE",
                         "message": str(exc),
                     },
                     separators=(",", ":"),
@@ -339,7 +435,7 @@ def main(argv: list[str] | None = None) -> int:
                 json.dumps(
                     {
                         "ok": False,
-                        "error_code": "SWARM_ROLE_MCP_DISABLED",
+                        "error_code": "ROLE_MCP_DISABLED",
                         "role": role.role_id,
                         "message": (
                             f"{role.role_id} has access_mode='none' and cannot "
@@ -351,8 +447,13 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
-        os.environ["WALTER_SWARM_ROLE"] = role.role_id
+        os.environ["WALTER_MCP_ROLE"] = role.role_id
     if args.action == "doctor":
+        write_banner(
+            sys.stdout,
+            enabled=not args.no_banner,
+            port=DEFAULT_BRIDGE_PORT,
+        )
         print(format_doctor(run_doctor(port=43871)))
         return 0
     if args.action == "install-addon":
@@ -370,6 +471,17 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             sys.argv = old_argv
     if args.action == "configure":
+        if args.client == "antigravity":
+            try:
+                result = configure_antigravity(
+                    command=args.command,
+                    port=args.port,
+                )
+            except (OSError, ValueError, FileNotFoundError) as exc:
+                print(f"Antigravity configuration failed: {exc}", file=sys.stderr)
+                return 1
+            print(json.dumps(result, indent=2))
+            return 0
         if args.client == "lmstudio":
             try:
                 path, deeplink = configure_lmstudio(

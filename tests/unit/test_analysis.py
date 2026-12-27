@@ -282,3 +282,100 @@ def test_tree_hygiene_detects_empty_bodies_and_duplicate_varsets() -> None:
     assert {"EMPTY_BODY", "ORPHANED_BODY", "DUPLICATE_VARSET"} <= {
         warning["code"] for warning in warnings
     }
+
+
+def test_audit_geometry_skips_bop_check_for_high_face_count_shapes() -> None:
+    shape = FakeShape("Tessellated")
+    shape.Faces = [object()] * 1501
+
+    def fail_check(_run_bop_check: bool) -> None:
+        raise AssertionError("shape.check must be skipped for high-face shapes")
+
+    def fail_valid() -> bool:
+        raise AssertionError("shape.isValid must be skipped for high-face shapes")
+
+    shape.check = fail_check  # type: ignore[method-assign]
+    shape.isValid = fail_valid  # type: ignore[method-assign]
+    document = FakeDocument([FakeObject("Tessellated", shape)])
+
+    result = audit_geometry(
+        document,
+        3,
+        {"object_names": ["Tessellated"], "interference_threshold": 0.05},
+    )
+
+    item = result["objects"][0]
+    assert item["bop_check"]["skipped"] is True
+    assert item["bop_check"]["valid"] is False
+    assert item["is_valid"] is None
+    assert item["valid_geometry"] is False
+    assert result["valid_geometry"] is False
+    assert any(
+        warning["code"] == "BOP_CHECK_SKIPPED_HIGH_FACE_COUNT"
+        and warning["object_name"] == "Tessellated"
+        for warning in result["warnings"]
+    )
+
+
+def test_semantic_object_skips_is_valid_for_high_face_count_shapes() -> None:
+    from walter_bridge.snapshot import semantic_object
+
+    shape = FakeShape("Tessellated")
+    shape.Faces = [object()] * 1501
+    shape.Area = 123.0
+
+    def fail_valid() -> bool:
+        raise AssertionError("shape.isValid must be skipped for high-face shapes")
+
+    shape.isValid = fail_valid  # type: ignore[method-assign]
+    obj = FakeObject("Tessellated", shape)
+
+    item = semantic_object(obj, fields={"shape"})
+
+    assert item["shape"]["is_valid"] is None
+    assert item["shape"]["validity_check_skipped"] is True
+    assert item["shape"]["face_count"] == 1501
+
+
+def test_query_sub_elements_truncates_scan_for_high_face_count_shapes() -> None:
+    from walter_bridge.inspector import query_sub_elements
+
+    class FakeFaceElement:
+        ShapeType = "Face"
+        Area = 1.0
+        BoundBox = SimpleNamespace(
+            XMin=0.0,
+            YMin=0.0,
+            ZMin=0.0,
+            XMax=1.0,
+            YMax=1.0,
+            ZMax=0.0,
+        )
+        CenterOfMass = SimpleNamespace(x=0.5, y=0.5, z=0.0)
+        Surface = None
+
+    shape = FakeShape("Tessellated")
+    shape.Faces = [FakeFaceElement() for _ in range(2001)]
+    obj = FakeObject("Tessellated", shape)
+    document = FakeDocument([obj])
+    document.Label = "AuditDocument"  # type: ignore[attr-defined]
+    app = SimpleNamespace(
+        ActiveDocument=document,
+        listDocuments=lambda: [document.Name],
+        getDocument=lambda name: document if name == document.Name else None,
+    )
+
+    result = query_sub_elements(
+        app,
+        5,
+        object_name="Tessellated",
+        sub_element_types=["face"],
+        limit=1,
+    )
+
+    assert result["returned_count"] == 1
+    assert result["truncated_scan"] is True
+    assert result["scanned_count"] == 1
+    assert result["total_elements_in_shape"] == 2001
+    assert result["total_count"] == 2001
+    assert result["sub_elements"][0]["sub_element"] == "Face1"

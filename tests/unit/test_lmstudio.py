@@ -190,6 +190,29 @@ def test_doctor_reports_broken_lmstudio_command_as_warn(
     assert check["fix"] == "walter mcp configure lmstudio"
 
 
+def test_doctor_warns_when_lmstudio_invokes_bare_walter_without_mcp(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_path = tmp_path / "mcp.json"
+    config_path.write_text(
+        json.dumps(
+            {"mcpServers": {"walter": {"command": "walter", "args": []}}}
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "walter_mcp.doctor.shutil.which",
+        lambda binary: "/opt/bin/walter" if binary == "walter" else None,
+    )
+
+    check = check_lmstudio(config_path=config_path)
+
+    assert check["status"] == "WARN"
+    assert "without the mcp subcommand" in check["detail"]
+    assert check["fix"] == "walter mcp configure lmstudio"
+
+
 def test_cli_parser_accepts_lmstudio_options() -> None:
     args = parse_args(
         [

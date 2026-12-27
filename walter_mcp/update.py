@@ -107,6 +107,17 @@ def refresh_mcp_registrations(port: int = 43871) -> list[str]:
     return refreshed
 
 
+def refresh_lmstudio_registration(port: int = 43871) -> bool:
+    from walter_mcp.cli import configure_lmstudio
+    from walter_mcp.doctor import lmstudio_config_path
+
+    config_path = lmstudio_config_path()
+    if not config_path.is_file() and not config_path.parent.is_dir():
+        return False
+    configure_lmstudio(config_path=config_path, port=port)
+    return True
+
+
 def check_installation(root: Path = ROOT) -> list[str]:
     problems: list[str] = []
     executable = mcp_command()
@@ -131,6 +142,7 @@ def update_installed(*, check: bool = False, port: int = 43871) -> int:
     sync_skills()
     refresh_addon()
     registrations = refresh_mcp_registrations(port=port)
+    lmstudio_refreshed = refresh_lmstudio_registration(port=port)
     problems = check_installation()
     if problems:
         for problem in problems:
@@ -144,6 +156,8 @@ def update_installed(*, check: bool = False, port: int = 43871) -> int:
         print(f"OK: refreshed MCP registration for: {', '.join(registrations)}")
     else:
         print("INFO: no supported installed AI CLI detected")
+    if lmstudio_refreshed:
+        print("OK: refreshed LM Studio MCP configuration")
     return 0
 
 

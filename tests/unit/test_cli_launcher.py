@@ -29,8 +29,6 @@ def test_unified_walter_help_is_available(
 @pytest.mark.parametrize(
     ("command", "required_text"),
     [
-        ("setup", "Write AI worker settings"),
-        ("swarm", "Run structured W.A.L.T.E.R."),
         ("mcp", "Start the W.A.L.T.E.R. MCP server"),
         ("msp", "Start the W.A.L.T.E.R. MCP server"),
         ("update", "Refresh the local W.A.L.T.E.R."),
@@ -49,3 +47,17 @@ def test_unified_walter_subcommand_help_is_forwarded(
 
     assert result.returncode == 0
     assert required_text in result.stdout
+
+
+def test_bare_walter_launcher_prints_help() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "walter_mcp.launcher"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0
+    assert "W.A.L.T.E.R." in result.stdout
+    assert "mcp" in result.stdout
+    assert "swarm" not in result.stdout

@@ -12,6 +12,16 @@ const REUSABLE_TOOLS = SITE_DATA.reusable_tools.map(
     required_params,
   }),
 );
+const ADRS = SITE_DATA.adrs.map(
+  ([id, href, title, status, date, affected_modules]) => ({
+    id,
+    href,
+    title,
+    status: status || "Accepted",
+    date,
+    affected_modules,
+  }),
+);
 
 function bindCounts() {
   const map = {
@@ -703,7 +713,7 @@ function initAdrTable() {
       "ADR-0006",
     ]);
 
-    const rows = SITE_DATA.adrs.filter((adr) => {
+    const rows = ADRS.filter((adr) => {
       if (activeFilter === "foundational") {
         return foundationalIds.has(adr.id);
       }

@@ -77,3 +77,7 @@ reconstructing state from conversation history.
 - `pytest tests/unit/test_client_server.py tests/unit/test_dispatcher.py`
   verifies negotiated bridge session modes and pre-queue read-only rejection.
 - `./scripts/verify_local.sh` is the final repository-wide acceptance check.
+
+## Append-Only Log
+
+- **2026-12-27:** Superseded by [ADR-0071](0071-native-antigravity-custom-agents-and-domain-profiles.md). Replaced standalone `walter_swarm/` orchestration with native Gemini Antigravity custom agents and on-demand `knowledge/domains/` profiles while preserving the defense-in-depth read-only MCP/Bridge lock.

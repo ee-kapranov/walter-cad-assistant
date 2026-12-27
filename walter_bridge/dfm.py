@@ -21,6 +21,8 @@ DEFAULT_MIN_INTERNAL_CORNER_RADIUS = 1.0
 DEFAULT_MAX_TOOL_REACH = 50.0
 DEFAULT_MIN_DRAFT_ANGLE = 1.0
 DEFAULT_MAX_WALL_THICKNESS_RATIO = 1.5
+MAX_DFM_PLANAR_FACES = 500
+MAX_DFM_TOTAL_FACES = 2000
 _PLANAR_FACE_TYPE = "Part::GeomPlane"
 _CYLINDER_FACE_TYPE = "Part::GeomCylinder"
 _LINE_CURVE_TYPE = "Part::GeomLine"
@@ -203,8 +205,11 @@ def _injection_molding_violations(
     min_draft_angle: float,
     max_wall_ratio: float,
 ) -> list[dict[str, Any]]:
+    faces = getattr(shape, "Faces", [])
+    if len(faces) > MAX_DFM_TOTAL_FACES:
+        return []
     violations: list[dict[str, Any]] = []
-    for index, face in enumerate(getattr(shape, "Faces", []), 1):
+    for index, face in enumerate(faces, 1):
         sub_element = f"Face{index}"
         try:
             normal = face.normalAt(0.0, 0.0)
@@ -437,8 +442,26 @@ def _wall_violations(
     shape: Any,
     minimum: float,
 ) -> list[dict[str, Any]]:
+    faces = getattr(shape, "Faces", [])
+    if len(faces) > MAX_DFM_TOTAL_FACES:
+        return []
+    planar: list[tuple[int, Any, Any]] = []
+    for index, face in enumerate(faces, start=1):
+        surface = getattr(face, "Surface", None)
+        if getattr(surface, "TypeId", None) != _PLANAR_FACE_TYPE:
+            continue
+        if len(planar) >= MAX_DFM_PLANAR_FACES:
+            return []
+        try:
+            planar.append((index, face, _face_normal(face)))
+        except Exception as exc:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Unable to evaluate planar face Face{index}: {exc}",
+                data={"sub_element": f"Face{index}"},
+            ) from exc
     violations: list[dict[str, Any]] = []
-    for first, second in combinations(_planar_faces(shape), 2):
+    for first, second in combinations(planar, 2):
         first_index, first_face, first_normal = first
         second_index, second_face, second_normal = second
         if float(first_normal.dot(second_normal)) > _OPPOSING_NORMAL_TOLERANCE:
@@ -487,6 +510,8 @@ def _overhang_violations(
     shape: Any,
     maximum: float,
 ) -> list[dict[str, Any]]:
+    if len(getattr(shape, "Faces", [])) > MAX_DFM_TOTAL_FACES:
+        return []
     violations: list[dict[str, Any]] = []
     for index, _face, normal in _planar_faces(shape):
         downward = -float(normal.z)
@@ -549,11 +574,46 @@ def _geometry_violations(geometry_audit: dict[str, Any]) -> list[dict[str, Any]]
 def _scope_limitations(shapes: list[tuple[Any, Any]]) -> list[dict[str, Any]]:
     limitations: list[dict[str, Any]] = []
     for obj, shape in shapes:
+        faces = getattr(shape, "Faces", [])
+        total_faces = len(faces)
+        if total_faces > MAX_DFM_TOTAL_FACES:
+            limitations.append(
+                {
+                    "code": "HIGH_FACE_COUNT_TESSELLATED_SHAPE",
+                    "object_name": obj.Name,
+                    "face_count": total_faces,
+                    "planar_face_count": None,
+                    "max_planar_faces": MAX_DFM_PLANAR_FACES,
+                    "max_total_faces": MAX_DFM_TOTAL_FACES,
+                    "message": (
+                        f"{obj.Name!r} has {total_faces} faces (exceeds "
+                        f"{MAX_DFM_TOTAL_FACES}); pairwise planar DFM checks "
+                        "were skipped to keep FreeCAD responsive."
+                    ),
+                }
+            )
+            continue
         planar_count = sum(
             getattr(getattr(face, "Surface", None), "TypeId", None) == _PLANAR_FACE_TYPE
-            for face in shape.Faces
+            for face in faces
         )
-        non_planar_count = len(shape.Faces) - planar_count
+        if planar_count > MAX_DFM_PLANAR_FACES:
+            limitations.append(
+                {
+                    "code": "HIGH_FACE_COUNT_TESSELLATED_SHAPE",
+                    "object_name": obj.Name,
+                    "face_count": total_faces,
+                    "planar_face_count": planar_count,
+                    "max_planar_faces": MAX_DFM_PLANAR_FACES,
+                    "max_total_faces": MAX_DFM_TOTAL_FACES,
+                    "message": (
+                        f"{obj.Name!r} has {planar_count} planar faces (exceeds "
+                        f"{MAX_DFM_PLANAR_FACES}); pairwise wall-thickness DFM "
+                        "checks were skipped to keep FreeCAD responsive."
+                    ),
+                }
+            )
+        non_planar_count = total_faces - planar_count
         if non_planar_count:
             limitations.append(
                 {

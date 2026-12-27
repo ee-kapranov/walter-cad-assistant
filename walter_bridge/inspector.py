@@ -23,6 +23,7 @@ _COMMON_PROPERTIES = {
     "Visibility",
 }
 MAX_METADATA_LENGTH = 512
+MAX_SUB_ELEMENT_SCAN = 2000
 
 
 def sanitize_model_string(value: Any, *, limit: int = MAX_METADATA_LENGTH) -> str:
@@ -898,10 +899,45 @@ def query_sub_elements(
         ("edge", "Edge", list(getattr(shape, "Edges", []))),
         ("vertex", "Vertex", list(getattr(shape, "Vertexes", []))),
     )
+    total_raw = sum(len(elements) for kind, _prefix, elements in groups if kind in kinds)
+    has_filters = any(
+        value is not None
+        for value in (
+            selected_geometry_types,
+            minimum_area,
+            maximum_area,
+            minimum_length,
+            maximum_length,
+            direction,
+            alignment,
+        )
+    )
+    truncated_scan = False
+    scanned = 0
     for kind, prefix, elements in groups:
         if kind not in kinds:
             continue
         for index, element in enumerate(elements, start=1):
+            if total_raw > MAX_SUB_ELEMENT_SCAN and (
+                len(matches) >= offset + limit or scanned >= MAX_SUB_ELEMENT_SCAN
+            ):
+                truncated_scan = True
+                break
+            scanned += 1
+            area = float(getattr(element, "Area", 0.0)) if kind == "face" else None
+            length = (
+                float(getattr(element, "Length", 0.0))
+                if kind == "edge"
+                else None
+            )
+            if minimum_area is not None and (area is None or area < minimum_area):
+                continue
+            if maximum_area is not None and (area is None or area > maximum_area):
+                continue
+            if minimum_length is not None and (length is None or length < minimum_length):
+                continue
+            if maximum_length is not None and (length is None or length > maximum_length):
+                continue
             item: dict[str, Any] = {
                 "sub_element": f"{prefix}{index}",
                 "kind": kind,
@@ -912,24 +948,10 @@ def query_sub_elements(
                 ),
                 "geometry": _geometry(element),
             }
-            area = float(getattr(element, "Area", 0.0)) if kind == "face" else None
-            length = (
-                float(getattr(element, "Length", 0.0))
-                if kind == "edge"
-                else None
-            )
             if area is not None:
                 item["area"] = area
             if length is not None:
                 item["length"] = length
-            if minimum_area is not None and (area is None or area < minimum_area):
-                continue
-            if maximum_area is not None and (area is None or area > maximum_area):
-                continue
-            if minimum_length is not None and (length is None or length < minimum_length):
-                continue
-            if maximum_length is not None and (length is None or length > maximum_length):
-                continue
             item["geometry_type"] = geometry_kind(item)
             if (
                 selected_geometry_types is not None
@@ -948,8 +970,10 @@ def query_sub_elements(
             elif direction is not None:
                 continue
             matches.append(item)
+        if truncated_scan:
+            break
     page = matches[offset : offset + limit]
-    return {
+    result: dict[str, Any] = {
         "schema_version": 1,
         "doc_name": sanitize_model_string(document.Name),
         "untrusted_model_metadata": True,
@@ -966,12 +990,19 @@ def query_sub_elements(
             "normal_direction": direction,
             "min_normal_alignment": alignment,
         },
-        "total_count": len(matches),
+        "total_count": total_raw if truncated_scan and not has_filters else len(matches),
         "returned_count": len(page),
         "offset": offset,
         "limit": limit,
         "sub_elements": page,
     }
+    if truncated_scan:
+        result["truncated_scan"] = True
+        result["scanned_count"] = scanned
+        result["total_elements_in_shape"] = total_raw
+        if has_filters:
+            result["total_count_is_lower_bound"] = True
+    return result
 
 
 def _bounding_box(shape: Any) -> dict[str, float] | None:

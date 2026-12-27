@@ -1370,3 +1370,56 @@ def test_audit_dfm_propagates_collision_findings(
     assert collision["related_object_name"] == "Other"
     assert collision["measured"] == 0.5
     assert result["state_revision"] == 4
+
+
+@pytest.mark.parametrize(
+    ("face_count", "expected_planar_count"),
+    [
+        (501, 501),
+        (2001, None),
+    ],
+)
+def test_audit_dfm_skips_pairwise_checks_for_high_face_count_shapes(
+    monkeypatch: pytest.MonkeyPatch,
+    face_count: int,
+    expected_planar_count: int | None,
+) -> None:
+    def fail_dist(_self: Any, _other: Any) -> tuple[float]:
+        raise AssertionError("distToShape must not run on high-face shapes")
+
+    shape = FakeShape()
+    faces = [FakeFace(FakeVector(0.0, 0.0, 1.0)) for _ in range(face_count)]
+    for face in faces:
+        face.distToShape = fail_dist.__get__(face, FakeFace)  # type: ignore[method-assign]
+    shape.Faces = faces
+    document = FakeDocument()
+    document.obj.Shape = shape
+
+    monkeypatch.setattr(
+        "walter_bridge.dfm.audit_geometry",
+        lambda _doc, rev, _params: {
+            "interference_threshold": 0.05,
+            "objects": [],
+            "pairs": [],
+            "valid_geometry": True,
+            "interference": False,
+            "state_revision": rev,
+        },
+    )
+
+    result = audit_dfm(
+        None,
+        document,
+        12,
+        {"process": "fdm", "object_names": ["ThinBox"]},
+    )
+
+    limitations = [
+        item
+        for item in result["scope_limitations"]
+        if item["code"] == "HIGH_FACE_COUNT_TESSELLATED_SHAPE"
+    ]
+    assert len(limitations) == 1
+    assert limitations[0]["face_count"] == face_count
+    assert limitations[0]["planar_face_count"] == expected_planar_count
+    assert result["valid"] is False

@@ -144,3 +144,50 @@ def test_mesh_to_brep_deviation_passes_for_matching_visor(
     assert result["mean_deviation_mm"] <= result["max_deviation_mm"]
     assert result["pass_tolerance"] is True
     assert len(result["worst_deviation_coordinates"]) == 3
+
+
+def test_mesh_section_inspector_accepts_part_feature_solid(
+    visor_mesh_document: Any,
+) -> None:
+    solid_object = visor_mesh_document.addObject("Part::Feature", "VisorSolidRef")
+    solid_object.Shape = visor_mesh_document.VisorBody.Shape.copy()
+    visor_mesh_document.recompute()
+
+    result = inspect_mesh_sections(
+        visor_mesh_document,
+        {
+            "object_name": "VisorSolidRef",
+            "planes": [
+                {"plane": "XY", "offset_mm": 1.5},
+                {"plane": "XZ", "offset_mm": 12.0},
+            ],
+        },
+    )
+
+    assert result["object_name"] == "VisorSolidRef"
+    assert result["facet_count"] > 0
+    assert result["section_count"] == 2
+    assert result["sections"][0]["loop_count"] >= 2
+    assert len(result["sections"][0]["detected_circular_holes"]) >= 1
+
+
+def test_mesh_to_brep_deviation_accepts_part_feature_solid(
+    visor_mesh_document: Any,
+) -> None:
+    solid_object = visor_mesh_document.addObject("Part::Feature", "VisorSolidRef")
+    solid_object.Shape = visor_mesh_document.VisorBody.Shape.copy()
+    visor_mesh_document.recompute()
+
+    result = measure_mesh_deviation(
+        visor_mesh_document,
+        {
+            "body_name": "VisorBody",
+            "mesh_object_name": "VisorSolidRef",
+            "tolerance_mm": 0.5,
+            "samples_per_face": 16,
+        },
+    )
+
+    assert result["sample_count"] > 0
+    assert result["pass_tolerance"] is True
+    assert len(result["worst_deviation_coordinates"]) == 3
