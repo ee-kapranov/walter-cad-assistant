@@ -71,6 +71,11 @@ description: Run native FEM, FDM, SheetMetal, CNC, injection-molding, robotics, 
 20. For GLB and Blender presentation output, require glTF 2.0 header validation
     and bounding-box parity. Report Blender renders as unavailable rather than
     successful when the optional binary or output is missing.
+21. For saved projects, confirm DFM, FEM, and verified export outcomes are
+    recorded in `walter_docs/verification.json` / `VERIFICATION.md` with target
+    `part_ref` and `state_revision` (`audit_dfm`, `run_fem_analysis`, and
+    `export_manufacturing` auto-record; use `record_verification_result` for
+    additional checks).
 
 This skill does not define revision handling, geometry construction, visual QA
 framing, TechDraw, semantic snapshots, or tool-registry promotion.

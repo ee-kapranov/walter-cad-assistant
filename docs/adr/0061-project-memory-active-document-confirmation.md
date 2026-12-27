@@ -65,3 +65,10 @@ also had no explicit path-confirmation step for the engineer.
   and stale active-document rejection.
 - `uv run ruff check` verifies the changed Python modules and tests.
 - `uv run python scripts/check_adr_append_only.py` verifies ADR immutability.
+
+## Append-Only Log
+
+- 2026-12-27: Storage path updated by ADR-0073 to
+  `<project_root>/walter_docs/decisions.json` and `DECISIONS.md` (with read
+  fallback for legacy `.walter/project_memory.json`). Active-document targeting
+  and two-phase path confirmation remain unchanged.

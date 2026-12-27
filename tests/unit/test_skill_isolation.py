@@ -166,7 +166,7 @@ def test_stress_test_skill_rules_are_explicit_and_isolated() -> None:
     assert "feature placement" not in native
     assert "tree_hygiene_warnings" in native
     assert "never create a duplicate Body" in native
-    assert ".walter/project_memory.json" in alignment
+    assert "walter_docs/decisions.json" in alignment
     assert "Never\n   write project memory for an unsaved document" in alignment
 
 

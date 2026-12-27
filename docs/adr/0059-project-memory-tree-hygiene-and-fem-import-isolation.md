@@ -97,3 +97,8 @@ subfolders and cannot distinguish project-wide from file-specific agreements.
   `.walter/` directory may still identify an existing project root but is not
   the canonical destination. The non-DAG intent schema and all entry safety
   constraints remain unchanged.
+
+- 2026-12-27: Unified canonical decision and verification logs in
+  `<project_root>/walter_docs/` (`decisions.json` + `DECISIONS.md` and
+  `verification.json` + `VERIFICATION.md`) per ADR-0073, with transparent read
+  fallback for legacy `.walter/project_memory.json`.

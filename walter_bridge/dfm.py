@@ -8,6 +8,7 @@ from typing import Any
 
 from walter_bridge.analysis import audit_geometry, world_shape_copy
 from walter_bridge.dfm_profiles import vendor_profile
+from walter_bridge.inspector import sanitize_model_string
 from walter_bridge.protocol import WalterRpcError
 
 DEFAULT_INTERFERENCE_THRESHOLD = 0.05
@@ -2267,6 +2268,7 @@ def audit_dfm(
     )
     result = {
         "doc_name": document.Name,
+        "file_path": sanitize_model_string(getattr(document, "FileName", "") or "") or None,
         "state_revision": state_revision,
         "process": process,
         "vendor_profile": resolved_profile["name"] if resolved_profile is not None else None,

@@ -51,6 +51,7 @@ from walter_bridge.inspector import (
     query_document,
     query_sub_elements,
     resolve_document,
+    sanitize_model_string,
 )
 from walter_bridge.modeling import execute_modeling
 from walter_bridge.observer import RevisionObserver, capture_console
@@ -690,6 +691,10 @@ class BridgeDispatcher:
                 module="walter_bridge.fem",
                 request={
                     "document_path": str(snapshot),
+                    "source_file_path": (
+                        sanitize_model_string(getattr(document, "FileName", "") or "")
+                        or None
+                    ),
                     "state_revision": self.revisions.revision(document),
                     "params": params,
                 },
@@ -801,6 +806,10 @@ class BridgeDispatcher:
                 }
             return {
                 **result,
+                "file_path": (
+                    sanitize_model_string(getattr(document, "FileName", "") or "")
+                    or None
+                ),
                 "state_revision": self.revisions.revision(document),
             }
         if is_edit_mode_active(self.app, document, self.gui):
@@ -859,6 +868,10 @@ class BridgeDispatcher:
             self.gui.updateGui()
         return {
             **result,
+            "file_path": (
+                sanitize_model_string(getattr(document, "FileName", "") or "")
+                or None
+            ),
             "state_revision": self.revisions.revision(document),
         }
 

@@ -34,4 +34,4 @@ You are an independent, **strictly read-only** DFM and manufacturing process aud
 - Never run `freecad` from `PATH` or unzip `.FCStd` files directly.
 
 ## Output Format
-Return ranked defects (`CRITICAL` / `MAJOR` / `MINOR`) with internal object/sub-element `Name`, measured value vs limit, manufacturing impact, and concrete fix recommendation for `walter-builder`.
+Return `document_ref`, `part_ref` (object `Name(s)`), `state_revision`, check type (`dfm`), verdict (`PASS` | `FAIL` | `WARNING` | `BLOCKED`), and ranked defects (`CRITICAL` / `MAJOR` / `MINOR`) with internal object/sub-element `Name`, measured value vs limit, manufacturing impact, and concrete fix recommendation for `walter-builder` (auto-recorded to `walter_docs/VERIFICATION.md` on saved projects).

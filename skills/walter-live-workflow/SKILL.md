@@ -12,7 +12,9 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
    For ambiguous or multi-step CAD work, use `walter-design-alignment` as the
    mandatory pre-mutation gate before any write.
    Read project model facts through `query_document`, topology through
-   `query_sub_elements`, durable decisions through `query_project_memory`, and
+   `query_sub_elements`, durable decisions through `query_project_memory`,
+   verification history through `get_verification_results` /
+   `query_verification_results`, and
    historical W.A.L.T.E.R. activity through `query_mcp_audit` plus
    `get_mcp_result`. Never generate or run client-side Python,
    shell parsers, JSON scripts, or FreeCAD CLI commands to inspect, filter, or

@@ -8,16 +8,16 @@
     "freecad_version": "1.1.1"
   },
   "counts": {
-    "mcp_tools": 69,
+    "mcp_tools": 72,
     "reusable_tools": 10,
-    "adrs": 71,
-    "unit_tests": 489,
+    "adrs": 72,
+    "unit_tests": 501,
     "headless_tests": 61,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
   "mcp_categories": {
-    "Inspection & Lifecycle": 25,
+    "Inspection & Lifecycle": 28,
     "Assembly & SheetMetal": 8,
     "CAM": 6,
     "FEM": 1,
@@ -180,7 +180,7 @@
     {
       "name": "query_project_memory",
       "category": "Inspection & Lifecycle",
-      "description": "Query bounded durable project-memory entries by category and text.",
+      "description": "Query bounded durable project, file, and part decisions.",
       "required_params": [],
       "optional_params": [
         "categories",
@@ -190,6 +190,8 @@
         "project_dir",
         "document_path",
         "document_ref",
+        "part_ref",
+        "status",
         "offset",
         "limit"
       ]
@@ -197,14 +199,64 @@
     {
       "name": "append_project_memory",
       "category": "Inspection & Lifecycle",
-      "description": "Stage or confirm one active-document, non-DAG project-memory entry.",
+      "description": "Stage or confirm one active-document, non-DAG decision-log entry.",
       "required_params": [
         "category",
         "content"
       ],
       "optional_params": [
         "document_ref",
+        "part_ref",
+        "supersedes",
         "confirmation_token"
+      ]
+    },
+    {
+      "name": "get_verification_results",
+      "category": "Inspection & Lifecycle",
+      "description": "Read verification results and latest matrix from one resolved CAD project.",
+      "required_params": [],
+      "optional_params": [
+        "project_dir",
+        "document_path"
+      ]
+    },
+    {
+      "name": "query_verification_results",
+      "category": "Inspection & Lifecycle",
+      "description": "Query bounded verification results by check type, status, file, part, and revision.",
+      "required_params": [],
+      "optional_params": [
+        "check_types",
+        "statuses",
+        "document_ref",
+        "part_ref",
+        "state_revision",
+        "contains",
+        "since",
+        "until",
+        "project_dir",
+        "document_path",
+        "offset",
+        "limit"
+      ]
+    },
+    {
+      "name": "record_verification_result",
+      "category": "Inspection & Lifecycle",
+      "description": "Record one verification result for the active saved FCStd document.",
+      "required_params": [
+        "check_type",
+        "status",
+        "summary"
+      ],
+      "optional_params": [
+        "part_ref",
+        "state_revision",
+        "metrics",
+        "defects",
+        "document_ref",
+        "source"
       ]
     },
     {
@@ -2220,14 +2272,29 @@
         "scripts",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0073",
+      "href": "adr/0073-project-decision-log-and-verification-results.md",
+      "title": "Per-Project Decision Log and Verification Results in `walter_docs/`",
+      "status": "Accepted",
+      "date": "2026-12-27",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "knowledge",
+        "skills",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 489,
-    "unit_test_functions": 358,
-    "unit_test_files": 34,
+    "unit_tests": 501,
+    "unit_test_functions": 370,
+    "unit_test_files": 35,
     "headless_tests": 61,
     "headless_test_files": 14,
     "gui_scripts": [

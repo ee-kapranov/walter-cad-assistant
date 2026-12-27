@@ -23,4 +23,4 @@ On-demand engineering checklist for `walter` and delegated subagents. Do not pre
 ## Simulation & Export Readiness (URDF / SRDF / MJCF)
 - Name joints, links, and `LCS` coordinate frames consistently before exporting via `walter-drafter` (`export_robotics_model`).
 - Ensure right-handed frames, accurate joint axis directions, realistic mass/inertia tensors (assign correct material densities), and simplified collision primitives where simulation speed matters.
-- Include explicit joint effort, velocity, and lower/upper position limits in project memory (`walter_docs/MEMORY.md`).
+- Include explicit joint effort, velocity, and lower/upper position limits in project memory (`walter_docs/DECISIONS.md`).

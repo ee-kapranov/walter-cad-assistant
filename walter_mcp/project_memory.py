@@ -1,4 +1,4 @@
-"""Visible project-local engineering intent for multi-file FreeCAD projects."""
+"""Visible project-local decision log for multi-file FreeCAD projects."""
 
 from __future__ import annotations
 
@@ -19,13 +19,18 @@ from walter_bridge.project import normalize_document_ref, resolve_project_root
 
 DEFAULT_MAX_PROJECT_MEMORY_BYTES = 1024 * 1024
 DEFAULT_MAX_ENTRY_CHARACTERS = 8_000
-PROJECT_MEMORY_DIRECTORY = ".walter"
-PROJECT_MEMORY_FILENAME = "project_memory.json"
-PROJECT_MEMORY_MARKDOWN_FILENAME = "MEMORY.md"
+DEFAULT_MAX_PART_REF_CHARACTERS = 160
+PROJECT_MEMORY_DIRECTORY = "walter_docs"
+PROJECT_MEMORY_FILENAME = "decisions.json"
+PROJECT_MEMORY_MARKDOWN_FILENAME = "DECISIONS.md"
+LEGACY_PROJECT_MEMORY_DIRECTORY = ".walter"
+LEGACY_PROJECT_MEMORY_FILENAME = "project_memory.json"
+LEGACY_PROJECT_MEMORY_MARKDOWN_FILENAME = "MEMORY.md"
 PROJECT_MEMORY_CATEGORIES = frozenset(
     {"constraint", "decision", "note", "preference", "workflow"}
 )
-PROJECT_MEMORY_VERSION = 1
+PROJECT_MEMORY_STATUSES = frozenset({"active", "superseded"})
+PROJECT_MEMORY_VERSION = 2
 
 _SECRET_PATTERN = re.compile(
     r"(?ix)"
@@ -39,12 +44,18 @@ _DAG_GEOMETRY_PATTERN = re.compile(
     r"\b\d+(?:[.,]\d+)?\s*(?:mm|cm|m|in(?:ch(?:es)?)?|deg(?:ree)?s?|°)\b"
     r"|\b(?:Body\d*|Sketch\d*|Pad\d*|Pocket\d*|Fillet\d*)\b"
 )
-_ENTRY_FIELDS = {
+_CONTROL_CHAR_PATTERN = re.compile(r"[\x00-\x1f\x7f]")
+_V1_ENTRY_FIELDS = {
     "id",
     "category",
     "content",
     "created_at",
     "document_ref",
+}
+_ENTRY_FIELDS = _V1_ENTRY_FIELDS | {
+    "part_ref",
+    "status",
+    "supersedes",
 }
 
 
@@ -77,17 +88,58 @@ def _parse_timestamp(value: Any) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
+def normalize_part_ref(part_ref: str | None) -> str:
+    """Validate and normalize a part, body, or subsystem scope identifier."""
+    if part_ref is None:
+        return "*"
+    if not isinstance(part_ref, str):
+        raise ProjectMemoryError("part_ref must be a string")
+    normalized = part_ref.strip()
+    if not normalized or normalized == "*":
+        return "*"
+    if len(normalized) > DEFAULT_MAX_PART_REF_CHARACTERS:
+        raise ProjectMemoryError(
+            f"part_ref exceeds the {DEFAULT_MAX_PART_REF_CHARACTERS}-character limit"
+        )
+    if _CONTROL_CHAR_PATTERN.search(normalized):
+        raise ProjectMemoryError("part_ref must not contain control characters")
+    if "\\" in normalized:
+        raise ProjectMemoryError("part_ref must use POSIX separators")
+    if normalized.startswith("/") or normalized.endswith("/"):
+        raise ProjectMemoryError("part_ref must not start or end with '/'")
+    segments = normalized.split("/")
+    if any(segment in {"", ".", ".."} for segment in segments):
+        raise ProjectMemoryError("part_ref must not contain empty or traversal segments")
+    if _SECRET_PATTERN.search(normalized):
+        raise ProjectMemoryError("part_ref must not contain secrets")
+    return normalized
+
+
 def render_project_memory(entries: list[dict[str, Any]]) -> str:
-    """Render canonical memory entries into a readable, grouped Markdown file."""
-    project_entries = [entry for entry in entries if entry["document_ref"] == "*"]
-    grouped: dict[str, list[dict[str, Any]]] = {}
+    """Render canonical decision entries into a grouped, readable Markdown log."""
+    project_wide = [
+        entry
+        for entry in entries
+        if entry["document_ref"] == "*" and entry.get("part_ref", "*") == "*"
+    ]
+    project_parts: dict[str, list[dict[str, Any]]] = {}
+    for entry in entries:
+        part_ref = entry.get("part_ref", "*")
+        if entry["document_ref"] == "*" and part_ref != "*":
+            project_parts.setdefault(part_ref, []).append(entry)
+
+    per_file: dict[str, dict[str, list[dict[str, Any]]]] = {}
     for entry in entries:
         if entry["document_ref"] != "*":
-            grouped.setdefault(entry["document_ref"], []).append(entry)
+            part_ref = entry.get("part_ref", "*")
+            per_file.setdefault(entry["document_ref"], {}).setdefault(
+                part_ref, []
+            ).append(entry)
+
     lines = [
-        "# W.A.L.T.E.R. Project Memory",
+        "# W.A.L.T.E.R. Project Decision Log",
         "",
-        "> Canonical data lives in `.walter/project_memory.json`. The live "
+        "> Canonical data lives in `walter_docs/decisions.json`. The live "
         "FreeCAD DAG remains the sole source of truth for geometry and feature "
         "trees. Put engineer-authored freeform notes in separate `.md` files, "
         "such as `notes.md`; this generated file excludes them.",
@@ -95,35 +147,59 @@ def render_project_memory(entries: list[dict[str, Any]]) -> str:
         "## Project-Wide Decisions",
         "",
     ]
-    if project_entries:
-        for entry in project_entries:
+    if project_wide:
+        for entry in project_wide:
             lines.extend(_render_entry(entry))
     else:
         lines.extend(["_No project-wide decisions recorded._", ""])
-    lines.extend(["## Per-File Decisions", ""])
-    if grouped:
-        for document_ref in sorted(grouped):
-            lines.extend([f"### `{document_ref}`", ""])
-            for entry in grouped[document_ref]:
+
+    if project_parts:
+        lines.extend(["## Project-Wide Part / Subsystem Decisions", ""])
+        for part_ref in sorted(project_parts):
+            lines.extend([f"### Part / Scope: `{part_ref}`", ""])
+            for entry in project_parts[part_ref]:
                 lines.extend(_render_entry(entry))
+
+    lines.extend(["## Per-File & Per-Part Decisions", ""])
+    if per_file:
+        for document_ref in sorted(per_file):
+            lines.extend([f"### `{document_ref}`", ""])
+            parts_map = per_file[document_ref]
+            if "*" in parts_map:
+                for entry in parts_map["*"]:
+                    lines.extend(_render_entry(entry))
+            for part_ref in sorted(key for key in parts_map if key != "*"):
+                lines.extend([f"#### Part / Scope: `{part_ref}`", ""])
+                for entry in parts_map[part_ref]:
+                    lines.extend(_render_entry(entry))
     else:
         lines.extend(["_No per-file decisions recorded._", ""])
     return "\n".join(lines).rstrip() + "\n"
 
 
 def _render_entry(entry: dict[str, Any]) -> list[str]:
-    return [
-        f"#### {entry['category']} — {entry['created_at']}",
+    status = entry.get("status", "active")
+    badge = " [superseded]" if status == "superseded" else ""
+    heading_level = (
+        "#####"
+        if entry["document_ref"] != "*" and entry.get("part_ref", "*") != "*"
+        else "####"
+    )
+    lines = [
+        f"{heading_level} {entry['category']}{badge} — {entry['created_at']}",
         "",
         entry["content"],
         "",
-        f"<!-- walter-memory-entry: {entry['id']} -->",
-        "",
     ]
+    supersedes = entry.get("supersedes")
+    if supersedes:
+        lines.extend([f"Supersedes: `{supersedes}`", ""])
+    lines.extend([f"<!-- walter-memory-entry: {entry['id']} -->", ""])
+    return lines
 
 
 class ProjectMemoryStore:
-    """Schema-validated JSON memory with a generated visible Markdown view."""
+    """Schema-validated JSON decision log with a generated visible Markdown view."""
 
     def __init__(
         self,
@@ -138,7 +214,12 @@ class ProjectMemoryStore:
             raise ValueError("max_entry_characters must be greater than zero")
         self.root = root.expanduser().resolve()
         self.path = self.root / PROJECT_MEMORY_DIRECTORY / PROJECT_MEMORY_FILENAME
-        self.markdown_path = self.root / PROJECT_MEMORY_DIRECTORY / PROJECT_MEMORY_MARKDOWN_FILENAME
+        self.markdown_path = (
+            self.root / PROJECT_MEMORY_DIRECTORY / PROJECT_MEMORY_MARKDOWN_FILENAME
+        )
+        self.legacy_path = (
+            self.root / LEGACY_PROJECT_MEMORY_DIRECTORY / LEGACY_PROJECT_MEMORY_FILENAME
+        )
         self.max_bytes = max_bytes
         self.max_entry_characters = max_entry_characters
         self._lock = threading.Lock()
@@ -160,7 +241,8 @@ class ProjectMemoryStore:
     def read(self) -> dict[str, Any]:
         with self._lock:
             self._validate_existing_paths()
-            if not self.path.exists():
+            source_path = self._resolve_read_path()
+            if source_path is None:
                 return {
                     "exists": False,
                     "path": str(self.path),
@@ -171,15 +253,17 @@ class ProjectMemoryStore:
                     "content": "",
                 }
             try:
-                data = self.path.read_bytes()
+                data = source_path.read_bytes()
             except OSError as exc:
-                raise ProjectMemoryError(f"Cannot read project memory {self.path}: {exc}") from exc
+                raise ProjectMemoryError(
+                    f"Cannot read project memory {source_path}: {exc}"
+                ) from exc
             if len(data) > self.max_bytes:
                 raise ProjectMemoryError(
                     f"Project memory exceeds the {self.max_bytes}-byte safety limit"
                 )
             entries = self._decode_entries(data)
-            return {
+            result: dict[str, Any] = {
                 "exists": True,
                 "path": str(self.path),
                 "markdown_path": str(self.markdown_path),
@@ -188,6 +272,9 @@ class ProjectMemoryStore:
                 "entries": entries,
                 "content": render_project_memory(entries),
             }
+            if source_path == self.legacy_path:
+                result["legacy_source"] = str(self.legacy_path)
+            return result
 
     def query(
         self,
@@ -197,6 +284,8 @@ class ProjectMemoryStore:
         since: str | None = None,
         until: str | None = None,
         document_ref: str | None = None,
+        part_ref: str | None = None,
+        status: str | None = None,
         offset: int = 0,
         limit: int = 50,
     ) -> dict[str, Any]:
@@ -213,6 +302,9 @@ class ProjectMemoryStore:
             raise ProjectMemoryError(
                 "categories must be a unique list of supported categories"
             )
+        if status is not None and status not in PROJECT_MEMORY_STATUSES:
+            expected = ", ".join(sorted(PROJECT_MEMORY_STATUSES))
+            raise ProjectMemoryError(f"status must be one of: {expected}")
         if contains is not None and (not isinstance(contains, str) or not contains):
             raise ProjectMemoryError("contains must be a non-empty string")
         since_time = self._query_timestamp(since, "since")
@@ -224,12 +316,20 @@ class ProjectMemoryStore:
             if document_ref is not None
             else None
         )
+        normalized_part = (
+            normalize_part_ref(part_ref) if part_ref is not None else None
+        )
+        snapshot = self.read()
         entries = []
-        for entry in self.read()["entries"]:
+        for entry in snapshot["entries"]:
             created_at = _parse_timestamp(entry["created_at"])
             if categories is not None and entry["category"] not in categories:
                 continue
+            if status is not None and entry.get("status", "active") != status:
+                continue
             if normalized_ref is not None and entry["document_ref"] != normalized_ref:
+                continue
+            if normalized_part is not None and entry.get("part_ref", "*") != normalized_part:
                 continue
             if contains is not None and contains.casefold() not in entry["content"].casefold():
                 continue
@@ -241,7 +341,7 @@ class ProjectMemoryStore:
         entries.sort(key=lambda entry: (entry["created_at"], entry["id"]), reverse=True)
         page = entries[offset : offset + limit]
         return {
-            "exists": self.path.exists(),
+            "exists": bool(snapshot["exists"]),
             "path": str(self.path),
             "filters": {
                 "categories": categories,
@@ -249,6 +349,8 @@ class ProjectMemoryStore:
                 "since": since,
                 "until": until,
                 "document_ref": normalized_ref,
+                "part_ref": normalized_part,
+                "status": status,
             },
             "total_count": len(entries),
             "returned_count": len(page),
@@ -273,6 +375,8 @@ class ProjectMemoryStore:
         *,
         document_path: str | Path | None = None,
         document_ref: str | None = None,
+        part_ref: str | None = None,
+        supersedes: str | None = None,
     ) -> dict[str, Any]:
         normalized_category = category.strip().casefold()
         normalized_content = content.strip()
@@ -300,15 +404,31 @@ class ProjectMemoryStore:
             document_path=document_path,
             document_ref=document_ref,
         )
+        normalized_part = normalize_part_ref(part_ref)
+        normalized_supersedes = self._validate_supersedes(supersedes)
         entry = {
             "id": str(uuid4()),
             "category": normalized_category,
             "content": normalized_content,
             "created_at": _utc_timestamp(),
             "document_ref": normalized_ref,
+            "part_ref": normalized_part,
+            "status": "active",
+            "supersedes": normalized_supersedes,
         }
         with self._lock:
             entries = self._load_entries()
+            if normalized_supersedes is not None:
+                matched = False
+                for existing in entries:
+                    if existing["id"] == normalized_supersedes:
+                        existing["status"] = "superseded"
+                        matched = True
+                        break
+                if not matched:
+                    raise ProjectMemoryError(
+                        f"supersedes entry ID not found: {normalized_supersedes}"
+                    )
             entries.append(entry)
             encoded = self._encode_entries(entries)
             if len(encoded) > self.max_bytes:
@@ -323,16 +443,17 @@ class ProjectMemoryStore:
                 mode=0o600,
             )
         return {
+            **entry,
             "status": "appended",
+            "entry_status": entry["status"],
             "path": str(self.path),
             "markdown_path": str(self.markdown_path),
-            **entry,
             "entry_id": entry["id"],
             "timestamp": entry["created_at"],
         }
 
     def ensure_scaffold(self) -> Path:
-        """Create missing canonical memory files without replacing existing data."""
+        """Create missing canonical decision-log files without replacing existing data."""
         with self._lock:
             self._validate_existing_paths()
             if self.path.exists() and self.markdown_path.exists():
@@ -342,7 +463,7 @@ class ProjectMemoryStore:
             if not self.path.exists():
                 self._write_atomic(
                     self.path,
-                    self._encode_entries([]),
+                    self._encode_entries(entries),
                     mode=0o600,
                 )
             if not self.markdown_path.exists():
@@ -353,18 +474,67 @@ class ProjectMemoryStore:
                 )
             return self.path.parent
 
+    @staticmethod
+    def _validate_supersedes(value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str) or not value.strip():
+            raise ProjectMemoryError("supersedes must be a valid UUID string")
+        normalized = value.strip()
+        try:
+            UUID(normalized)
+        except ValueError as exc:
+            raise ProjectMemoryError("supersedes must be a valid UUID string") from exc
+        return normalized
+
+    def _resolve_read_path(self) -> Path | None:
+        if self.path.exists():
+            return self.path
+        if self._legacy_path_valid_if_present():
+            return self.legacy_path
+        return None
+
+    def _legacy_path_valid_if_present(self) -> bool:
+        legacy_dir = self.legacy_path.parent
+        if legacy_dir.is_symlink():
+            raise ProjectMemoryError(
+                f"Legacy project memory directory must not be a symlink: {legacy_dir}"
+            )
+        if not legacy_dir.exists():
+            return False
+        if not legacy_dir.is_dir():
+            raise ProjectMemoryError(
+                f"Legacy project memory path is not a directory: {legacy_dir}"
+            )
+        if self.legacy_path.is_symlink():
+            raise ProjectMemoryError(
+                f"Legacy project memory file must not be a symlink: {self.legacy_path}"
+            )
+        if not self.legacy_path.exists():
+            return False
+        if not stat.S_ISREG(self.legacy_path.stat().st_mode):
+            raise ProjectMemoryError(
+                f"Legacy project memory file is not a regular file: {self.legacy_path}"
+            )
+        return True
+
     def _load_entries(self) -> list[dict[str, Any]]:
         self._validate_existing_paths()
-        if not self.path.exists():
+        source_path = self._resolve_read_path()
+        if source_path is None:
             return []
-        return self._decode_entries(self.path.read_bytes())
+        data = source_path.read_bytes()
+        if len(data) > self.max_bytes:
+            raise ProjectMemoryError(
+                f"Project memory exceeds the {self.max_bytes}-byte safety limit"
+            )
+        return self._decode_entries(data)
 
     def _encode_entries(self, entries: list[dict[str, Any]]) -> bytes:
-        for entry in entries:
-            self._validate_entry(entry)
+        normalized = [self._validate_entry(entry) for entry in entries]
         payload = {
             "schema_version": PROJECT_MEMORY_VERSION,
-            "entries": entries,
+            "entries": normalized,
         }
         return (
             json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
@@ -380,45 +550,82 @@ class ProjectMemoryStore:
         if (
             not isinstance(payload, dict)
             or set(payload) != {"schema_version", "entries"}
-            or payload["schema_version"] != PROJECT_MEMORY_VERSION
+            or payload["schema_version"] not in {1, PROJECT_MEMORY_VERSION}
             or not isinstance(payload["entries"], list)
         ):
-            raise ProjectMemoryError("Project memory JSON does not match schema version 1")
-        entries = payload["entries"]
+            raise ProjectMemoryError(
+                "Project memory JSON does not match schema version 1 or 2"
+            )
+        schema_version = payload["schema_version"]
+        entries: list[dict[str, Any]] = []
         seen_ids: set[str] = set()
-        for index, entry in enumerate(entries):
+        for index, raw_entry in enumerate(payload["entries"]):
             try:
-                self._validate_entry(entry)
+                entry = self._validate_entry(raw_entry, schema_version=schema_version)
             except ProjectMemoryError as exc:
-                raise ProjectMemoryError(f"Invalid project memory entry {index}: {exc}") from exc
+                raise ProjectMemoryError(
+                    f"Invalid project memory entry {index}: {exc}"
+                ) from exc
             if entry["id"] in seen_ids:
                 raise ProjectMemoryError("Project memory contains duplicate entry IDs")
             seen_ids.add(entry["id"])
+            entries.append(entry)
         return entries
 
-    def _validate_entry(self, entry: Any) -> None:
-        if not isinstance(entry, dict) or set(entry) != _ENTRY_FIELDS:
+    def _validate_entry(
+        self,
+        entry: Any,
+        *,
+        schema_version: int = PROJECT_MEMORY_VERSION,
+    ) -> dict[str, Any]:
+        if not isinstance(entry, dict):
+            raise ProjectMemoryError("project memory entry must be an object")
+        keys = set(entry)
+        if schema_version == 1 and keys == _V1_ENTRY_FIELDS:
+            normalized_entry = {
+                **entry,
+                "part_ref": "*",
+                "status": "active",
+                "supersedes": None,
+            }
+        elif keys == _ENTRY_FIELDS:
+            normalized_entry = dict(entry)
+        elif keys == _V1_ENTRY_FIELDS:
+            normalized_entry = {
+                **entry,
+                "part_ref": "*",
+                "status": "active",
+                "supersedes": None,
+            }
+        else:
             raise ProjectMemoryError("project memory entry fields do not match the schema")
         try:
-            UUID(entry["id"])
+            UUID(normalized_entry["id"])
         except (TypeError, ValueError) as exc:
             raise ProjectMemoryError("entry id must be a UUID") from exc
-        if entry["category"] not in PROJECT_MEMORY_CATEGORIES:
+        if normalized_entry["category"] not in PROJECT_MEMORY_CATEGORIES:
             raise ProjectMemoryError("entry category is not supported")
         if (
-            not isinstance(entry["content"], str)
-            or not entry["content"].strip()
-            or len(entry["content"]) > self.max_entry_characters
+            not isinstance(normalized_entry["content"], str)
+            or not normalized_entry["content"].strip()
+            or len(normalized_entry["content"]) > self.max_entry_characters
         ):
             raise ProjectMemoryError("entry content is invalid")
-        if _SECRET_PATTERN.search(entry["content"]):
+        if _SECRET_PATTERN.search(normalized_entry["content"]):
             raise ProjectMemoryError("entry content appears to contain a secret")
-        if _DAG_GEOMETRY_PATTERN.search(entry["content"]):
+        if _DAG_GEOMETRY_PATTERN.search(normalized_entry["content"]):
             raise ProjectMemoryError(
                 "project memory must not contain DAG geometry dimensions or feature-tree names"
             )
-        _parse_timestamp(entry["created_at"])
-        normalize_document_ref(self.root, document_ref=entry["document_ref"])
+        _parse_timestamp(normalized_entry["created_at"])
+        normalize_document_ref(self.root, document_ref=normalized_entry["document_ref"])
+        normalized_entry["part_ref"] = normalize_part_ref(normalized_entry["part_ref"])
+        if normalized_entry["status"] not in PROJECT_MEMORY_STATUSES:
+            raise ProjectMemoryError("entry status is not supported")
+        normalized_entry["supersedes"] = self._validate_supersedes(
+            normalized_entry["supersedes"]
+        )
+        return normalized_entry
 
     def _write_atomic(self, path: Path, payload: bytes, *, mode: int) -> None:
         descriptor = -1

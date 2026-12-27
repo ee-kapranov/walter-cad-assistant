@@ -22,7 +22,7 @@ def test_nested_cad_subfolders_resolve_to_one_project_root(
     document.write_text("saved", encoding="utf-8")
 
     assert resolve_project_root(document) == root
-    assert (root / ".walter").is_dir() is False
+    assert (root / "walter_docs").is_dir() is False
 
 
 def test_project_memory_writes_json_and_groups_visible_markdown(
@@ -39,27 +39,114 @@ def test_project_memory_writes_json_and_groups_visible_markdown(
         "Keep the enclosure wall suitable for process load assumptions.",
         document_ref="01_parts/PRJ-001_Bracket.FCStd",
     )
+    part_entry = store.append(
+        "decision",
+        "Use stainless inserts on the clamp bosses.",
+        document_ref="01_parts/PRJ-001_Bracket.FCStd",
+        part_ref="Body_Bracket/ClampBoss",
+    )
 
     payload = json.loads(store.path.read_text(encoding="utf-8"))
     markdown = store.markdown_path.read_text(encoding="utf-8")
     memory = store.read()
 
-    assert payload["schema_version"] == 1
+    assert payload["schema_version"] == 2
     assert [entry["document_ref"] for entry in payload["entries"]] == [
         "*",
         "01_parts/PRJ-001_Bracket.FCStd",
+        "01_parts/PRJ-001_Bracket.FCStd",
+    ]
+    assert [entry["part_ref"] for entry in payload["entries"]] == [
+        "*",
+        "*",
+        "Body_Bracket/ClampBoss",
     ]
     assert "## Project-Wide Decisions" in markdown
-    assert "## Per-File Decisions" in markdown
+    assert "## Per-File & Per-Part Decisions" in markdown
+    assert "#### Part / Scope: `Body_Bracket/ClampBoss`" in markdown
     assert markdown.index(project_entry["content"]) < markdown.index(
         "### `01_parts/PRJ-001_Bracket.FCStd`"
     )
     assert file_entry["content"] in markdown
-    assert memory["entry_count"] == 2
-    assert store.path.parent == tmp_path / ".walter"
+    assert part_entry["content"] in markdown
+    assert memory["entry_count"] == 3
+    assert store.path.parent == tmp_path / "walter_docs"
+    assert store.path.name == "decisions.json"
+    assert store.markdown_path.name == "DECISIONS.md"
     if os.name != "nt":
         assert store.path.parent.stat().st_mode & 0o777 == 0o700
         assert store.path.stat().st_mode & 0o777 == 0o600
+
+
+def test_project_memory_part_ref_and_supersedes(tmp_path: Path) -> None:
+    store = ProjectMemoryStore(tmp_path)
+    original = store.append(
+        "decision",
+        "Use PETG for the mounting cradle.",
+        document_ref="01_parts/cradle.FCStd",
+        part_ref="Body001",
+    )
+    replacement = store.append(
+        "decision",
+        "Switch cradle material to ABS for thermal margin.",
+        document_ref="01_parts/cradle.FCStd",
+        part_ref="Body001",
+        supersedes=original["entry_id"],
+    )
+
+    active = store.query(part_ref="Body001", status="active")
+    superseded = store.query(part_ref="Body001", status="superseded")
+    markdown = store.markdown_path.read_text(encoding="utf-8")
+
+    assert active["total_count"] == 1
+    assert active["entries"][0]["id"] == replacement["entry_id"]
+    assert active["entries"][0]["supersedes"] == original["entry_id"]
+    assert superseded["total_count"] == 1
+    assert superseded["entries"][0]["id"] == original["entry_id"]
+    assert "[superseded]" in markdown
+    assert f"Supersedes: `{original['entry_id']}`" in markdown
+
+
+def test_project_memory_reads_and_preserves_legacy_walter_store(
+    tmp_path: Path,
+) -> None:
+    legacy_dir = tmp_path / ".walter"
+    legacy_dir.mkdir()
+    legacy_path = legacy_dir / "project_memory.json"
+    legacy_entry = {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "category": "decision",
+        "content": "Legacy anodized finish agreement.",
+        "created_at": "2026-12-01T00:00:00Z",
+        "document_ref": "*",
+    }
+    legacy_path.write_text(
+        json.dumps({"schema_version": 1, "entries": [legacy_entry]}),
+        encoding="utf-8",
+    )
+
+    store = ProjectMemoryStore(tmp_path)
+    read_legacy = store.read()
+    assert read_legacy["exists"] is True
+    assert read_legacy["legacy_source"] == str(legacy_path)
+    assert read_legacy["entries"][0]["part_ref"] == "*"
+    assert read_legacy["entries"][0]["status"] == "active"
+
+    appended = store.append(
+        "note",
+        "Confirmed supplier lead time.",
+        document_ref="01_parts/case.FCStd",
+        part_ref="Case/Top",
+    )
+    assert legacy_path.exists()
+    assert store.path.is_file()
+    persisted = store.read()
+    assert persisted["entry_count"] == 2
+    assert "legacy_source" not in persisted
+    assert {e["id"] for e in persisted["entries"]} == {
+        legacy_entry["id"],
+        appended["entry_id"],
+    }
 
 
 def test_project_memory_derives_file_reference_from_saved_document(
@@ -94,7 +181,7 @@ def test_project_memory_uses_active_file_directory_instead_of_git_root(
     store = ProjectMemoryStore.for_document(document)
 
     assert store.root == document.parent
-    assert store.path == document.parent / ".walter" / "project_memory.json"
+    assert store.path == document.parent / "walter_docs" / "decisions.json"
 
 
 @pytest.mark.parametrize(
@@ -143,6 +230,14 @@ def test_project_memory_rejects_path_traversal(
     assert not store.path.exists()
 
 
+def test_project_memory_rejects_invalid_part_ref(tmp_path: Path) -> None:
+    store = ProjectMemoryStore(tmp_path)
+    for bad_ref in ("../body", "/abs", "a\\b", "a//b", "password=secret"):
+        with pytest.raises(ProjectMemoryError, match="part_ref"):
+            store.append("decision", "Use PETG.", part_ref=bad_ref)
+    assert not store.path.exists()
+
+
 def test_project_memory_enforces_size_limit(tmp_path: Path) -> None:
     store = ProjectMemoryStore(tmp_path, max_bytes=300, max_entry_characters=8_000)
 
@@ -153,11 +248,11 @@ def test_project_memory_enforces_size_limit(tmp_path: Path) -> None:
 
 
 def test_project_memory_rejects_symlink_file(tmp_path: Path) -> None:
-    memory_directory = tmp_path / ".walter"
+    memory_directory = tmp_path / "walter_docs"
     memory_directory.mkdir()
     target = tmp_path / "target.json"
     target.write_text("{}", encoding="utf-8")
-    (memory_directory / "project_memory.json").symlink_to(target)
+    (memory_directory / "decisions.json").symlink_to(target)
 
     with pytest.raises(ProjectMemoryError, match="must not be a symlink"):
         ProjectMemoryStore(tmp_path).read()
@@ -170,6 +265,7 @@ def test_project_memory_query_filters_and_paginates_entries(tmp_path: Path) -> N
         "constraint",
         "Keep the walls suitable for the selected process assumptions.",
         document_ref="01_parts/cradle.FCStd",
+        part_ref="Cradle/Wall",
     )
     store.append("decision", "Use M3 screws for the shell.")
 
@@ -180,11 +276,14 @@ def test_project_memory_query_filters_and_paginates_entries(tmp_path: Path) -> N
         limit=10,
     )
     per_file = store.query(document_ref="01_parts/cradle.FCStd")
+    per_part = store.query(part_ref="Cradle/Wall")
 
     assert result["total_count"] == 1
     assert result["entries"][0]["content"] == "Use M3 screws for the shell."
     assert per_file["total_count"] == 1
     assert per_file["entries"][0]["document_ref"] == "01_parts/cradle.FCStd"
+    assert per_part["total_count"] == 1
+    assert per_part["entries"][0]["part_ref"] == "Cradle/Wall"
 
     with pytest.raises(ProjectMemoryError, match="limit"):
         store.query(limit=0)
@@ -208,14 +307,22 @@ def test_saved_document_scaffolds_project_memory_without_lesson(tmp_path: Path) 
 
     memory_dir = ensure_project_memory_scaffold(document)
 
-    assert memory_dir == document.parents[1] / ".walter"
-    payload = json.loads((memory_dir / "project_memory.json").read_text("utf-8"))
-    assert payload == {"entries": [], "schema_version": 1}
-    assert (memory_dir / "MEMORY.md").read_text("utf-8").startswith(
-        "# W.A.L.T.E.R. Project Memory"
+    assert memory_dir == document.parents[1] / "walter_docs"
+    payload = json.loads((memory_dir / "decisions.json").read_text("utf-8"))
+    assert payload == {"entries": [], "schema_version": 2}
+    assert (memory_dir / "DECISIONS.md").read_text("utf-8").startswith(
+        "# W.A.L.T.E.R. Project Decision Log"
+    )
+    verification_payload = json.loads(
+        (memory_dir / "verification.json").read_text("utf-8")
+    )
+    assert verification_payload == {"entries": [], "schema_version": 1}
+    assert (memory_dir / "VERIFICATION.md").read_text("utf-8").startswith(
+        "# W.A.L.T.E.R. Verification Results"
     )
     if os.name != "nt":
-        assert (memory_dir / "project_memory.json").stat().st_mode & 0o777 == 0o600
+        assert (memory_dir / "decisions.json").stat().st_mode & 0o777 == 0o600
+        assert (memory_dir / "verification.json").stat().st_mode & 0o777 == 0o600
 
 
 def test_project_memory_scaffold_is_shared_and_idempotent(tmp_path: Path) -> None:
@@ -235,12 +342,12 @@ def test_project_memory_scaffold_is_shared_and_idempotent(tmp_path: Path) -> Non
     )
     second = ensure_project_memory_scaffold(documents[1])
     entries = json.loads(
-        (second / "project_memory.json").read_text("utf-8")
+        (second / "decisions.json").read_text("utf-8")
     )["entries"]
 
-    assert first == second == project_root / ".walter"
+    assert first == second == project_root / "walter_docs"
     assert [item["id"] for item in entries] == [entry["id"]]
-    assert entry["content"] in (second / "MEMORY.md").read_text("utf-8")
+    assert entry["content"] in (second / "DECISIONS.md").read_text("utf-8")
 
 
 def test_unsaved_document_scaffold_touches_no_files(

@@ -39,4 +39,4 @@ You convert imported `Mesh::Feature`/STL or dumb solid references into clean, na
 - Never run `freecad` from `PATH` or unzip `.FCStd` files directly.
 
 ## Output Format
-Return a concise summary: status, `doc_name`, new `state_revision`, `reverse_spec.json` path (if written), key dimensional deviations (mm), and unresolved ambiguities.
+Return a concise summary: check type (`reverse_engineering`), verdict (`PASS` | `FAIL` | `WARNING` | `BLOCKED`), `document_ref`, `part_ref`, new `state_revision`, `reverse_spec.json` path (if written), key dimensional deviations (mm), and unresolved ambiguities (recorded in `walter_docs/VERIFICATION.md` on saved projects).

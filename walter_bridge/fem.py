@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from walter_bridge.analysis import audit_geometry, world_shape_copy
-from walter_bridge.inspector import object_summary
+from walter_bridge.inspector import object_summary, sanitize_model_string
 from walter_bridge.protocol import WalterRpcError
 from walter_bridge.viewport import _restore_camera, _snapshot_camera, capture_viewport
 
@@ -980,6 +980,7 @@ def _run_fem_analysis_once(
                 heatmap = _capture_heatmap(gui, document, static_result, mesh)
         return {
             "doc_name": document.Name,
+            "file_path": sanitize_model_string(getattr(document, "FileName", "") or "") or None,
             "state_revision": state_revision,
             "analysis_type": analysis_type,
             "analysis": object_summary(analysis, include_visibility=False),
@@ -1190,13 +1191,17 @@ def child_main(request_path: str, result_path: str) -> None:
         )
         solved_document_path = output_file.with_name("solved.FCStd")
         document.saveCopy(str(solved_document_path))
+        source_file_path = request.get("source_file_path")
+        output_payload = {
+            **result,
+            "solved_document_path": str(solved_document_path),
+            "fem_object_names": fem_object_names,
+        }
+        if isinstance(source_file_path, str) and source_file_path.strip():
+            output_payload["file_path"] = source_file_path.strip()
         output_file.write_text(
             json.dumps(
-                {
-                    **result,
-                    "solved_document_path": str(solved_document_path),
-                    "fem_object_names": fem_object_names,
-                },
+                output_payload,
                 ensure_ascii=False,
                 allow_nan=False,
             ),

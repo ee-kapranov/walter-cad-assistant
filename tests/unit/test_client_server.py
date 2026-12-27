@@ -22,15 +22,20 @@ from walter_mcp.server import activate_document as activate_document_tool
 from walter_mcp.server import append_project_memory as append_project_memory_tool
 from walter_mcp.server import attach_reference_image as attach_reference_image_tool
 from walter_mcp.server import audit_dfm as audit_dfm_tool
+from walter_mcp.server import audit_geometry as audit_geometry_tool
 from walter_mcp.server import capture_viewport as capture_viewport_tool
 from walter_mcp.server import create_document as create_document_tool
 from walter_mcp.server import create_techdraw_page as create_techdraw_page_tool
 from walter_mcp.server import export_manufacturing as export_manufacturing_tool
 from walter_mcp.server import export_semantic_snapshot as export_semantic_snapshot_tool
+from walter_mcp.server import get_background_job_status as get_background_job_status_tool
 from walter_mcp.server import get_project_memory as get_project_memory_tool
+from walter_mcp.server import get_verification_results as get_verification_results_tool
 from walter_mcp.server import open_document as open_document_tool
 from walter_mcp.server import query_document as query_document_tool
+from walter_mcp.server import query_verification_results as query_verification_results_tool
 from walter_mcp.server import record_engineering_lesson as record_lesson_tool
+from walter_mcp.server import record_verification_result as record_verification_result_tool
 from walter_mcp.server import run_fem_analysis as run_fem_analysis_tool
 from walter_mcp.server import save_document_as as save_document_as_tool
 from walter_mcp.server import (
@@ -586,6 +591,9 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "get_project_memory",
         "query_project_memory",
         "append_project_memory",
+        "get_verification_results",
+        "query_verification_results",
+        "record_verification_result",
         "get_workbench_capabilities",
         "get_fem_capabilities",
         "inspect_document",
@@ -677,6 +685,10 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert tools["query_sub_elements"].input_schema["properties"]["limit"]["maximum"] == 500
     assert tools["get_mcp_result"].annotations.read_only_hint is True
     assert tools["query_project_memory"].annotations.read_only_hint is True
+    assert tools["get_verification_results"].annotations.read_only_hint is True
+    assert tools["query_verification_results"].annotations.read_only_hint is True
+    assert tools["record_verification_result"].annotations.read_only_hint is False
+    assert tools["record_verification_result"].annotations.open_world_hint is True
     assert tools["attach_reference_image"].annotations.read_only_hint is False
     assert tools["attach_reference_image"].annotations.destructive_hint is False
     assert tools["capture_viewport"].annotations.read_only_hint is False
@@ -1066,7 +1078,7 @@ def test_project_memory_requires_active_path_confirmation(
     assert staged["requires_engineer_confirmation"] is True
     assert staged["active_document_path"] == str(document)
     assert staged["project_memory_path"] == str(
-        document.parent / ".walter" / "project_memory.json"
+        document.parent / "walter_docs" / "decisions.json"
     )
     assert not Path(staged["project_memory_path"]).exists()
 
@@ -1078,7 +1090,215 @@ def test_project_memory_requires_active_path_confirmation(
 
     assert appended["status"] == "appended"
     assert appended["document_ref"] == "Bracket.FCStd"
+    assert appended["part_ref"] == "*"
     assert Path(appended["path"]).is_file()
+
+
+def test_project_memory_supports_part_ref_and_supersedes_confirmation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = tmp_path / "cad" / "01_parts" / "Bracket.FCStd"
+    document.parent.mkdir(parents=True)
+    document.write_bytes(b"saved")
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda method: {"file_path": str(document)}
+        if method == "inspect_document"
+        else {},
+    )
+
+    first_staged = append_project_memory_tool(
+        category="decision",
+        content="Use PETG for the clamp.",
+        part_ref="Body_Clamp",
+    )
+    first = append_project_memory_tool(
+        category="decision",
+        content="Use PETG for the clamp.",
+        part_ref="Body_Clamp",
+        confirmation_token=first_staged["confirmation_token"],
+    )
+    second_staged = append_project_memory_tool(
+        category="decision",
+        content="Switch clamp material to ABS for thermal stability.",
+        part_ref="Body_Clamp",
+        supersedes=first["entry_id"],
+    )
+    assert second_staged["part_ref"] == "Body_Clamp"
+    assert second_staged["supersedes"] == first["entry_id"]
+    second = append_project_memory_tool(
+        category="decision",
+        content="Switch clamp material to ABS for thermal stability.",
+        part_ref="Body_Clamp",
+        supersedes=first["entry_id"],
+        confirmation_token=second_staged["confirmation_token"],
+    )
+    assert second["supersedes"] == first["entry_id"]
+    assert second["part_ref"] == "Body_Clamp"
+
+
+def test_verification_tools_and_auto_recording(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = tmp_path / "project" / "01_parts" / "Bracket.FCStd"
+    document.parent.mkdir(parents=True)
+    document.write_bytes(b"saved")
+
+    def fake_call(
+        method: str,
+        params: dict[str, Any] | None = None,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        del params, timeout
+        if method == "inspect_document":
+            return {"file_path": str(document)}
+        if method == "audit_geometry":
+            return {
+                "doc_name": "Bracket",
+                "file_path": str(document),
+                "state_revision": 2,
+                "valid_geometry": True,
+                "interference": False,
+                "objects": [{"Name": "Body_Bracket", "valid_geometry": True}],
+                "pairs": [],
+                "warnings": [],
+            }
+        if method == "audit_dfm":
+            return {
+                "doc_name": "Bracket",
+                "file_path": str(document),
+                "state_revision": 3,
+                "process": "fdm",
+                "valid": False,
+                "geometry": {"valid_geometry": True, "interference": False},
+                "violations": [
+                    {
+                        "code": "MIN_WALL",
+                        "severity": "major",
+                        "object_name": "Body_Bracket",
+                        "sub_element": "Face1",
+                        "message": "Thin wall",
+                        "measured": 0.5,
+                        "limit": 0.8,
+                    }
+                ],
+                "scope_limitations": [],
+            }
+        if method == "run_fem_analysis":
+            return {
+                "doc_name": "Bracket",
+                "file_path": str(document),
+                "state_revision": 4,
+                "analysis_type": "static",
+                "solved": True,
+                "sources": [{"Name": "Body_Bracket"}],
+                "results": {
+                    "max_von_mises_mpa": 110.2,
+                    "max_displacement_mm": 0.04,
+                    "safety_factor": 2.3,
+                },
+                "heatmap": {"data_base64": base64.b64encode(b"png").decode("ascii")},
+            }
+        if method == "get_background_job_status":
+            return {
+                "job_id": "fem-job-9",
+                "status": "completed",
+                "result": {
+                    "doc_name": "Bracket",
+                    "file_path": str(document),
+                    "state_revision": 5,
+                    "analysis_type": "static",
+                    "solved": True,
+                    "sources": [{"Name": "Body_Bracket"}],
+                    "results": {"max_von_mises_mpa": 98.0, "safety_factor": 2.6},
+                },
+            }
+        if method == "export_manufacturing":
+            return {
+                "doc_name": "Bracket",
+                "file_path": str(document),
+                "state_revision": 6,
+                "format": "step",
+                "output_path": str(tmp_path / "Bracket.step"),
+                "byte_size": 1024,
+                "sha256": "abc123",
+                "verified": True,
+                "verification": {"passed": True, "max_bbox_delta_mm": 0.001},
+            }
+        raise AssertionError(f"Unexpected method: {method}")
+
+    monkeypatch.setattr("walter_mcp.server.client.call", fake_call)
+
+    geom = audit_geometry_tool(object_names=["Body_Bracket"])
+    dfm = audit_dfm_tool(object_names=["Body_Bracket"], process="fdm")
+    fem = run_fem_analysis_tool(
+        object_name="Body_Bracket",
+        fixed_sub_elements=["Face1"],
+        expected_revision=3,
+    )
+    job_first = get_background_job_status_tool(job_id="fem-job-9")
+    job_second = get_background_job_status_tool(job_id="fem-job-9")
+    exported = export_manufacturing_tool(
+        format="step",
+        object_names=["Body_Bracket"],
+        output_path=str(tmp_path / "Bracket.step"),
+    )
+    manual = record_verification_result_tool(
+        check_type="visual_qa",
+        status="pass",
+        summary="Isometric and ortho views match specification.",
+        part_ref="Body_Bracket",
+        state_revision=6,
+        source="agent:walter-qa",
+    )
+
+    assert "verification_record_id" in geom
+    assert "verification_record_id" in dfm
+    assert "verification_record_id" in fem[0]
+    assert (
+        job_first["result"]["verification_record_id"]
+        == job_second["result"]["verification_record_id"]
+    )
+    assert "verification_record_id" in exported
+    assert manual["record_status"] == "recorded"
+
+    all_results = get_verification_results_tool()
+    assert all_results["entry_count"] == 6
+    assert all_results["path"] == str(
+        tmp_path / "project" / "walter_docs" / "verification.json"
+    )
+    assert Path(all_results["markdown_path"]).is_file()
+    failed_dfm = query_verification_results_tool(
+        check_types=["dfm"],
+        statuses=["fail"],
+        part_ref="Body_Bracket",
+    )
+    assert failed_dfm["total_count"] == 1
+    assert failed_dfm["entries"][0]["state_revision"] == 3
+
+
+def test_auto_record_skips_when_file_path_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda _method, _params: {
+            "doc_name": "Unsaved",
+            "state_revision": 0,
+            "valid_geometry": True,
+            "interference": False,
+            "objects": [],
+            "pairs": [],
+            "warnings": [],
+        },
+    )
+    result = audit_geometry_tool(object_names=["Body"])
+    assert "verification_record_id" not in result
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_project_memory_reads_from_active_document_not_mcp_directory(
@@ -1098,7 +1318,7 @@ def test_project_memory_reads_from_active_document_not_mcp_directory(
     memory = get_project_memory_tool()
 
     assert memory["path"] == str(
-        document.parent / ".walter" / "project_memory.json"
+        document.parent / "walter_docs" / "decisions.json"
     )
 
 
@@ -1131,8 +1351,8 @@ def test_project_memory_rejects_confirmation_after_active_document_changes(
             content="Run manufacturing review after the native model is stable.",
             confirmation_token=staged["confirmation_token"],
         )
-    assert not (first.parent / ".walter" / "project_memory.json").exists()
-    assert not (second.parent / ".walter" / "project_memory.json").exists()
+    assert not (first.parent / "walter_docs" / "decisions.json").exists()
+    assert not (second.parent / "walter_docs" / "decisions.json").exists()
 
 
 def test_mcp_viewport_preserves_image_metadata(monkeypatch: pytest.MonkeyPatch) -> None:

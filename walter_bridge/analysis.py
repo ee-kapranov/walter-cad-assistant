@@ -6,7 +6,11 @@ import math
 from itertools import combinations
 from typing import Any
 
-from walter_bridge.inspector import object_summary, tree_hygiene_warnings
+from walter_bridge.inspector import (
+    object_summary,
+    sanitize_model_string,
+    tree_hygiene_warnings,
+)
 from walter_bridge.protocol import WalterRpcError
 
 DEFAULT_INTERFERENCE_THRESHOLD = 0.05
@@ -338,6 +342,7 @@ def audit_geometry(
     ]
     return {
         "doc_name": document.Name,
+        "file_path": sanitize_model_string(getattr(document, "FileName", "") or "") or None,
         "state_revision": state_revision,
         "interference_threshold": threshold,
         "objects": object_results,
