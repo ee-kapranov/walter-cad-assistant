@@ -40,7 +40,7 @@ FORBIDDEN_LAUNCH_ENVIRONMENT = {
     "PYTHONHOME",
     "PYTHONPATH",
 }
-AI_CLI_CANDIDATES = ("copilot", "agy", "claude", "gemini", "codex")
+AI_CLI_CANDIDATES = ("agy", "copilot", "claude", "gemini", "codex")
 AI_ACTIVITY_LABELS = {
     "create_box": "Create box",
     "resize_box": "Resize box",

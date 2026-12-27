@@ -335,7 +335,7 @@ def test_available_ai_clis_lists_installed_supported_commands(
         if name in {"copilot", "agy"}
         else None,
     )
-    assert available_ai_clis() == ["copilot", "agy"]
+    assert available_ai_clis() == ["agy", "copilot"]
 
 
 @pytest.mark.parametrize("cli", ["copilot", "agy"])

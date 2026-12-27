@@ -67,6 +67,7 @@ Use only the local project and explicitly requested external resources.
 """
 
 CHAT_BACKEND_ALIASES = {
+    "agy": "agy_cli",
     "copilot": "copilot_cli",
     "claude": "claude_cli",
     "gemini": "gemini_cli",
@@ -225,6 +226,21 @@ def build_copilot_chat_command(
     command += list(spec.extra_args)
     for server_name in sorted({"walter", *disabled_mcp_servers}):
         command += ["--disable-mcp-server", server_name]
+    command += ["-i", prompt]
+    return command
+
+
+def build_agy_chat_command(
+    spec: BackendSpec,
+    project_root: Path,
+    *,
+    prompt: str = WALTER_SYSTEM_PROMPT,
+) -> list[str]:
+    command = _command(spec, "agy")
+    command += ["--add-dir", str(project_root)]
+    if spec.model:
+        command += ["--model", spec.model]
+    command += list(spec.extra_args)
     command += ["-i", prompt]
     return command
 
@@ -431,10 +447,29 @@ def _run_external_chat(
     if spec.backend == "gemini_cli":
         raise BackendError(
             "Gemini interactive flags were not verified on this host",
-            details={"hint": "Configure `--backend copilot_cli` or `claude_cli`."},
+            details={"hint": "Configure `--backend agy_cli`, `copilot_cli`, or `claude_cli`."},
         )
-    if spec.backend not in {"copilot_cli", "claude_cli"}:
+    if spec.backend not in {"agy_cli", "copilot_cli", "claude_cli"}:
         raise BackendError(f"{spec.backend} is not an interactive terminal backend")
+    prompt = EXTERNAL_CHAT_SYSTEM_PROMPT + (
+        "\nDebug mode is active; structured diagnostics may be shown to the engineer."
+        if debug
+        else ""
+    )
+    if spec.backend == "agy_cli":
+        environment = sanitize_launch_environment(os.environ)
+        real_token_path = bridge_token_path()
+        if "WALTER_BRIDGE_TOKEN_FILE" not in environment and real_token_path.is_file():
+            environment["WALTER_BRIDGE_TOKEN_FILE"] = str(real_token_path)
+        write_banner(sys.stdout)
+        command = build_agy_chat_command(spec, project_root, prompt=prompt)
+        completed = subprocess.run(
+            command,
+            cwd=project_root,
+            env=environment,
+            check=False,
+        )
+        return completed.returncode
     isolated_home = _private_directory()
     try:
         environment = isolated_chat_environment(isolated_home)
@@ -442,11 +477,6 @@ def _run_external_chat(
         empty_mcp.write_text('{"mcpServers":{}}\n', encoding="utf-8")
         if os.name != "nt":
             empty_mcp.chmod(0o600)
-        prompt = EXTERNAL_CHAT_SYSTEM_PROMPT + (
-            "\nDebug mode is active; structured diagnostics may be shown to the engineer."
-            if debug
-            else ""
-        )
         write_banner(sys.stdout)
         if spec.backend == "copilot_cli":
             command = build_copilot_chat_command(

@@ -498,6 +498,42 @@ class CopilotBackend(WorkerBackend):
         )
 
 
+class AgyBackend(WorkerBackend):
+    def execute(
+        self,
+        packet: TaskPacket,
+        *,
+        role_prompt: str,
+        spec: BackendSpec,
+        mcp_config: Path | None,
+        cwd: Path,
+    ) -> WorkerVerdict:
+        del mcp_config
+        command = _command_command(spec, "agy")
+        command += [
+            "-p",
+            _serialized_prompt(role_prompt, packet),
+            "--output-format",
+            "json",
+            "--json-schema",
+            json.dumps(verdict_json_schema(), separators=(",", ":")),
+            "--disable-slash-commands",
+            "--dangerously-skip-permissions",
+        ]
+        if spec.model is not None:
+            command += ["--model", spec.model]
+        command += list(spec.extra_args)
+        return _extract_verdict(
+            _run_command(
+                command,
+                cwd=cwd,
+                timeout=spec.timeout_seconds,
+                backend="agy_cli",
+            ),
+            packet,
+        )
+
+
 def _extract_copilot_verdict(raw: str, packet: TaskPacket) -> WorkerVerdict:
     content: str | None = None
     for line in reversed(raw.splitlines()):
@@ -1110,7 +1146,7 @@ def create_backend(name: str) -> WorkerBackend:
         "claude_cli": ClaudeBackend,
         "gemini_cli": GeminiBackend,
         "codex_cli": CodexBackend,
-        "agy_cli": ConfiguredCliBackend("agy_cli"),
+        "agy_cli": AgyBackend,
         "copilot_cli": CopilotBackend,
         "lmstudio_api": LMStudioBackend,
     }

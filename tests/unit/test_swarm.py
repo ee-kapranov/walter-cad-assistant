@@ -2706,3 +2706,117 @@ def test_extract_verdict_tolerates_fenced_and_prose_wrapped_json() -> None:
 
     with pytest.raises(BackendError, match="invalid verdict"):
         _extract_verdict("no json here", packet)
+
+
+def test_agy_backend_uses_verified_print_json_schema_flags_and_extracts_structured_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from walter_swarm.backends import AgyBackend, create_backend
+
+    assert isinstance(create_backend("agy_cli"), AgyBackend)
+    monkeypatch.setattr("walter_swarm.backends.shutil.which", lambda name: f"/bin/{name}")
+    packet = _packet("qa")
+    captured: dict[str, Any] = {}
+
+    def fake_run_command(command: list[str], **kwargs: Any) -> str:
+        captured["command"] = command
+        captured["backend"] = kwargs.get("backend")
+        return json.dumps(
+            {
+                "status": "SUCCESS",
+                "structured_output": {
+                    "role": "qa",
+                    "process_profile": None,
+                    "status": "PASS",
+                    "state_header": "revision:7",
+                    "findings": ["verified"],
+                    "new_constraints": [],
+                },
+            }
+        )
+
+    monkeypatch.setattr("walter_swarm.backends._run_command", fake_run_command)
+    verdict = AgyBackend().execute(
+        packet,
+        role_prompt="Role Card: qa",
+        spec=BackendSpec(backend="agy_cli", model="gemini-pro", extra_args=("--effort", "low")),
+        mcp_config=None,
+        cwd=tmp_path,
+    )
+
+    assert verdict.status == "PASS"
+    assert verdict.role == "qa"
+    assert captured["backend"] == "agy_cli"
+    command = captured["command"]
+    assert command[0] == "agy"
+    assert "-p" in command
+    assert command[command.index("--output-format") + 1] == "json"
+    assert "--json-schema" in command
+    assert "--disable-slash-commands" in command
+    assert "--dangerously-skip-permissions" in command
+    assert command[command.index("--model") + 1] == "gemini-pro"
+    assert "--effort" in command
+
+
+def test_agy_chat_builder_and_launcher_use_verified_interactive_flags(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from walter_swarm.chat import _chat_spec, build_agy_chat_command
+
+    monkeypatch.setattr("walter_swarm.chat.shutil.which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(
+        "walter_swarm.chat.SwarmConfig.load",
+        lambda: SwarmConfig(default=BackendSpec(backend="mock"), roles={}),
+    )
+    assert _chat_spec("agy").backend == "agy_cli"
+
+    command = build_agy_chat_command(
+        BackendSpec(backend="agy_cli", model="gemini-pro", extra_args=("--sandbox",)),
+        tmp_path,
+        prompt="W.A.L.T.E.R. instructions",
+    )
+    assert command == [
+        "agy",
+        "--add-dir",
+        str(tmp_path),
+        "--model",
+        "gemini-pro",
+        "--sandbox",
+        "-i",
+        "W.A.L.T.E.R. instructions",
+    ]
+
+    captured: dict[str, Any] = {}
+    real_token = tmp_path / "bridge.token"
+    real_token.write_text("t" * 44 + "\n", encoding="utf-8")
+    monkeypatch.setattr("walter_swarm.chat.bridge_token_path", lambda: real_token)
+    monkeypatch.delenv("WALTER_BRIDGE_TOKEN_FILE", raising=False)
+
+    def fake_run(
+        run_cmd: list[str],
+        *,
+        cwd: Path,
+        env: dict[str, str],
+        check: bool,
+    ) -> subprocess.CompletedProcess[list[str]]:
+        captured.update({"command": run_cmd, "cwd": cwd, "env": env, "check": check})
+        return subprocess.CompletedProcess(run_cmd, 0)
+
+    monkeypatch.setattr("walter_swarm.chat.subprocess.run", fake_run)
+    real_home = os.environ.get("HOME")
+    assert (
+        _run_external_chat(
+            BackendSpec(backend="agy_cli", command=("agy",)),
+            tmp_path,
+            debug=False,
+        )
+        == 0
+    )
+    assert captured["cwd"] == tmp_path
+    assert captured["check"] is False
+    assert captured["env"]["HOME"] == real_home
+    assert captured["env"]["WALTER_BRIDGE_TOKEN_FILE"] == str(real_token)
+    assert captured["command"][:3] == ["agy", "--add-dir", str(tmp_path)]
+    assert "-i" in captured["command"]
