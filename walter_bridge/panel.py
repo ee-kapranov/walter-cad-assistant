@@ -450,6 +450,8 @@ if getattr(App, "GuiUp", False):
                     terminal_command=preferences["terminal_command"],
                     ai_cli_command=preferences["ai_cli_command"],
                     working_directory=working_directory,
+                    show_banner=True,
+                    banner_port=port,
                 )
                 environment = QtCore.QProcessEnvironment()
                 for name, value in sanitize_launch_environment(os.environ).items():
@@ -552,6 +554,8 @@ if getattr(App, "GuiUp", False):
                     terminal_command=preferences["terminal_command"],
                     ai_cli_command=command,
                     working_directory=working_directory,
+                    show_banner=True,
+                    banner_port=port,
                 )
                 environment = QtCore.QProcessEnvironment()
                 for name, value in sanitize_launch_environment(os.environ).items():

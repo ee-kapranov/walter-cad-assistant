@@ -3,6 +3,8 @@ from __future__ import annotations
 import struct
 from pathlib import Path
 
+import pytest
+
 from walter_bridge.exporter import _export_glb
 from walter_bridge.robotics import export_robotics_model
 from walter_tools.tools.export.blender_render import run as render_blender

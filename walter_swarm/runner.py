@@ -19,7 +19,7 @@ from walter_bridge.runtime import sanitize_launch_environment
 from .backends import WorkerBackend, create_backend
 from .config import BackendSpec, SwarmConfig
 from .contracts import TaskPacket, WorkerVerdict
-from .errors import ContractError, StateConflictError
+from .errors import BackendError, ContractError, StateConflictError
 from .lock import WorkerLease
 from .permissions import restrict_private
 from .roles import get_role, role_card
@@ -138,7 +138,7 @@ class SwarmRunner:
             config["mcp"] = {
                 "allowed": ["walter"] if role.access_mode != "none" else []
             }
-        elif role.access_mode == "none":
+        elif role.access_mode == "none" and backend_name != "copilot_cli":
             return directory, None
         else:
             config_path = directory / "mcp.json"
@@ -232,7 +232,15 @@ class SwarmRunner:
                     verdict,
                     stage=checkpoint_stage,
                 )
+                if "last_error" in checkpoint:
+                    checkpoint.pop("last_error")
+                    self.store.save(checkpoint)
                 return {"verdict": verdict.to_dict(), "state": checkpoint}
+            except BackendError as exc:
+                state = self.store.load()
+                state["last_error"] = exc.as_dict()
+                self.store.save(state)
+                raise
             finally:
                 if temporary_directory is not None:
                     shutil.rmtree(temporary_directory)

@@ -46,6 +46,7 @@ _STATE_OPTIONAL = {
     "target_documents",
     "project_documents",
     "goal",
+    "last_error",
 }
 
 MAX_PROJECT_SCAN_DEPTH = 8
@@ -528,6 +529,12 @@ class AtomicStateStore:
             not isinstance(value["goal"], str) or not value["goal"].strip()
         ):
             raise StateConflictError("Swarm goal must be a non-empty string")
+        if "last_error" in value and (
+            not isinstance(value["last_error"], dict)
+            or not isinstance(value["last_error"].get("code"), str)
+            or not isinstance(value["last_error"].get("message"), str)
+        ):
+            raise StateConflictError("Swarm last_error must be a structured error")
         if not isinstance(value["updated_at"], (int, float)) or isinstance(
             value["updated_at"], bool
         ):

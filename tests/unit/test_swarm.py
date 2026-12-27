@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shlex
 import socket
 import stat
 import subprocess
@@ -26,10 +27,12 @@ from walter_mcp.client import WalterClient, WalterClientError
 from walter_mcp.launcher import main as walter_main
 from walter_mcp.toolsets import TOOLSETS
 from walter_swarm.backends import (
+    CopilotBackend,
     GeminiBackend,
     LMStudioBackend,
     MockBackend,
     WorkerBackend,
+    _copilot_cli_command,
     _run_command,
 )
 from walter_swarm.chat import (
@@ -50,6 +53,7 @@ from walter_swarm.contracts import TaskPacket, WorkerVerdict
 from walter_swarm.errors import (
     BackendError,
     CircuitBreakerError,
+    ConfigError,
     LeaseError,
     StateConflictError,
 )
@@ -941,6 +945,85 @@ def test_worker_command_closes_stdin_and_times_out_without_hanging(
         )
 
 
+def test_worker_command_failure_has_bounded_sanitized_diagnostics(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret = "copilot-secret-value"
+    monkeypatch.setenv("WORKER_TOKEN", secret)
+
+    with pytest.raises(BackendError) as exc_info:
+        _run_command(
+            [
+                sys.executable,
+                "-c",
+                f"import sys; sys.stderr.write('bad: {secret}\\\\n' + 'x' * 5000); sys.exit(7)",
+            ],
+            cwd=tmp_path,
+            timeout=1,
+            backend="copilot_cli",
+        )
+
+    details = exc_info.value.details
+    assert details["backend"] == "copilot_cli"
+    assert details["returncode"] == 7
+    assert details["stderr_tail"].endswith("x" * 100)
+    assert len(details["stderr_tail"]) <= 4_000
+    assert secret not in json.dumps(details)
+    assert shlex.split(details["command"])[0] == sys.executable
+
+
+class FailingBackend(WorkerBackend):
+    def execute(
+        self,
+        packet: TaskPacket,
+        *,
+        role_prompt: str,
+        spec: BackendSpec,
+        mcp_config: Path | None,
+        cwd: Path,
+    ) -> WorkerVerdict:
+        del packet, role_prompt, spec, mcp_config, cwd
+        raise BackendError(
+            "Worker backend exited unsuccessfully",
+            details={
+                "backend": "copilot_cli",
+                "returncode": 9,
+                "stderr_tail": "fatal: authorization failed",
+                "command": "copilot -p <redacted>",
+            },
+        )
+
+
+def test_swarm_backend_failure_reaches_cli_and_persisted_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    document = tmp_path / "part.FCStd"
+    document.write_bytes(b"fixture")
+    runner = SwarmRunner(
+        document,
+        config=SwarmConfig(
+            default=BackendSpec("copilot_cli", command=("copilot",)),
+            roles={},
+        ),
+        backend_factory=lambda _name: FailingBackend(),
+    )
+    runner.init(_packet())
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("walter_swarm.cli._runner", lambda _context: runner)
+
+    assert swarm_cli_main(["step"]) == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["error"] == runner.store.load()["last_error"]
+    assert payload["error"]["code"] == "SWARM_BACKEND_FAILED"
+    assert payload["error"]["details"]["returncode"] == 9
+    assert payload["error"]["details"]["stderr_tail"] == (
+        "fatal: authorization failed"
+    )
+
+
 def test_swarm_steer_updates_pending_ledger_and_atomically_rewinds(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1334,6 +1417,122 @@ def test_gemini_cli_builds_headless_isolated_command(
     assert kwargs.get("prompt") is None
     assert kwargs["env_overrides"]["GEMINI_CLI_HOME"] == str(tmp_path)
     assert verdict.role == item.role
+
+
+@pytest.mark.parametrize("model", [None, ""])
+def test_copilot_cli_builder_omits_empty_model(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    model: str | None,
+) -> None:
+    monkeypatch.setattr("walter_swarm.backends.shutil.which", lambda name: f"/bin/{name}")
+    config = tmp_path / "mcp.json"
+    config.write_text('{"mcpServers":{}}\n', encoding="utf-8")
+
+    command = _copilot_cli_command(
+        BackendSpec(backend="copilot_cli", model=model, command=("copilot",)),
+        prompt="Reply with the verdict",
+        mcp_config=config,
+        cwd=tmp_path,
+    )
+
+    assert "--model" not in command
+
+
+def test_copilot_cli_uses_verified_noninteractive_flags_and_mcp_config(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("walter_swarm.backends.shutil.which", lambda name: f"/bin/{name}")
+    config = tmp_path / "mcp.json"
+    config.write_text(
+        '{"mcpServers":{"walter":{"command":"walter","args":'
+        '["mcp","--role","qa"]}}}\n',
+        encoding="utf-8",
+    )
+
+    command = _copilot_cli_command(
+        BackendSpec(
+            backend="copilot_cli",
+            model="gpt-test",
+            command=("copilot-custom", "--base"),
+            extra_args=("--no-mouse",),
+        ),
+        prompt="Reply with the verdict",
+        mcp_config=config,
+        cwd=tmp_path,
+    )
+
+    assert command[:2] == ["copilot-custom", "--base"]
+    assert command[command.index("-C") : command.index("-C") + 2] == [
+        "-C",
+        str(tmp_path),
+    ]
+    assert command[command.index("-p") + 1] == "Reply with the verdict"
+    assert command[command.index("--output-format") + 1] == "json"
+    assert "--silent" in command
+    assert "--disable-builtin-mcps" in command
+    assert "--disable-client-telemetry" in command
+    assert command[command.index("--additional-mcp-config") + 1] == f"@{config}"
+    assert command[command.index("--allow-tool") : command.index("--allow-tool") + 2] == [
+        "--allow-tool",
+        "walter",
+    ]
+    assert command[command.index("--model") : command.index("--model") + 2] == [
+        "--model",
+        "gpt-test",
+    ]
+    assert "--no-mouse" in command
+
+
+def test_copilot_backend_extracts_jsonl_verdict_and_isolates_home(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    packet = _packet()
+    verdict = WorkerVerdict(
+        packet.role,
+        packet.process_profile,
+        "PASS",
+        "checked",
+        ("copilot result",),
+        (),
+    )
+    captured: dict[str, Any] = {}
+
+    def fake_run(command: list[str], **kwargs: Any) -> str:
+        captured["command"] = command
+        captured["kwargs"] = kwargs
+        return "\n".join(
+            [
+                '{"type":"session.start","data":{}}',
+                json.dumps(
+                    {
+                        "type": "assistant.message",
+                        "data": {"content": json.dumps(verdict.to_dict())},
+                    }
+                ),
+                '{"type":"result","exitCode":0}',
+            ]
+        )
+
+    monkeypatch.setattr("walter_swarm.backends.shutil.which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr("walter_swarm.backends._run_command", fake_run)
+    config = tmp_path / "mcp.json"
+    config.write_text('{"mcpServers":{}}\n', encoding="utf-8")
+
+    result = CopilotBackend().execute(
+        packet,
+        role_prompt="ROLE",
+        spec=BackendSpec(backend="copilot_cli", command=("copilot",)),
+        mcp_config=config,
+        cwd=tmp_path,
+    )
+
+    assert result.to_dict() == verdict.to_dict()
+    assert captured["kwargs"]["backend"] == "copilot_cli"
+    assert captured["kwargs"]["env_overrides"]["COPILOT_HOME"] == str(tmp_path)
+    assert captured["kwargs"].get("prompt") is None
 
 
 def test_runner_writes_private_gemini_settings_with_zero_mcp_servers(
@@ -1782,6 +1981,36 @@ def test_swarm_config_max_tool_turns_is_backwards_compatible(
     loaded = SwarmConfig.load()
 
     assert loaded.default.max_tool_turns == 16
+
+
+def test_swarm_config_normalizes_empty_model_and_rejects_null_strings(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "swarm_config.json"
+    path.write_text(
+        json.dumps(
+            {
+                "default": {
+                    "backend": "copilot_cli",
+                    "model": "   ",
+                    "timeout_seconds": 20,
+                    "command": ["copilot"],
+                    "endpoint": "http://127.0.0.1:1234/v1",
+                    "extra_args": [],
+                },
+                "roles": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    path.chmod(0o600)
+    monkeypatch.setattr("walter_swarm.config.trusted_config_path", lambda: path)
+
+    assert SwarmConfig.load().default.model is None
+
+    with pytest.raises(ConfigError, match="null-like"):
+        BackendSpec(backend="copilot_cli", model="None")
 
 
 @pytest.mark.parametrize(

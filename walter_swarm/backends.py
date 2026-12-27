@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
 import shutil
 import signal
 import socket
@@ -28,6 +30,16 @@ from .roles import get_role
 
 MAX_TOOL_OUTPUT_CHARS = 24_000
 LMSTUDIO_CONNECT_TIMEOUT_SECONDS = 15.0
+MAX_BACKEND_DIAGNOSTIC_CHARS = 4_000
+_SENSITIVE_NAME = re.compile(
+    r"(?:api[_-]?key|authorization|credential|password|secret|token)",
+    flags=re.IGNORECASE,
+)
+_SENSITIVE_ASSIGNMENT = re.compile(
+    r"(?i)\b(api[_-]?key|authorization|credential|password|secret|token)"
+    r"(\s*[:=]\s*)([^\s,;]+)"
+)
+_BEARER_SECRET = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
 
 
 def _role_verdict(packet: TaskPacket, status: str = "PASS") -> WorkerVerdict:
@@ -70,6 +82,7 @@ def _run_command(
     timeout: float,
     prompt: str | None = None,
     env_overrides: dict[str, str] | None = None,
+    backend: str = "",
 ) -> str:
     environment = sanitize_launch_environment(os.environ)
     if env_overrides:
@@ -86,24 +99,72 @@ def _run_command(
             start_new_session=os.name != "nt",
         )
     except OSError as exc:
-        raise BackendError("Worker backend could not be started") from exc
+        raise BackendError(
+            "Worker backend could not be started",
+            details={
+                "backend": backend or command[0],
+                "command": _sanitized_command(command, environment),
+            },
+        ) from exc
     try:
         stdout, stderr = process.communicate(input=prompt, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         _terminate_process_tree(process)
         raise BackendError(
             "Worker backend timed out",
-            details={"seconds": timeout},
+            details={
+                "backend": backend or command[0],
+                "seconds": timeout,
+                "command": _sanitized_command(command, environment),
+            },
         ) from exc
     except BaseException:
         _terminate_process_tree(process)
         raise
     if process.returncode != 0:
+        stderr_tail = _sanitized_tail(stderr, environment).strip()
+        details: dict[str, Any] = {
+            "backend": backend or command[0],
+            "returncode": process.returncode,
+            "stderr_tail": stderr_tail,
+            "command": _sanitized_command(command, environment),
+        }
+        if not stderr_tail:
+            details["stdout_tail"] = _sanitized_tail(stdout, environment)
         raise BackendError(
             "Worker backend exited unsuccessfully",
-            details={"returncode": process.returncode, "stderr": stderr[-4000:]},
+            details=details,
         )
     return stdout
+
+
+def _sanitize_diagnostic_text(
+    value: str,
+    environment: Mapping[str, str],
+) -> str:
+    sanitized = value
+    for name, secret in environment.items():
+        if _SENSITIVE_NAME.search(name) and secret:
+            sanitized = sanitized.replace(secret, "<redacted>")
+    sanitized = _SENSITIVE_ASSIGNMENT.sub(r"\1\2<redacted>", sanitized)
+    return _BEARER_SECRET.sub("Bearer <redacted>", sanitized)
+
+
+def _sanitized_tail(value: str, environment: Mapping[str, str]) -> str:
+    return _sanitize_diagnostic_text(value, environment)[
+        -MAX_BACKEND_DIAGNOSTIC_CHARS:
+    ]
+
+
+def _sanitized_command(command: list[str], environment: Mapping[str, str]) -> str:
+    rendered = shlex.join(command)
+    sanitized = _sanitize_diagnostic_text(rendered, environment)
+    if len(sanitized) <= MAX_BACKEND_DIAGNOSTIC_CHARS:
+        return sanitized
+    marker = "...[TRUNCATED_COMMAND]..."
+    head_chars = MAX_BACKEND_DIAGNOSTIC_CHARS // 2
+    tail_chars = MAX_BACKEND_DIAGNOSTIC_CHARS - len(marker) - head_chars
+    return sanitized[:head_chars] + marker + sanitized[-tail_chars:]
 
 
 def _terminate_process_tree(process: subprocess.Popen[str]) -> None:
@@ -238,6 +299,7 @@ class ClaudeBackend(WorkerBackend):
                 cwd=cwd,
                 timeout=spec.timeout_seconds,
                 prompt=prompt,
+                backend="claude_cli",
             ),
             packet,
         )
@@ -275,6 +337,7 @@ class GeminiBackend(WorkerBackend):
                 cwd=cwd,
                 timeout=spec.timeout_seconds,
                 env_overrides={"GEMINI_CLI_HOME": str(mcp_config.parent)},
+                backend="gemini_cli",
             ),
             packet,
         )
@@ -302,9 +365,102 @@ class CodexBackend(WorkerBackend):
                 cwd=cwd,
                 timeout=spec.timeout_seconds,
                 prompt=stdin_prompt,
+                backend="codex_cli",
             ),
             packet,
         )
+
+
+def _copilot_cli_command(
+    spec: BackendSpec,
+    *,
+    prompt: str,
+    mcp_config: Path,
+    cwd: Path,
+) -> list[str]:
+    command = _command_command(spec, "copilot")
+    command += [
+        "-C",
+        str(cwd),
+        "-p",
+        prompt,
+        "--output-format",
+        "json",
+        "--silent",
+        "--disable-builtin-mcps",
+        "--disable-client-telemetry",
+        "--no-auto-update",
+        "--no-custom-instructions",
+        "--additional-mcp-config",
+        f"@{mcp_config}",
+    ]
+    try:
+        mcp_document = json.loads(mcp_config.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise BackendError(
+            "Cannot read isolated Copilot MCP configuration",
+            details={"backend": "copilot_cli", "path": str(mcp_config)},
+        ) from exc
+    servers = mcp_document.get("mcpServers") if isinstance(mcp_document, dict) else None
+    if isinstance(servers, dict) and "walter" in servers:
+        command += ["--allow-tool", "walter"]
+    if spec.model is not None:
+        command += ["--model", spec.model]
+    command += list(spec.extra_args)
+    return command
+
+
+class CopilotBackend(WorkerBackend):
+    def execute(
+        self,
+        packet: TaskPacket,
+        *,
+        role_prompt: str,
+        spec: BackendSpec,
+        mcp_config: Path | None,
+        cwd: Path,
+    ) -> WorkerVerdict:
+        if mcp_config is None:
+            raise BackendError(
+                "Copilot CLI requires an isolated MCP configuration file",
+                details={"backend": "copilot_cli", "role": packet.role},
+            )
+        command = _copilot_cli_command(
+            spec,
+            prompt=_serialized_prompt(role_prompt, packet),
+            mcp_config=mcp_config,
+            cwd=cwd,
+        )
+        return _extract_copilot_verdict(
+            _run_command(
+                command,
+                cwd=cwd,
+                timeout=spec.timeout_seconds,
+                backend="copilot_cli",
+                env_overrides={"COPILOT_HOME": str(mcp_config.parent)},
+            ),
+            packet,
+        )
+
+
+def _extract_copilot_verdict(raw: str, packet: TaskPacket) -> WorkerVerdict:
+    content: str | None = None
+    for line in reversed(raw.splitlines()):
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if (
+            isinstance(event, dict)
+            and event.get("type") == "assistant.message"
+            and isinstance(event.get("data"), dict)
+            and isinstance(event["data"].get("content"), str)
+        ):
+            content = event["data"]["content"]
+            break
+    if content is None:
+        return _extract_verdict(raw, packet)
+    return _extract_verdict(content, packet)
 
 
 class ConfiguredCliBackend(WorkerBackend):
@@ -332,6 +488,7 @@ class ConfiguredCliBackend(WorkerBackend):
                 cwd=cwd,
                 timeout=spec.timeout_seconds,
                 prompt=stdin_prompt,
+                backend=self.backend,
             ),
             packet,
         )
@@ -899,7 +1056,7 @@ def create_backend(name: str) -> WorkerBackend:
         "gemini_cli": GeminiBackend,
         "codex_cli": CodexBackend,
         "agy_cli": ConfiguredCliBackend("agy_cli"),
-        "copilot_cli": ConfiguredCliBackend("copilot_cli"),
+        "copilot_cli": CopilotBackend,
         "lmstudio_api": LMStudioBackend,
     }
     try:

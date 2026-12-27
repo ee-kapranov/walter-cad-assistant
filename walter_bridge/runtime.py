@@ -15,6 +15,8 @@ import tempfile
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
+from walter_bridge.banner import render_banner
+
 LOGGER = logging.getLogger(__name__)
 
 DEFAULT_BRIDGE_PORT = 43871
@@ -573,11 +575,43 @@ def shell_command(script: str) -> list[str]:
     return ["/bin/sh", "-c", script]
 
 
+def _terminal_ai_command(
+    ai_cli: list[str],
+    *,
+    show_banner: bool,
+    banner_port: int,
+) -> list[str]:
+    if not show_banner:
+        return ai_cli
+    banner = render_banner(color=True, port=banner_port)
+    if not banner:
+        return ai_cli
+    if sys.platform == "win32":
+        script = (
+            f"if ($env:WALTER_NO_BANNER -ne '1') {{ "
+            f"Write-Host {_powershell_quote(banner)} }}; "
+            f"{_powershell_invocation(ai_cli)}"
+        )
+        return [
+            "powershell.exe",
+            "-NoProfile",
+            "-Command",
+            script,
+        ]
+    script = (
+        'if [ -t 1 ] && [ "$WALTER_NO_BANNER" != "1" ] && [ -n "$1" ]; then '
+        "printf '%s\\n\\n' \"$1\"; fi; shift; exec \"$@\""
+    )
+    return ["/bin/sh", "-c", script, "walter-banner", banner, *ai_cli]
+
+
 def launch_spec(
     *,
     terminal_command: str,
     ai_cli_command: str | list[str],
     working_directory: Path,
+    show_banner: bool = False,
+    banner_port: int = DEFAULT_BRIDGE_PORT,
 ) -> tuple[str, list[str], str]:
     """Build a detached terminal request for a host-installed AI CLI."""
     terminal = _split_command(terminal_command)
@@ -595,25 +629,39 @@ def launch_spec(
         )
     program = terminal[0]
     args = terminal[1:]
+    terminal_ai = _terminal_ai_command(
+        ai_cli,
+        show_banner=show_banner,
+        banner_port=banner_port,
+    )
     executable_name = Path(program).name.casefold()
     if executable_name == "gnome-terminal":
-        args.extend(["--working-directory", str(working_directory), "--", *ai_cli])
-    elif sys.platform == "win32" and executable_name == "wt.exe":
-        args.extend(["-d", str(working_directory), "--", *ai_cli])
-    elif sys.platform == "win32" and executable_name in {"powershell.exe", "pwsh.exe"}:
-        location = (
-            f"Set-Location -LiteralPath {_powershell_quote(str(working_directory))}; "
-            f"{_powershell_invocation(ai_cli)}"
+        args.extend(
+            ["--working-directory", str(working_directory), "--", *terminal_ai]
         )
+    elif sys.platform == "win32" and executable_name == "wt.exe":
+        args.extend(["-d", str(working_directory), "--", *terminal_ai])
+    elif sys.platform == "win32" and executable_name in {"powershell.exe", "pwsh.exe"}:
+        if show_banner:
+            ai_invocation = _powershell_invocation(terminal_ai)
+            location = (
+                f"Set-Location -LiteralPath {_powershell_quote(str(working_directory))}; "
+                f"{ai_invocation}"
+            )
+        else:
+            location = (
+                f"Set-Location -LiteralPath {_powershell_quote(str(working_directory))}; "
+                f"{_powershell_invocation(ai_cli)}"
+            )
         args.extend(["-NoExit", "-Command", location])
     elif sys.platform == "win32" and executable_name == "cmd.exe":
         command = (
             f'cd /d "{str(working_directory)}" && '
-            f"call {subprocess.list2cmdline(ai_cli)}"
+            f"call {subprocess.list2cmdline(terminal_ai)}"
         )
         args.extend(["/D", "/S", "/K", command])
     else:
-        args.extend(["-e", *ai_cli])
+        args.extend(["-e", *terminal_ai])
     return program, args, str(working_directory)
 
 

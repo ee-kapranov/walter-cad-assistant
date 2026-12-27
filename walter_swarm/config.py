@@ -29,17 +29,6 @@ BACKENDS = frozenset(
 )
 
 
-@dataclass(frozen=True)
-class BackendSpec:
-    backend: str = "mock"
-    model: str | None = None
-    timeout_seconds: float = 20.0
-    command: tuple[str, ...] = ()
-    endpoint: str = "http://127.0.0.1:1234/v1"
-    extra_args: tuple[str, ...] = ()
-    max_tool_turns: int = 16
-
-
 DEFAULT_CONFIG: dict[str, Any] = {
     "default": {
         "backend": "mock",
@@ -52,6 +41,33 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
     "roles": {},
 }
+
+
+def _normalize_model(value: Any, name: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ConfigError(f"{name} must be a string or null")
+    normalized = value.strip()
+    if not normalized:
+        return None
+    if normalized.casefold() in {"null", "none"}:
+        raise ConfigError(f"{name} must not use the null-like string {normalized!r}")
+    return normalized
+
+
+@dataclass(frozen=True)
+class BackendSpec:
+    backend: str = "mock"
+    model: str | None = None
+    timeout_seconds: float = 20.0
+    command: tuple[str, ...] = ()
+    endpoint: str = "http://127.0.0.1:1234/v1"
+    extra_args: tuple[str, ...] = ()
+    max_tool_turns: int = 16
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "model", _normalize_model(self.model, "model"))
 
 
 def trusted_config_path() -> Path:
@@ -94,9 +110,7 @@ def _parse_spec(value: Any, name: str) -> BackendSpec:
     backend = value.get("backend", "mock")
     if backend not in BACKENDS:
         raise ConfigError(f"{name}.backend is unsupported", details=backend)
-    model = value.get("model")
-    if model is not None and not isinstance(model, str):
-        raise ConfigError(f"{name}.model must be a string or null")
+    model = _normalize_model(value.get("model"), f"{name}.model")
     timeout = value.get("timeout_seconds", 20)
     if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
         raise ConfigError(f"{name}.timeout_seconds must be positive")

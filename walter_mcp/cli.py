@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 from urllib.parse import quote
 
+from walter_bridge.banner import write_banner
 from walter_bridge.runtime import ensure_bridge_token
 from walter_mcp.doctor import format_doctor, lmstudio_config_path, run_doctor
 from walter_mcp.help import WalterHelpFormatter
@@ -230,6 +231,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         epilog="Example:\n  walter mcp doctor",
         formatter_class=WalterHelpFormatter,
     )
+    doctor.add_argument(
+        "--no-banner",
+        action="store_true",
+        help="Suppress the interactive terminal greeting",
+    )
     doctor.set_defaults(action="doctor")
 
     install = subparsers.add_parser(
@@ -353,6 +359,11 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         os.environ["WALTER_SWARM_ROLE"] = role.role_id
     if args.action == "doctor":
+        write_banner(
+            sys.stdout,
+            enabled=not args.no_banner,
+            port=DEFAULT_BRIDGE_PORT,
+        )
         print(format_doctor(run_doctor(port=43871)))
         return 0
     if args.action == "install-addon":
