@@ -212,8 +212,28 @@ def _constraint_value(constraint: Any) -> dict[str, Any]:
     return result
 
 
-def _sketch_metrics(sketch: Any) -> dict[str, Any] | None:
+def _sketch_dof(sketch: Any) -> int | None:
+    if isinstance(getattr(sketch, "SolverMessages", None), dict):
+        return int(sketch.SolverMessages.get("dof", getattr(sketch, "DoF", -1)))
+    if hasattr(sketch, "DoF"):
+        return int(sketch.DoF)
+    return None
+
+
+def _sketch_summary(sketch: Any) -> dict[str, Any] | None:
     if not sketch.TypeId.startswith("Sketcher::"):
+        return None
+    return {
+        "geometry_count": int(sketch.GeometryCount),
+        "constraint_count": int(sketch.ConstraintCount),
+        "fully_constrained": bool(sketch.FullyConstrained),
+        "solver_dof": _sketch_dof(sketch),
+    }
+
+
+def _sketch_metrics(sketch: Any) -> dict[str, Any] | None:
+    summary = _sketch_summary(sketch)
+    if summary is None:
         return None
     constraints = []
     for index, constraint in enumerate(sketch.Constraints):
@@ -226,14 +246,7 @@ def _sketch_metrics(sketch: Any) -> dict[str, Any] | None:
         item["index"] = index
         constraints.append(item)
     return {
-        "geometry_count": int(sketch.GeometryCount),
-        "constraint_count": int(sketch.ConstraintCount),
-        "fully_constrained": bool(sketch.FullyConstrained),
-        "solver_dof": int(
-            sketch.SolverMessages.get("dof", getattr(sketch, "DoF", -1))
-        )
-        if isinstance(getattr(sketch, "SolverMessages", None), dict)
-        else int(getattr(sketch, "DoF", -1)) if hasattr(sketch, "DoF") else None,
+        **summary,
         "constraints": constraints,
     }
 
@@ -299,6 +312,10 @@ def semantic_object(
         sketch = _sketch_metrics(obj)
         if sketch is not None:
             payload["sketch"] = sketch
+    if "sketch_summary" in selected_fields:
+        summary = _sketch_summary(obj)
+        if summary is not None:
+            payload["sketch_summary"] = summary
     return payload
 
 

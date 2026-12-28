@@ -263,3 +263,82 @@ def test_create_document_from_empty_session_saves_fcstd(
         if "WalterCreatedDocument" in App.listDocuments():
             App.closeDocument("WalterCreatedDocument")
         bridge.revisions.detach(App)
+
+
+def test_compact_and_spatial_query_filters(bridge, document) -> None:
+    created = bridge.execute(
+        "create_box",
+        {
+            "expected_revision": 0,
+            "body_name": "QueryBody",
+            "object_name": "QueryBox",
+            "length": 40,
+            "width": 20,
+            "height": 10,
+        },
+    )
+    bridge.execute(
+        "create_sketch",
+        {
+            "expected_revision": created["state_revision"],
+            "body_name": "QueryBody",
+            "object_name": "QuerySketch",
+            "plane": "XY_Plane",
+        },
+    )
+
+    doc_compact = bridge.execute(
+        "query_document",
+        {
+            "name_patterns": ["QueryBox", "QuerySketch"],
+            "type_id_contains": ["Additive", "Sketch"],
+            "fields": ["identity", "shape", "sketch_summary"],
+            "shape_fields": ["volume"],
+            "compact": True,
+        },
+    )
+    assert doc_compact["total_count"] == 2
+    by_name = {obj["Name"]: obj for obj in doc_compact["objects"]}
+    assert "Parents" not in by_name["QueryBox"]
+    assert "Children" not in by_name["QueryBox"]
+    assert by_name["QueryBox"]["shape"] == {"volume": 8000.0}
+    assert "constraints" not in by_name["QuerySketch"]["sketch_summary"]
+    assert by_name["QuerySketch"]["sketch_summary"]["geometry_count"] == 0
+
+    top_faces = bridge.execute(
+        "query_sub_elements",
+        {
+            "object_name": "QueryBox",
+            "sub_element_types": ["face"],
+            "geometry_types": ["plane"],
+            "z_range": [9.5, 10.5],
+            "sort_by": "area_desc",
+            "compact": True,
+        },
+    )
+    assert top_faces["total_count"] == 1
+    assert "Children" not in top_faces["object"]
+    assert all(value is not None for value in top_faces["filters"].values())
+    assert "min_area" not in top_faces["filters"]
+    face = top_faces["sub_elements"][0]
+    assert "kind" not in face
+    assert face["sub_element"] == "Face6"
+    assert face["area"] == 800.0
+    assert face["bbox"] == [0.0, 0.0, 10.0, 40.0, 20.0, 10.0]
+
+    assert all(value is not None for value in doc_compact["filters"].values())
+    assert "object_names" not in doc_compact["filters"]
+
+    sorted_faces = bridge.execute(
+        "query_sub_elements",
+        {
+            "object_name": "QueryBox",
+            "sub_element_types": ["face"],
+            "sort_by": "area_desc",
+            "compact": True,
+            "limit": 2,
+        },
+    )
+    assert sorted_faces["returned_count"] == 2
+    assert sorted_faces["sub_elements"][0]["area"] == 800.0
+    assert sorted_faces["sub_elements"][1]["area"] == 800.0

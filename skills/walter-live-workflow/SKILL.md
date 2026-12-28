@@ -11,12 +11,15 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
    with `get_selection`; never rely on cached geometry or labels.
    For ambiguous or multi-step CAD work, use `walter-design-alignment` as the
    mandatory pre-mutation gate before any write.
-   Read project model facts through `query_document`, topology through
-   `query_sub_elements`, durable decisions through `query_project_memory`,
-   verification history through `get_verification_results` /
-   `query_verification_results`, and
-   historical W.A.L.T.E.R. activity through `query_mcp_audit` plus
-   `get_mcp_result`. Never generate or run client-side Python,
+   Read project model facts through `query_document` (prefer `compact=true`,
+   `type_id_contains`, `name_patterns`, `shape_fields`, or `sketch_summary` to
+   keep payloads inline), topology through `query_sub_elements` (use `x_range`/
+   `y_range`/`z_range`, `sort_by`, and `compact=true`), durable decisions through
+   `query_project_memory`, verification history through
+   `get_verification_results` / `query_verification_results`, and historical
+   W.A.L.T.E.R. activity through `query_mcp_audit` (`compact=true`) plus
+   `get_mcp_result` / `query_mcp_result` (server-side `item_path`, `where`,
+   `select`, `sort_by`). Never generate or run client-side Python,
    shell parsers, JSON scripts, or FreeCAD CLI commands to inspect, filter, or
    summarize either source. If a query cannot be represented by the typed MCP
    schema, stop and report the missing capability rather than bypassing MCP.

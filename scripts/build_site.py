@@ -59,6 +59,7 @@ MCP_CATEGORY_MAP: dict[str, str] = {
     "cancel_background_job": "Inspection & Lifecycle",
     "get_mcp_audit_summary": "Inspection & Lifecycle",
     "get_mcp_result": "Inspection & Lifecycle",
+    "query_mcp_result": "Inspection & Lifecycle",
     "query_mcp_audit": "Inspection & Lifecycle",
     "get_project_memory": "Inspection & Lifecycle",
     "query_project_memory": "Inspection & Lifecycle",
