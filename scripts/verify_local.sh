@@ -4,6 +4,31 @@ set -eu
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repo_root"
 
+summary=0
+if [ "${1:-}" = "--summary" ]; then
+    summary=1
+fi
+
+step() {
+    label=$1
+    shift
+    if [ "$summary" -eq 0 ]; then
+        printf '\n==> %s\n' "$label"
+        "$@"
+        return
+    fi
+    step_log=$(mktemp)
+    if "$@" >"$step_log" 2>&1; then
+        printf 'PASS  %s\n' "$label"
+        rm -f "$step_log"
+    else
+        printf 'FAIL  %s\n' "$label"
+        tail -n 40 "$step_log"
+        rm -f "$step_log"
+        exit 1
+    fi
+}
+
 pytest_bin=${PYTEST_BIN:-"$repo_root/.venv/bin/pytest"}
 ruff_bin=${RUFF_BIN:-"$repo_root/.venv/bin/ruff"}
 freecad_appimage=${FREECAD_APPIMAGE:-${APPIMAGE:-}}
@@ -43,10 +68,43 @@ require_command() {
     fi
 }
 
+run_unit_tests() {
+    if [ "$summary" -eq 1 ]; then
+        uv run pytest tests/unit/ -q --tb=line
+    else
+        uv run pytest tests/unit/ -q
+    fi
+}
+
+run_cli_smoke() {
+    uv run python -m walter_mcp --help >/dev/null &&
+        uv run python -m walter_mcp configure claude-code --port 43871 >/dev/null
+}
+
+run_pre_commit_hook() {
+    if [ -x .githooks/pre-commit ]; then
+        .githooks/pre-commit
+    fi
+}
+
+run_headless() {
+    headless_code=$(printf '%s\n' \
+        "import sys; sys.path[:0] = [r'$repo_root', r'$freecad_test_deps']" \
+        "import pytest; raise SystemExit(pytest.main(['-q', 'tests/headless/', 'walter_tools/tests/']))")
+    if [ -n "$freecad_headless" ]; then
+        printf '%s\n' "$headless_code" | "$freecad_headless" -c
+    elif [ -n "$freecad_appimage" ]; then
+        printf '%s\n' "$headless_code" | "$freecad_appimage" -c
+    else
+        printf '%s\n' "$headless_code" |
+            flatpak run --filesystem=host --command=freecadcmd \
+                "$freecad_flatpak_id" -c
+    fi
+}
+
 run_gui() {
     timeout_seconds=$1
     test_script=$2
-    printf '\n==> %s\n' "$test_script"
     log_file=$(mktemp)
     if [ -n "$freecad_appimage" ]; then
         runner_command="native"
@@ -97,50 +155,26 @@ if [ ! -d "$freecad_test_deps" ]; then
     exit 1
 fi
 
-printf '\n==> Pure Python unit tests\n'
-uv run pytest tests/unit/ -q
+step "Pure Python unit tests" run_unit_tests
+step "Ruff" uv run ruff check walter_bridge walter_mcp walter_tools knowledge tests scripts
+step "ADR append-only contract" python3 scripts/check_adr_append_only.py
+step "Codemap" python3 scripts/gen_codemap.py
+step "CLI and release smoke checks" run_cli_smoke
+step "Staged ADR local hook" run_pre_commit_hook
+step "Headless FreeCAD tests" run_headless
 
-printf '\n==> Ruff\n'
-uv run ruff check walter_bridge walter_mcp walter_tools knowledge tests scripts
-
-printf '\n==> ADR append-only contract\n'
-python3 scripts/check_adr_append_only.py
-
-printf '\n==> CLI and release smoke checks\n'
-uv run python -m walter_mcp --help >/dev/null
-uv run python -m walter_mcp configure claude-code --port 43871 >/dev/null
-
-printf '\n==> Staged ADR local hook\n'
-if [ -x .githooks/pre-commit ]; then
-    .githooks/pre-commit
-fi
-
-printf '\n==> Headless FreeCAD tests\n'
-headless_code=$(printf '%s\n' \
-    "import sys; sys.path[:0] = [r'$repo_root', r'$freecad_test_deps']" \
-    "import pytest; raise SystemExit(pytest.main(['-q', 'tests/headless/', 'walter_tools/tests/']))")
-if [ -n "$freecad_headless" ]; then
-    printf '%s\n' "$headless_code" | "$freecad_headless" -c
-elif [ -n "$freecad_appimage" ]; then
-    printf '%s\n' "$headless_code" | "$freecad_appimage" -c
-else
-    printf '%s\n' "$headless_code" |
-        flatpak run --filesystem=host --command=freecadcmd \
-            "$freecad_flatpak_id" -c
-fi
-
-run_gui 180 tests/gui/run_phase1_live_smoke.py
-run_gui 180 tests/gui/run_phase5_launch_smoke.py
-run_gui 180 tests/gui/run_phase5_native_stability_smoke.py
-run_gui 180 tests/gui/run_phase2_modeling_smoke.py
-run_gui 180 tests/gui/run_phase3_export_smoke.py
-run_gui 180 tests/gui/run_phase3_dfm_smoke.py
-run_gui 180 tests/gui/run_phase3_fem_smoke.py
-run_gui 180 tests/gui/run_phase3_documentation_smoke.py
-run_gui 180 tests/gui/run_phase4_promotion_smoke.py
-run_gui 180 tests/gui/run_e2e1_collaborative_bracket_smoke.py
-run_gui 180 tests/gui/run_e2e2_assembly_dfm_smoke.py
-run_gui 300 tests/gui/run_e2e3_structural_reinforcement_smoke.py
-run_gui 180 tests/gui/run_e2e4_tool_promotion_smoke.py
+step "GUI tests/gui/run_phase1_live_smoke.py" run_gui 180 tests/gui/run_phase1_live_smoke.py
+step "GUI tests/gui/run_phase5_launch_smoke.py" run_gui 180 tests/gui/run_phase5_launch_smoke.py
+step "GUI tests/gui/run_phase5_native_stability_smoke.py" run_gui 180 tests/gui/run_phase5_native_stability_smoke.py
+step "GUI tests/gui/run_phase2_modeling_smoke.py" run_gui 180 tests/gui/run_phase2_modeling_smoke.py
+step "GUI tests/gui/run_phase3_export_smoke.py" run_gui 180 tests/gui/run_phase3_export_smoke.py
+step "GUI tests/gui/run_phase3_dfm_smoke.py" run_gui 180 tests/gui/run_phase3_dfm_smoke.py
+step "GUI tests/gui/run_phase3_fem_smoke.py" run_gui 180 tests/gui/run_phase3_fem_smoke.py
+step "GUI tests/gui/run_phase3_documentation_smoke.py" run_gui 180 tests/gui/run_phase3_documentation_smoke.py
+step "GUI tests/gui/run_phase4_promotion_smoke.py" run_gui 180 tests/gui/run_phase4_promotion_smoke.py
+step "GUI tests/gui/run_e2e1_collaborative_bracket_smoke.py" run_gui 180 tests/gui/run_e2e1_collaborative_bracket_smoke.py
+step "GUI tests/gui/run_e2e2_assembly_dfm_smoke.py" run_gui 180 tests/gui/run_e2e2_assembly_dfm_smoke.py
+step "GUI tests/gui/run_e2e3_structural_reinforcement_smoke.py" run_gui 300 tests/gui/run_e2e3_structural_reinforcement_smoke.py
+step "GUI tests/gui/run_e2e4_tool_promotion_smoke.py" run_gui 180 tests/gui/run_e2e4_tool_promotion_smoke.py
 
 printf '\nLocal W.A.L.T.E.R. verification passed.\n'

@@ -72,6 +72,7 @@ description: Align ambiguous or multi-step FreeCAD work before mutation by groun
    `Last milestone`, and `Next goal`. Suggest a fresh/lighter subagent for
    read-only visual QA, DFM scans, or reusable-tool search when delegation
    reduces context load.
+   - **Session budget:** at 30 turns or ~120k context, write a compact handoff (goal, decisions, next steps, live revision) and continue in a fresh session.
 
 This skill does not define live transaction mechanics, native feature
 construction, QA evidence requirements, process-specific analysis, or tool
