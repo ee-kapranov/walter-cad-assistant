@@ -122,40 +122,53 @@ def _is_server_tool_decorator(node: ast.AST) -> bool:
     )
 
 
+def iter_mcp_tool_paths(path: Path = MCP_SERVER_PATH) -> list[Path]:
+    """Return all Python modules scanned for @server.tool definitions."""
+    if path.is_dir():
+        return sorted(path.glob("*.py"))
+    tools_dir = path.parent / "tools"
+    if path == MCP_SERVER_PATH and tools_dir.is_dir():
+        return [path, *sorted(tools_dir.glob("*.py"))]
+    return [path]
+
+
 def extract_mcp_tools(path: Path = MCP_SERVER_PATH) -> list[dict[str, Any]]:
-    """Extract all @server.tool definitions from walter_mcp/server.py."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    """Extract all @server.tool definitions from walter_mcp/server.py and tools/."""
     tools: list[dict[str, Any]] = []
-    for node in tree.body:
-        if not isinstance(node, ast.FunctionDef):
-            continue
-        if not any(_is_server_tool_decorator(dec) for dec in node.decorator_list):
-            continue
-        name = node.name
-        if name not in MCP_CATEGORY_MAP:
-            raise ValueError(f"Unmapped MCP tool {name!r} in {path}. Add it to MCP_CATEGORY_MAP.")
-        docstring = ast.get_docstring(node) or ""
-        summary = " ".join(docstring.splitlines()[0].split()) if docstring else ""
+    for module_path in iter_mcp_tool_paths(path):
+        tree = ast.parse(module_path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if not isinstance(node, ast.FunctionDef):
+                continue
+            if not any(_is_server_tool_decorator(dec) for dec in node.decorator_list):
+                continue
+            name = node.name
+            if name not in MCP_CATEGORY_MAP:
+                raise ValueError(
+                    f"Unmapped MCP tool {name!r} in {module_path}. Add it to MCP_CATEGORY_MAP."
+                )
+            docstring = ast.get_docstring(node) or ""
+            summary = " ".join(docstring.splitlines()[0].split()) if docstring else ""
 
-        args = node.args.args
-        defaults_offset = len(args) - len(node.args.defaults)
-        required_params: list[str] = []
-        optional_params: list[str] = []
-        for index, arg in enumerate(args):
-            if index < defaults_offset:
-                required_params.append(arg.arg)
-            else:
-                optional_params.append(arg.arg)
+            args = node.args.args
+            defaults_offset = len(args) - len(node.args.defaults)
+            required_params: list[str] = []
+            optional_params: list[str] = []
+            for index, arg in enumerate(args):
+                if index < defaults_offset:
+                    required_params.append(arg.arg)
+                else:
+                    optional_params.append(arg.arg)
 
-        tools.append(
-            {
-                "name": name,
-                "category": MCP_CATEGORY_MAP[name],
-                "description": summary,
-                "required_params": required_params,
-                "optional_params": optional_params,
-            }
-        )
+            tools.append(
+                {
+                    "name": name,
+                    "category": MCP_CATEGORY_MAP[name],
+                    "description": summary,
+                    "required_params": required_params,
+                    "optional_params": optional_params,
+                }
+            )
     return tools
 
 

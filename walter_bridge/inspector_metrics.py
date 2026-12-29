@@ -1,0 +1,605 @@
+"""Document/object metrics, metadata sanitization, and tree hygiene helpers."""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import math
+import unicodedata
+from itertools import combinations
+from typing import Any
+
+from walter_bridge.protocol import WalterRpcError
+
+_COMMON_PROPERTIES = {
+    "ExpressionEngine",
+    "Label",
+    "Label2",
+    "Placement",
+    "Proxy",
+    "Shape",
+    "Visibility",
+}
+MAX_METADATA_LENGTH = 512
+MAX_SUB_ELEMENT_SCAN = 2000
+
+
+def sanitize_model_string(value: Any, *, limit: int = MAX_METADATA_LENGTH) -> str:
+    """Bound and strip control and invisible formatting from CAD metadata."""
+    text = str(value)
+    return "".join(
+        character
+        for character in text
+        if unicodedata.category(character) not in {"Cc", "Cf", "Cs"}
+    )[:limit]
+
+
+def resolve_document(app: Any, doc_name: Any = None) -> Any:
+    """Resolve an explicit document or the active one."""
+    if doc_name is not None and (not isinstance(doc_name, str) or not doc_name):
+        raise WalterRpcError("INVALID_REQUEST", "doc_name must be a non-empty string")
+    if doc_name is not None:
+        if doc_name not in app.listDocuments():
+            raise WalterRpcError(
+                "NO_ACTIVE_DOCUMENT",
+                f"Document {doc_name!r} is not open",
+                data={"doc_name": doc_name},
+            )
+        return app.getDocument(doc_name)
+    document = app.ActiveDocument
+    if document is None:
+        raise WalterRpcError("NO_ACTIVE_DOCUMENT", "FreeCAD has no active document")
+    return document
+
+
+def compact_value(value: Any) -> Any:
+    """Return JSON-safe FreeCAD property values."""
+    if isinstance(value, str):
+        return sanitize_model_string(value)
+    if value is None or isinstance(value, (int, float, bool)):
+        return value
+    if hasattr(value, "Value") and hasattr(value, "Unit"):
+        return {
+            "value": float(value.Value),
+            "unit": sanitize_model_string(value.Unit),
+        }
+    if hasattr(value, "x") and hasattr(value, "y") and hasattr(value, "z"):
+        return [float(value.x), float(value.y), float(value.z)]
+    if isinstance(value, (list, tuple)):
+        return [compact_value(item) for item in value]
+    return sanitize_model_string(value)
+
+
+def expression_value(obj: Any, property_name: str) -> str | None:
+    """Read one expression across FreeCAD 1.x and 26.x property APIs."""
+    for item in getattr(obj, "ExpressionEngine", []):
+        if (
+            isinstance(item, (list, tuple))
+            and len(item) >= 2
+            and str(item[0]) == property_name
+        ):
+            return str(item[1]) or None
+    get_expression = getattr(obj, "getExpression", None)
+    if callable(get_expression):
+        expression = get_expression(property_name)
+        return str(expression) if expression else None
+    return None
+
+
+def mesh_metrics(obj: Any) -> dict[str, Any] | None:
+    """Return bounded, JSON-safe metrics for a native Mesh::Feature."""
+    if getattr(obj, "TypeId", "") != "Mesh::Feature":
+        return None
+    mesh = getattr(obj, "Mesh", None)
+    if mesh is None:
+        raise WalterRpcError(
+            "MESH_FAILED",
+            f"Mesh object {obj.Name!r} has no mesh payload",
+            data={"object_name": obj.Name},
+        )
+    try:
+        box = mesh.BoundBox
+        topology_points, topology_facets = mesh.Topology
+        points = sorted(
+            tuple(round(float(component), 9) for component in point)
+            for point in topology_points
+        )
+        point_coordinates = [
+            tuple(round(float(component), 9) for component in point)
+            for point in topology_points
+        ]
+        canonical_facets = sorted(
+            tuple(sorted(point_coordinates[int(index)] for index in facet))
+            for facet in topology_facets
+        )
+        placement = getattr(obj, "getGlobalPlacement", None)
+        world_placement = placement() if callable(placement) else obj.Placement
+        rotation = world_placement.Rotation
+        axis = rotation.Axis
+        hash_payload = {
+            "points": points,
+            "facets": canonical_facets,
+            "placement": {
+                "base": [
+                    round(float(world_placement.Base.x), 9),
+                    round(float(world_placement.Base.y), 9),
+                    round(float(world_placement.Base.z), 9),
+                ],
+                "axis": [
+                    round(float(axis.x), 9),
+                    round(float(axis.y), 9),
+                    round(float(axis.z), 9),
+                ],
+                "angle_degrees": round(math.degrees(float(rotation.Angle)), 9),
+            },
+        }
+        digest = hashlib.sha256(
+            json.dumps(
+                hash_payload,
+                allow_nan=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        placement_payload = {
+            "base": [
+                float(world_placement.Base.x),
+                float(world_placement.Base.y),
+                float(world_placement.Base.z),
+            ],
+            "axis": [float(axis.x), float(axis.y), float(axis.z)],
+            "angle_degrees": math.degrees(float(rotation.Angle)),
+        }
+        return {
+            "object_type": "Mesh::Feature",
+            "facet_count": int(mesh.CountFacets),
+            "point_count": int(mesh.CountPoints),
+            "is_solid": bool(mesh.isSolid()),
+            "is_manifold": not bool(mesh.hasNonManifolds()),
+            "has_non_uniform_orientation": bool(
+                mesh.hasNonUniformOrientedFacets()
+            ),
+            "volume_mm3": float(mesh.Volume),
+            "area_mm2": float(mesh.Area),
+            "bounding_box_mm": {
+                "x_min": float(box.XMin),
+                "y_min": float(box.YMin),
+                "z_min": float(box.ZMin),
+                "x_max": float(box.XMax),
+                "y_max": float(box.YMax),
+                "z_max": float(box.ZMax),
+            },
+            "placement": placement_payload,
+            "mesh_sha256": digest,
+        }
+    except WalterRpcError:
+        raise
+    except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+        raise WalterRpcError(
+            "MESH_FAILED",
+            f"Mesh inspection failed for object {obj.Name!r}: {exc}",
+            data={"object_name": obj.Name, "object_type": obj.TypeId},
+        ) from exc
+
+
+def object_summary(obj: Any, *, include_visibility: bool = True) -> dict[str, Any]:
+    """Serialize the stable identity of a FreeCAD object."""
+    visibility: bool | None = None
+    view_object = getattr(obj, "ViewObject", None)
+    if include_visibility and view_object is not None:
+        visibility = bool(view_object.Visibility)
+    status = obj.getStatusString() if hasattr(obj, "getStatusString") else []
+    if isinstance(status, str):
+        status = [status] if status else []
+    return {
+        "Name": sanitize_model_string(obj.Name),
+        "Label": sanitize_model_string(obj.Label),
+        "TypeId": sanitize_model_string(obj.TypeId),
+        "State": [sanitize_model_string(state) for state in obj.State],
+        "Parents": list(
+            dict.fromkeys(sanitize_model_string(parent.Name) for parent in obj.InList)
+        ),
+        "Children": list(
+            dict.fromkeys(sanitize_model_string(child.Name) for child in obj.OutList)
+        ),
+        "Visibility": visibility,
+        "Status": [sanitize_model_string(item) for item in status],
+    }
+
+
+def relationship_names(obj: Any, attribute: str, depth: int) -> list[str]:
+    """Return relationship names in deterministic breadth-first order."""
+    names: list[str] = []
+    seen = {obj.Name}
+    pending = [(related, 1) for related in getattr(obj, attribute, [])]
+    while pending:
+        related, level = pending.pop(0)
+        if related.Name in seen:
+            continue
+        seen.add(related.Name)
+        names.append(sanitize_model_string(related.Name))
+        if level < depth:
+            pending.extend(
+                (child, level + 1)
+                for child in getattr(related, attribute, [])
+            )
+    return names
+
+
+def parameter_sets(
+    document: Any,
+    object_names: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Serialize VarSet values and legacy Spreadsheet metadata."""
+    result: list[dict[str, Any]] = []
+    for obj in document.Objects:
+        if object_names is not None and obj.Name not in object_names:
+            continue
+        if obj.TypeId == "App::VarSet":
+            properties = {}
+            for name in obj.PropertiesList:
+                if name in _COMMON_PROPERTIES:
+                    continue
+                try:
+                    properties[name] = {
+                        "value": compact_value(getattr(obj, name)),
+                        "expression": compact_value(expression_value(obj, name)),
+                    }
+                except (AttributeError, RuntimeError) as exc:
+                    properties[name] = {
+                        "read_error": sanitize_model_string(exc)
+                    }
+            result.append(
+                {
+                    **object_summary(obj, include_visibility=False),
+                    "Properties": properties,
+                }
+            )
+        elif obj.TypeId == "Spreadsheet::Sheet":
+            cells = []
+            for alias in obj.PropertiesList:
+                if alias.startswith("Alias_"):
+                    cells.append(alias.removeprefix("Alias_"))
+            result.append(
+                {
+                    **object_summary(obj, include_visibility=False),
+                    "LegacySpreadsheet": True,
+                    "Aliases": sorted(sanitize_model_string(cell) for cell in cells),
+                }
+            )
+    return result
+
+
+def _world_bound_box(obj: Any) -> dict[str, float]:
+    shape = getattr(obj, "Shape", None)
+    if shape is None or shape.isNull():
+        raise ValueError("shape is null")
+    world_shape = shape.copy()
+    get_global_placement = getattr(obj, "getGlobalPlacement", None)
+    if callable(get_global_placement):
+        world_shape.Placement = get_global_placement()
+    box = world_shape.BoundBox
+    return {
+        "x_min": float(box.XMin),
+        "y_min": float(box.YMin),
+        "z_min": float(box.ZMin),
+        "x_max": float(box.XMax),
+        "y_max": float(box.YMax),
+        "z_max": float(box.ZMax),
+    }
+
+
+def _duplicate_geometry(
+    first: dict[str, Any],
+    second: dict[str, Any],
+) -> tuple[bool, dict[str, float]]:
+    scale = max(abs(first["volume"]), abs(second["volume"]), 1e-12)
+    volume_ratio = abs(first["volume"] - second["volume"]) / scale
+    bounding_box_delta = max(
+        abs(first["bounding_box"][key] - second["bounding_box"][key])
+        for key in (
+            "x_min",
+            "y_min",
+            "z_min",
+            "x_max",
+            "y_max",
+            "z_max",
+        )
+    )
+    return (
+        volume_ratio <= 0.001 and bounding_box_delta <= 0.1,
+        {
+            "volume_ratio": volume_ratio,
+            "max_bounding_box_delta_mm": bounding_box_delta,
+        },
+    )
+
+
+def _varset_signature(obj: Any) -> str:
+    properties: dict[str, Any] = {}
+    for name in sorted(obj.PropertiesList):
+        if name in _COMMON_PROPERTIES:
+            continue
+        try:
+            expression = expression_value(obj, name)
+            properties[name] = {
+                "value": compact_value(getattr(obj, name)),
+                "expression": compact_value(expression),
+            }
+        except (AttributeError, RuntimeError) as exc:
+            properties[name] = {"read_error": sanitize_model_string(exc)}
+    return json.dumps(properties, ensure_ascii=False, sort_keys=True)
+
+
+def tree_hygiene_warnings(document: Any) -> list[dict[str, Any]]:
+    """Return deterministic warnings for duplicate and orphaned model-tree nodes."""
+    warnings: list[dict[str, Any]] = []
+    bodies = [
+        obj for obj in document.Objects if obj.TypeId == "PartDesign::Body"
+    ]
+    measurable_bodies: list[dict[str, Any]] = []
+    for body in bodies:
+        shape = getattr(body, "Shape", None)
+        solid_count = len(getattr(shape, "Solids", [])) if shape is not None else 0
+        members = list(getattr(body, "Group", []))
+        if members == []:
+            members = list(getattr(body, "OutList", []))
+        is_empty = shape is None or shape.isNull() or solid_count == 0 or not members
+        if is_empty:
+            warnings.append(
+                {
+                    "code": "EMPTY_BODY",
+                    "object_name": body.Name,
+                    "label": body.Label,
+                    "message": (
+                        "PartDesign Body has no measurable solid or native features"
+                    ),
+                    "cleanup_rpc": "cleanup_model_tree",
+                    "recommended_delete_object_names": [body.Name],
+                }
+            )
+        if not getattr(body, "InList", []) and not getattr(body, "OutList", []):
+            warnings.append(
+                {
+                    "code": "ORPHANED_BODY",
+                    "object_name": body.Name,
+                    "label": body.Label,
+                    "message": "PartDesign Body is not connected to the model DAG",
+                    "cleanup_rpc": "cleanup_model_tree",
+                    "recommended_delete_object_names": [body.Name],
+                }
+            )
+        if shape is None or shape.isNull() or solid_count == 0:
+            continue
+        try:
+            measurable_bodies.append(
+                {
+                    "name": body.Name,
+                    "label": body.Label,
+                    "volume": float(shape.Volume),
+                    "bounding_box": _world_bound_box(body),
+                }
+            )
+        except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            warnings.append(
+                {
+                    "code": "TREE_HYGIENE_INSPECTION_ERROR",
+                    "object_name": body.Name,
+                    "label": body.Label,
+                    "message": "Body geometry could not be measured for duplicate checks",
+                    "diagnostics": sanitize_model_string(exc),
+                }
+            )
+    for first, second in combinations(measurable_bodies, 2):
+        duplicate, metrics = _duplicate_geometry(first, second)
+        if not duplicate:
+            continue
+        warnings.append(
+            {
+                "code": "DUPLICATE_BODY_GEOMETRY",
+                "object_names": [first["name"], second["name"]],
+                "labels": [first["label"], second["label"]],
+                "message": (
+                    "Bodies have matching volume and bounding boxes and may be "
+                    "duplicate geometry"
+                ),
+                "metrics": metrics,
+                "cleanup_rpc": "cleanup_model_tree",
+                "recommended_delete_object_names": [second["name"]],
+            }
+        )
+    varsets_by_signature: dict[str, list[Any]] = {}
+    for varset in document.Objects:
+        if varset.TypeId == "App::VarSet":
+            varsets_by_signature.setdefault(_varset_signature(varset), []).append(
+                varset
+            )
+    for duplicate_varsets in varsets_by_signature.values():
+        for first, second in combinations(duplicate_varsets, 2):
+            warnings.append(
+                {
+                    "code": "DUPLICATE_VARSET",
+                    "object_names": [first.Name, second.Name],
+                    "labels": [first.Label, second.Label],
+                    "message": "VarSets expose identical property values and expressions",
+                    "cleanup_rpc": "cleanup_model_tree",
+                    "recommended_delete_object_names": [second.Name],
+                }
+            )
+    return sorted(
+        warnings,
+        key=lambda warning: (
+            warning["code"],
+            warning.get("object_name", ""),
+            tuple(warning.get("object_names", [])),
+        ),
+    )
+
+
+def _is_assembly_editor(editor: Any) -> bool:
+    if str(getattr(editor, "TypeId", "")) == "AssemblyGui::ViewProviderAssembly":
+        return True
+    edited_object = getattr(editor, "Object", None)
+    is_derived_from = getattr(edited_object, "isDerivedFrom", None)
+    return bool(
+        callable(is_derived_from)
+        and is_derived_from("Assembly::AssemblyObject")
+    )
+
+
+def is_edit_mode_active(
+    app: Any,
+    document: Any,
+    gui: Any | None = None,
+) -> bool:
+    """Return whether a GUI modal edit state must block a bridge mutation."""
+    if not bool(getattr(app, "GuiUp", False)):
+        return False
+    if gui is None:
+        try:
+            import FreeCADGui as gui
+        except ImportError as exc:
+            raise WalterRpcError(
+                "GUI_UNAVAILABLE",
+                "FreeCAD reported GUI mode but FreeCADGui could not be imported",
+            ) from exc
+    control = getattr(gui, "Control", None)
+    active_dialog = getattr(control, "activeDialog", None)
+    if callable(active_dialog):
+        dialog = active_dialog()
+        if dialog is not None and dialog is not False:
+            return True
+    gui_document = (
+        getattr(gui, "getDocument", lambda _name: None)(document.Name)
+        or getattr(gui, "ActiveDocument", None)
+    )
+    if gui_document is None:
+        return False
+    get_in_edit = getattr(gui_document, "getInEdit", None)
+    if not callable(get_in_edit):
+        return False
+    editor = get_in_edit()
+    return editor is not None and not _is_assembly_editor(editor)
+
+
+def _object_fingerprint(obj: Any) -> tuple[Any, ...]:
+    """Compute a lightweight comparable fingerprint for delta change detection."""
+    summary = object_summary(obj)
+    parts: list[Any] = [
+        summary["Label"],
+        summary["TypeId"],
+        tuple(summary["State"]),
+        tuple(summary["Parents"]),
+        tuple(summary["Children"]),
+        summary["Visibility"],
+        tuple(summary["Status"]),
+    ]
+    type_id = getattr(obj, "TypeId", "")
+    if type_id == "App::VarSet":
+        var_entries = []
+        for prop_name in sorted(getattr(obj, "PropertiesList", ())):
+            if prop_name in _COMMON_PROPERTIES:
+                continue
+            try:
+                val = compact_value(getattr(obj, prop_name))
+                expr = compact_value(expression_value(obj, prop_name))
+                var_entries.append((prop_name, repr(val), repr(expr)))
+            except (AttributeError, RuntimeError):
+                var_entries.append((prop_name, "<error>", ""))
+        parts.append(("varset", tuple(var_entries)))
+    elif type_id == "Spreadsheet::Sheet":
+        aliases = sorted(
+            prop_name.removeprefix("Alias_")
+            for prop_name in getattr(obj, "PropertiesList", ())
+            if prop_name.startswith("Alias_")
+        )
+        sheet_entries = []
+        for alias in aliases:
+            try:
+                sheet_entries.append((alias, repr(compact_value(getattr(obj, alias)))))
+            except (AttributeError, RuntimeError):
+                sheet_entries.append((alias, "<error>"))
+        parts.append(("sheet", tuple(sheet_entries)))
+    else:
+        shape = getattr(obj, "Shape", None)
+        if shape is not None:
+            try:
+                is_null = shape.isNull()
+                if not is_null:
+                    box = shape.BoundBox
+                    parts.append(
+                        (
+                            "shape",
+                            round(float(getattr(shape, "Volume", 0.0)), 4),
+                            round(float(getattr(shape, "Area", 0.0)), 4),
+                            round(float(box.XMin), 4),
+                            round(float(box.YMin), 4),
+                            round(float(box.ZMin), 4),
+                            round(float(box.XMax), 4),
+                            round(float(box.YMax), 4),
+                            round(float(box.ZMax), 4),
+                        )
+                    )
+            except (AttributeError, RuntimeError, TypeError, ValueError):
+                pass
+        if type_id == "Sketcher::SketchObject":
+            parts.append(
+                (
+                    "sketch",
+                    getattr(obj, "GeometryCount", None),
+                    getattr(obj, "ConstraintCount", None),
+                )
+            )
+        extra_props = []
+        for prop_name in ("Length", "Width", "Height", "Radius", "Angle", "Placement"):
+            if hasattr(obj, prop_name):
+                with contextlib.suppress(AttributeError, RuntimeError):
+                    extra_props.append((prop_name, repr(compact_value(getattr(obj, prop_name)))))
+        if extra_props:
+            parts.append(("props", tuple(extra_props)))
+    return tuple(parts)
+
+
+def build_revision_snapshot(
+    document: Any,
+    *,
+    depth: int = 2,
+) -> dict[str, dict[str, Any]]:
+    """Capture unfiltered per-object summaries and fingerprints for delta inspect."""
+    snapshot: dict[str, dict[str, Any]] = {}
+    for obj in document.Objects:
+        summary = object_summary(obj)
+        if depth == 0:
+            summary.pop("Parents", None)
+            summary.pop("Children", None)
+        else:
+            summary["Parents"] = relationship_names(obj, "InList", depth)
+            summary["Children"] = relationship_names(obj, "OutList", depth)
+        mesh = mesh_metrics(obj)
+        if mesh is not None:
+            summary.update(mesh)
+        snapshot[obj.Name] = {
+            "summary": summary,
+            "fingerprint": _object_fingerprint(obj),
+            "filter_text": f"{obj.Name}\n{obj.Label}\n{obj.TypeId}".lower(),
+        }
+    return snapshot
+
+
+def _matches_object_filter(summary: dict[str, Any], object_filter: str | None) -> bool:
+    if object_filter is None:
+        return True
+    text = f"{summary.get('Name', '')}\n{summary.get('Label', '')}\n{summary.get('TypeId', '')}"
+    return object_filter.lower() in text.lower()
+
+
+
+def _round_numbers(value: Any, *, digits: int = 4) -> Any:
+    if isinstance(value, float):
+        return round(value, digits)
+    if isinstance(value, list):
+        return [_round_numbers(item, digits=digits) for item in value]
+    if isinstance(value, dict):
+        return {key: _round_numbers(item, digits=digits) for key, item in value.items()}
+    return value

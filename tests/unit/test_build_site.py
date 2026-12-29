@@ -28,10 +28,10 @@ def test_site_data_matches_repo_sources() -> None:
     assert build_site.OUTPUT_JSON_PATH.read_text(encoding="utf-8") == expected_json
     assert build_site.OUTPUT_JS_PATH.read_text(encoding="utf-8") == expected_js
 
-    tree = ast.parse(build_site.MCP_SERVER_PATH.read_text(encoding="utf-8"))
     tool_defs = [
         node.name
-        for node in tree.body
+        for module_path in build_site.iter_mcp_tool_paths()
+        for node in ast.parse(module_path.read_text(encoding="utf-8")).body
         if isinstance(node, ast.FunctionDef)
         and any(build_site._is_server_tool_decorator(dec) for dec in node.decorator_list)
     ]
