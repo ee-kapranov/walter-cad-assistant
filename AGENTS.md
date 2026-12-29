@@ -1,10 +1,8 @@
 # AGENTS.md — W.A.L.T.E.R. (`walter-cad-assistant`)
 
-**W.A.L.T.E.R.** (_Workbench Assistant for Live Topology, Engineering & Review_) is a live, bi-directional AI engineering partner built around the **FreeCAD — AI — Engineer** triangle.
+**W.A.L.T.E.R.** (_Workbench Assistant for Live Topology, Engineering & Review_) is a live AI engineering partner that co-edits the **live FreeCAD document DAG in memory** (the single source of truth) with the human engineer — native parametric features, zero restarts, full native Undo/Redo.
 
-Unlike script-first `text-to-CAD` pipelines that regenerate geometry from external Python scripts, W.A.L.T.E.R. treats the **live FreeCAD document DAG in memory** as the single source of truth. Both the human engineer and the AI co-edit the same native parametric model in real time with zero restarts and full native `Ctrl+Z` Undo/Redo support.
-
----
+> Detailed guidelines live in `docs/contributing/` and are read **on demand** (see §5). Keep this file small: it is re-sent on every agent turn.
 
 ## 0. Execution Gate & Token-Efficiency Protocol (Mandatory)
 
@@ -29,57 +27,30 @@ Before modifying ANY repository file or mutating the live FreeCAD document:
 - Do not switch branches or abandon uncommitted work without the engineer's explicit approval.
 - For pull requests and final handoff, identify the work branch; never present `master` as the branch containing the task changes.
 
-### 0.3 Context Hygiene & Agent Handoff (Token Efficiency)
+### 0.3 Context Hygiene & Token Budget
 
-Actively protect the context window. You MUST proactively suggest one of the following whenever it saves tokens or prevents context rot:
+- **Session budget:** at **30 turns** or **~120k context tokens**, stop, write `.walter_handoff.md` (goal, done, next steps, files touched, open risks) and continue in a fresh session. Also reset after an approved plan or a completed milestone.
+- **Locate before read:** start from `docs/CODEMAP.md` and `grep -n`; read with line ranges of ≤150 lines. Never read a file >20 KB whole.
+- **Batch per turn:** issue all independent reads/edits/checks in one turn; chain shell steps with `&&` / `;`.
+- **Quiet commands:** `pytest -q --tb=line`, `git diff --stat` before full diffs, `| tail -n 40` for long output, `./scripts/verify_local.sh --summary`.
+- **Delegate triage:** log parsing, grep audits and test-output triage go to a fast/cheap subagent that returns a 5–10 line summary. Independent QA/diff review goes to a fresh agent. Heavy architecture/TNP/FEM work stays on the primary model.
+- **Status tools:** use `update_focus`/`update_steps` only for tasks with 3+ phases.
+- **Measure:** `python3 scripts/token_report.py --days 7` (see `docs/contributing/token-efficiency.md`).
 
-- **Reset Context (`/clear` or new session):** Immediately after a Plan is approved (save the plan to a short handoff file like `.walter_handoff.md` and start a fresh Executor session) OR after completing a milestone/sprint, OR when conversation history exceeds ~10–15 turns / large logs accumulate.
-- **Spawn / Switch to a Subagent or Lighter Model:**
-  - _Read-only search, log parsing, test-output triage, grep audits_ -> delegate to a fast/cheap subagent and return only a 5–10 line summary.
-  - _Independent QA / Diff review / DFM audit_ -> run in a fresh agent with zero prior debugging history so it reviews objectively on minimal tokens.
-  - _Heavy architecture, TNP/FEM debugging, multi-module planning_ -> use the primary reasoning model.
+## 1. Repository Map (top level)
 
-## 1. Repository Map
+| Path | Role |
+|---|---|
+| `walter_bridge/` | FreeCAD in-process addon: RPC server, main-thread dispatcher, inspector, modeling, analysis, exporter |
+| `walter_mcp/` | Thin stateless MCP proxy: tool schemas, RPC client, audit |
+| `walter_tools/` | Reusable tool library (`registry.json`, `sdk.py`, `loader.py`, `tools/`, `tests/`) |
+| `skills/` | Runtime agent skills and `skills/agents/` profiles |
+| `knowledge/` | Engineering knowledge index |
+| `docs/` | `PLAN.md`, `adr/`, `contributing/`, `CODEMAP.md` |
+| `tests/` | `unit/`, `headless/`, `gui/` |
+| `scripts/` | verification, ADR check, codemap, token report, release |
 
-Keep strict separation of responsibilities across modules:
-
-```text
-walter-cad-assistant/
-├── AGENTS.md                   # This file (single source of truth for AI contributors)
-├── docs/
-│   └── PLAN.md                 # Master engineering plan, acceptance criteria, E2E benchmarks
-│   └── adr/                    # Architecture Decision Records (immutable decision log)
-│       ├── README.md           # Auto-maintained ADR index table
-│       ├── 0000-template.md    # Standard ADR template
-│       └── NNNN-kebab-title.md # Numbered architectural decisions
-├── walter_bridge/              # FreeCAD Addon / Workbench (in-process live RPC server)
-│   ├── Init.py / InitGui.py    # FreeCAD workbench registration & status indicator
-│   ├── server.py               # Background TCP/JSON-RPC server + thread-safe queue
-│   ├── dispatcher.py           # Main-thread QTimer executor & atomic transaction wrapper
-│   ├── observer.py             # DocumentObserver tracking state_revision & ConsoleObserver
-│   ├── inspector.py            # Compact DAG serializer & Gui.Selection provenance resolver
-│   ├── viewport.py             # Multi-view & cross-section snapshotter (restores camera!)
-│   ├── modeling.py             # Native PartDesign / Sketcher / VarSet / Assembly primitives
-│   ├── analysis.py             # BOPCheck, interference audit, native FEM & DFM highlighters
-│   └── exporter.py             # STEP / 3MF / STL / DXF exports with round-trip verification
-├── walter_mcp/                 # External thin MCP server proxying tool calls to walter_bridge
-│   ├── server.py               # MCP tool definitions, Pydantic/JSON schemas, image streaming
-│   └── client.py               # RPC client, timeout handling, reconnect logic
-├── walter_tools/               # Evolving library of reusable Python reinforcement tools
-│   ├── registry.json           # Machine-readable catalog with JSON Schemas & test status
-│   ├── sdk.py                  # Version shims (FreeCAD 1.0+), safe helpers, AST gate
-│   ├── loader.py               # Dynamic importer with importlib.reload() hot-reloading
-│   ├── tools/                  # Categorized reusable tools (modeling/, analysis/, dfm/, export/)
-│   └── tests/                  # Headless freecadcmd smoke tests per tool
-├── skills/                     # Modular agent skills (Markdown)
-│   ├── walter-live-workflow/   # Live DAG co-editing, revision checks, selection provenance
-│   ├── walter-design-alignment/ # Pre-mutation engineering alignment and handoffs
-│   ├── walter-native-modeling/ # Native PartDesign, DoF=0 sketches, VarSet, TNP rules
-│   ├── walter-qa-review/       # Multi-view snapshots, BOPCheck, dimensional cross-checks
-│   ├── walter-analysis-dfm/    # Native FEM (Gmsh/CalculiX), DFM rules, verified exports
-│   └── walter-tool-evolution/  # "Search -> Execute -> Promote" workflow for walter_tools/
-└── tests/                      # Unit, FreeCAD GUI integration, FEM benchmark, & E2E tests
-```
+For symbols and line numbers, read `docs/CODEMAP.md` (regenerate it with `python3 scripts/gen_codemap.py`).
 
 ## 2. Non-Negotiable Architectural Invariants
 
@@ -110,138 +81,30 @@ Violating any invariant below is considered a critical bug:
 
 - **Native-First Modeling (No Dumb Solids)**: Primary design geometry MUST be built using native parametric workbenches (`PartDesign::Body`, `Sketcher::SketchObject`, `App::VarSet`, `Assembly`, `SheetMetal`). Do NOT use `Part.show(shape)` or raw build123d / CadQuery B-Rep dumps for primary design features.
 
-- **Zero Legacy Contamination**: Do NOT import or reference build123d, CadQuery, Excalidraw, or external web CAD viewers anywhere in code or skills. FreeCAD's native viewport and kernel are the platform.## 3. Component Engineering Guidelines
+- **Zero Legacy Contamination**: Do NOT import or reference build123d, CadQuery, Excalidraw, or external web CAD viewers anywhere in code or skills. FreeCAD's native viewport and kernel are the platform.
 
-### 3.1 walter_bridge/ (FreeCAD In-Process Addon)
-
-**Target Environment**: Design primarily for FreeCAD 1.0+ (PySide6 / PySide2 compatibility via PySide import shim). Use `App::VarSet` as the default parameter container, with read/write fallback for legacy `Spreadsheet::Sheet` if already present in an existing user document.
-
-**Structured Kernel Diagnostics**: OpenCASCADE failures are often opaque. Always attach a `ConsoleObserver` during execution and return structured JSON diagnostics containing:
-
-- `error_code` (e.g., `BUSY_IN_EDIT_MODE`, `REVISION_MISMATCH`, `RECOMPUTE_FAILED`, `SKETCH_CONFLICT`, `TIMEOUT_EXCEEDED`, `NO_ACTIVE_DOCUMENT`)
-- Failing objects (`Name`, `Label`, `State`, `getStatusString()`)
-- Sketch solver state (DoF, redundant/conflicting constraint indices)
-- Captured FreeCAD console warnings/errors
-
-**Object Addressing**: Engineers frequently rename `Label` while FreeCAD preserves internal `Name`. Always expose both `Name` and `Label` in inspection outputs, and resolve mutations deterministically by `Name`.
-
-**Camera & Viewport Hygiene**: In `viewport.py`, always snapshot and restore the user's exact camera pose, visibility overrides, and display mode inside a `try...finally` block so multi-view captures never disorient the engineer.
-
-**Unsaved Documents**: Never assume `doc.FileName` is non-empty; every tool must work seamlessly on unsaved in-memory documents.
-
-### 3.2 walter_mcp/ (Thin MCP Proxy)
-
-Keep `walter_mcp` thin and stateless where possible. Do not duplicate CAD logic here.
-
-- Every tool must have strict input/output JSON Schemas and clear, concise descriptions.
-- Handle `walter_bridge` disconnects gracefully with clear remediation messages ("Start WalterBridge in FreeCAD").
-- Enforce timeouts on RPC calls so hung booleans or Gmsh meshes never deadlock the AI client.
-
-### 3.3 Native CAD & Parametric Hygiene Rules
-
-When implementing `modeling.py`, `walter_tools/`, or CAD skills, enforce these engineering standards:
-
-- **Sketches**: Every generated sketch must solve to DoF == 0 with zero redundant or conflicting constraints. Assign meaningful names to key constraints (`renameConstraint`) for stable expression references.
-
-- **TNP (Topological Naming Problem) Avoidance**: Attach new sketches to Origin planes (`XY_Plane`, `XZ_Plane`, `YZ_Plane`) or parameterized `PartDesign::DatumPlane` objects offset via `VarSet` expressions. Avoid attaching sketches to generated `FaceN` unless explicitly required (and emit a warning when done).
-
-- **Feature Ordering**: Keep dress-up features (Fillet, Chamfer, Draft) at the tail of `PartDesign::Body`. Guard against multi-solid splits inside a single Body (`len(body.Shape.Solids) != 1`).
-
-- **Verified Manufacturing Exports**: Every STEP, 3MF, STL, and DXF export MUST undergo automated round-trip verification (re-import into a temporary hidden document and check bounding box, manifold integrity/volume, or 2D hole diameters within 0.01 mm). For DXF, explicitly project along the exact face normal at 1:1 scale—never rely on active camera perspective.
-
-- **Native Analysis & DFM**: Prefer FreeCAD's native FEM workbench (Gmsh/Netgen + CalculiX for static stress & modal analysis) after checking external binary availability and running `Part.BOPCheck` pre-flight. When reporting DFM or collision issues, highlight offending `FaceN`/`EdgeN` sub-elements directly in the live FreeCAD viewport via `Gui.Selection.addSelection`.
-
-### 3.4 walter_tools/ (Python Reinforcement & Self-Evolution)
-
-Python is a force multiplier, not a replacement for native FreeCAD features.
-
-- **Search-First Policy**: Before writing ad-hoc code via `execute_freecad_python`, query `walter_tools/registry.json` via `search_reusable_tools`.
-
-- **Escape Hatch Telemetry**: `execute_freecad_python(code, reason, expected_revision)` requires a non-empty `reason` string and still runs inside an atomic `WALTER:` transaction.
-- **No AI-Generated Read Code**: AI agents MUST use `query_document` and
-  `query_sub_elements` for live model data, `query_mcp_audit` plus
-  `get_mcp_result` for execution history, and `query_project_memory` for
-  durable project context. They MUST
-  NOT generate or run client-side Python, shell parsers, or scripts to read,
-  filter, or summarize project data. `execute_freecad_python` is never a
-  read-only inspection tool and is reserved for explicitly requested,
-  engineer-supplied code.
-
-- **Hot-Reloading**: `loader.py` must reload tool modules (`importlib.reload`) on invocation so newly created or edited tools take effect without restarting FreeCAD.
-
-- **Promotion Gate**: A tool may only be marked `"test_status": "passing"` in `registry.json` if it:
-  - Passes the AST static safety gate in `sdk.py` (no arbitrary shell execution, no file deletion outside workspace, no blocking loops).
-  - Declares valid JSON Schema parameters, returns, and `min_freecad_version`.
-  - Produces clean native parametric objects (not dumb shapes) inside the transaction wrapper.
-  - Passes its automated headless `freecadcmd` test in `walter_tools/tests/`.
-
-- **Deduplication**: Extend existing tools with optional parameters rather than creating near-duplicates.
-
-### 3.5 skills/ (Agent Skill Suite)
-
-Maintain strict boundaries between the 6 skills (`walter-design-alignment`, `walter-live-workflow`, `walter-native-modeling`, `walter-qa-review`, `walter-analysis-dfm`, `walter-tool-evolution`)—zero overlapping or contradictory rules.
-
-Skills must instruct the runtime AI to inspect before editing, verify visually and geometrically (BOPCheck) after structural changes, and search `walter_tools/` before writing raw Python.
-
-## 4. Testing & Verification Standards
-
-Do not consider a task complete until relevant automated checks pass:
-
-**Pure Python Unit Tests (no GUI required):**
+## 3. Verification (must pass before a task is done)
 
 ```bash
-pytest tests/unit/
+uv run pytest tests/unit/ -q --tb=line
+./scripts/verify_local.sh --summary   # full local gate: ruff, ADR check, headless + GUI smoke
 ```
 
-Covers JSON-RPC framing, queue marshaling, optimistic locking (`state_revision`), `registry.json` schema validation, and the AST safety gate.
+Details: `docs/contributing/testing.md`.
 
-**Headless FreeCAD Tests (freecadcmd):**
+## 4. ADR Rules (summary)
 
-```bash
-freecadcmd -c "import pytest, sys; sys.exit(pytest.main(['tests/headless/', 'walter_tools/tests/']))"
-```
+- Create `docs/adr/NNNN-kebab-title.md` before or alongside changes to: the RPC protocol, error schema, threading or transactions; object/VarSet/TNP structure; external solvers or the FreeCAD baseline; the `walter_tools` registry, hot-reload or AST gate; breaking skill changes; or §2 invariants. Not for routine fixes.
+- **Strict append-only:** never edit committed ADR lines. Append status changes under `## Append-Only Log` at EOF. Supersede via a new ADR and update `docs/adr/README.md`. Enforced by `scripts/check_adr_append_only.py`.
 
-Covers parametric feature creation, DoF == 0 enforcement, VarSet stress sweeps (±30% parameter permutations with zero recompute errors and valid BOPCheck), interference detection thresholds (> 0.05 mm³), DXF/STEP round-trip accuracy (< 0.005 mm), and the FEM Euler-Bernoulli cantilever beam benchmark (< 5% analytical error).
+Full procedure: `docs/contributing/adr.md`.
 
-**Live GUI Integration Tests:**
+## 5. On-Demand Guides (read only when relevant)
 
-Verify 50 consecutive rapid mutations without Qt crashes, `BUSY_IN_EDIT_MODE` blocking, single-step `Std_Undo` rollback, `get_selection()` provenance accuracy, camera restoration after `capture_viewport()`, and live hot-reload of `walter_tools/`.
-
-## 5. Development Workflow & Code Hygiene
-
-- **Verify FreeCAD APIs**: FreeCAD Python APIs vary across 0.21, 1.0, and 1.1. Never guess property names or method signatures—verify them against the installed `freecadcmd` environment or `sdk.py` shims.
-
-- **Type Hints & Small Diffs**: Use strict Python 3.10+ type annotations, concise docstrings, and focused commits/PRs mapped to milestones in `docs/PLAN.md`.
-
-- **Git-Friendly Snapshots**: Whenever adding .FCStd test fixtures or example models, commit a deterministic `.fcstd.snapshot.json` alongside them so changes remain reviewable in Git diffs.
-
-- **No Silent Failures**: Never swallow OpenCASCADE, Qt, or solver exceptions with bare `except: pass`. Surface actionable diagnostics to both the AI and the engineer.
-
----
-
-## 6. Architecture Decision Records (ADR)
-
-All significant architectural, protocol, and CAD-workflow decisions in `walter-cad-assistant` MUST be tracked in `docs/adr/`.
-
-### 6.1 When to Create a New ADR (Mandatory Triggers)
-
-Create a new ADR **before or alongside** implementing any change that:
-
-- Modifies the `walter_bridge` <-> `walter_mcp` RPC protocol, error schema, or threading/transaction model.
-- Changes how FreeCAD objects, `VarSet` / `Spreadsheet` bindings, sketches, or TNP strategies are structured.
-- Adds or changes external solver/workbench dependencies (`Gmsh`, `CalculiX`, `Assembly`, `SheetMetal`, FreeCAD version baseline).
-- Alters the `walter_tools/` registry schema, hot-reloading mechanism, or AST security gate rules.
-- Introduces a breaking change to any of the 5 skills in `skills/` or revises an invariant in Section 2.
-
-_(Do NOT create ADRs for routine bug fixes, typo corrections, minor refactors, or individual CAD model edits.)_
-
-### 6.2 Naming, Lifecycle & Strict Append-Only Immutability
-
-- **Filename:** `docs/adr/NNNN-short-kebab-title.md` (zero-padded 4-digit monotonic number, e.g., `0006-unix-socket-transport.md`).
-- **Strict Append-Only Rule (Hard Invariant):** Once an ADR file (`0001-*.md` and higher) is committed, **ZERO edits, deletions, or reformatting are permitted anywhere inside existing lines** — including the header, typos, formatting, or the `Status:` field.
-- **Allowed Appends Only:** New information (status transitions such as `Accepted`, `Deprecated`, `Superseded by ADR-YYYY`, or clarifying addenda) MAY ONLY be appended strictly to the **very end (EOF)** of the file under a dated `## Append-Only Log` entry.
-- **Superseding Workflow:**
-  1. Create the new ADR (`docs/adr/YYYY-new-decision.md`) referencing `Supersedes: ADR-XXXX`.
-  2. Append a timestamped entry at the bottom of `docs/adr/XXXX-old-decision.md` (without touching any prior lines).
-  3. Update the current status column in `docs/adr/README.md` (the index table is mutable; ADR files are append-only).
-- **Automated Enforcement:** CI and pre-commit hooks run `scripts/check_adr_append_only.py` to reject any commit that modifies or deletes existing lines in `docs/adr/[0-9][0-9][0-9][0-9]-*.md` (excluding `0000-template.md`).
+| Read when you touch… | Guide |
+|---|---|
+| `walter_bridge/`, `walter_mcp/`, CAD modeling rules, `walter_tools/`, `skills/` | `docs/contributing/component-guidelines.md` |
+| Tests or verification | `docs/contributing/testing.md` |
+| Code style, FreeCAD API versions, fixtures | `docs/contributing/workflow.md` |
+| Creating or superseding ADRs | `docs/contributing/adr.md` |
+| Token usage and budgets | `docs/contributing/token-efficiency.md` |
