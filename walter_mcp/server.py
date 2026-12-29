@@ -272,7 +272,7 @@ class WalterMCPServer(MCPServer):
 
 server = WalterMCPServer(
     "W.A.L.T.E.R.",
-    version="0.2.1",
+    version="0.3.0",
     middleware=[AuditMiddleware(audit_log)],
     instructions=(
         "W.A.L.T.E.R. is the only interface for work on the active FreeCAD model. "

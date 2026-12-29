@@ -14,8 +14,8 @@ EngineeringKnowledgeError:53, ensure_project_memory_scaffold:57, load_manufactur
 ### scripts/build_release_bundle.py (3.8 KB, 123 lines)
 run:14, project_version:30, verify_release_source:39, build_release_bundle:56, main:83
 
-### scripts/build_site.py (15.5 KB, 435 lines)
-extract_mcp_tools:125, extract_reusable_tools:162, extract_adrs:183, extract_verification_metrics:257, build_site_data:290, render_outputs:331, parse_args:373, main:392
+### scripts/build_site.py (15.7 KB, 445 lines)
+extract_mcp_tools:125, extract_reusable_tools:162, extract_adrs:183, extract_verification_metrics:257, build_site_data:290, render_outputs:331, parse_args:383, main:402
 
 ### scripts/bump_versions.py (12.8 KB, 381 lines)
 project_version:16, bump_semver:25, replace_once:37, bump_project:46, bump_kind_from_changes:121, changelog_entries:161, write_changelog:237, main:261

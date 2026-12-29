@@ -333,6 +333,16 @@ def render_outputs(data: dict[str, Any]) -> tuple[str, str]:
     json_text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     compact_data = {
         **data,
+        "mcp_tools": [
+            [
+                tool["name"],
+                tool["category"],
+                tool["description"],
+                tool["required_params"],
+                tool["optional_params"],
+            ]
+            for tool in data["mcp_tools"]
+        ],
         "reusable_tools": [
             [
                 tool["id"],
