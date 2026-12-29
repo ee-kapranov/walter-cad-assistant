@@ -29,8 +29,8 @@ render_codemap:83, is_up_to_date:93, main:101
 ### scripts/install_addon.py (6.8 KB, 211 lines)
 addon_targets:18, status:83, install:94, uninstall:132, parse_args:146, main:196
 
-### scripts/token_report.py (9.0 KB, 273 lines)
-build_report:139, write_report:178, format_kpis:223, main:254
+### scripts/token_report.py (11.5 KB, 351 lines)
+build_report:172, write_report:238, format_kpis:285, main:316
 
 ### walter_bridge/Init.py (1.0 KB, 31 lines)
 _no public symbols_

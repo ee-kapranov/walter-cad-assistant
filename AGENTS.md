@@ -35,7 +35,7 @@ Before modifying ANY repository file or mutating the live FreeCAD document:
 - **Quiet commands:** `pytest -q --tb=line`, `git diff --stat` before full diffs, `| tail -n 40` for long output, `./scripts/verify_local.sh --summary`.
 - **Delegate triage:** log parsing, grep audits and test-output triage go to a fast/cheap subagent that returns a 5–10 line summary. Independent QA/diff review goes to a fresh agent. Heavy architecture/TNP/FEM work stays on the primary model.
 - **Status tools:** use `update_focus`/`update_steps` only for tasks with 3+ phases.
-- **Measure:** `python3 scripts/token_report.py --days 7` (see `docs/contributing/token-efficiency.md`).
+- **Measure:** `python3 scripts/token_report.py --days 7` or `--run-id <id>` (covers both `antigravity` and `antigravity-cli` brains; do not run ad-hoc shell `ls`/`wc` on `~/.gemini/.../brain/` — see `docs/contributing/token-efficiency.md`).
 
 ## 1. Repository Map (top level)
 
