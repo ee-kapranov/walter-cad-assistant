@@ -589,6 +589,7 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "get_mcp_audit_summary",
         "query_mcp_audit",
         "get_mcp_result",
+        "query_mcp_result",
         "get_project_memory",
         "query_project_memory",
         "append_project_memory",
@@ -674,10 +675,17 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert tools["query_document"].input_schema["properties"]["limit"]["maximum"] == 200
     assert tools["query_document"].input_schema["properties"]["fields"]["anyOf"][0] == {
         "items": {
-            "enum": ["identity", "properties", "expressions", "shape", "sketch"],
+            "enum": [
+                "identity",
+                "properties",
+                "expressions",
+                "shape",
+                "sketch",
+                "sketch_summary",
+            ],
             "type": "string",
         },
-        "maxItems": 5,
+        "maxItems": 6,
         "minItems": 1,
         "type": "array",
     }
@@ -686,6 +694,8 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert tools["query_sub_elements"].annotations.read_only_hint is True
     assert tools["query_sub_elements"].input_schema["properties"]["limit"]["maximum"] == 500
     assert tools["get_mcp_result"].annotations.read_only_hint is True
+    assert tools["query_mcp_result"].annotations.read_only_hint is True
+    assert tools["query_mcp_result"].input_schema["properties"]["limit"]["maximum"] == 200
     assert tools["query_project_memory"].annotations.read_only_hint is True
     assert tools["get_verification_results"].annotations.read_only_hint is True
     assert tools["query_verification_results"].annotations.read_only_hint is True
@@ -1600,6 +1610,7 @@ def test_mcp_documentation_tools_forward_strict_options(
                 "object_names": ["RoverParams"],
                 "fields": ["properties", "expressions"],
                 "property_names": ["wheelbase"],
+                "compact": False,
                 "offset": 2,
                 "limit": 5,
             },
@@ -1980,3 +1991,232 @@ def test_audit_middleware_marks_mapping_and_object_errors(
     assert events[0]["status"] == "error"
     assert events[0]["result"]["isError"] is True
     assert events[1]["status"] == "error"
+
+
+def test_audit_query_compact_returns_concise_rows(tmp_path: Path) -> None:
+    audit = McpAuditLog(tmp_path / "audit.jsonl")
+    audit.record(
+        "mcp_tool_call",
+        tool_name="query_sub_elements",
+        status="ok",
+        duration_ms=12.345,
+        result={"result_id": "res-123", "summary": "large payload omitted"},
+    )
+    audit.record(
+        "bridge_call",
+        method="set_parameter",
+        status="error",
+        duration_ms=4.567,
+        error="REVISION_MISMATCH",
+    )
+
+    page = audit.query(compact=True, limit=10)
+    assert page["filters"]["compact"] is True
+    assert page["returned_count"] == 2
+    err_row, ok_row = page["events"]
+    assert err_row["method"] == "set_parameter"
+    assert err_row["duration_ms"] == 4.6
+    assert err_row["error"] == "REVISION_MISMATCH"
+    assert ok_row["tool_name"] == "query_sub_elements"
+    assert ok_row["duration_ms"] == 12.3
+    assert ok_row["result_id"] == "res-123"
+    assert "result" not in ok_row
+
+
+def test_audit_query_result_filters_projects_and_sorts(tmp_path: Path) -> None:
+    audit = McpAuditLog(tmp_path / "audit.jsonl")
+    result_id = audit.store_result(
+        method="query_sub_elements",
+        bridge_request_id=42,
+        result={
+            "sub_elements": [
+                {
+                    "sub_element": "Face1",
+                    "area": 50.0,
+                    "bounding_box": {"z_min": 0.0, "z_max": 0.0},
+                    "geometry_type": "plane",
+                },
+                {
+                    "sub_element": "Face2",
+                    "area": 250.0,
+                    "bounding_box": {"z_min": 80.0, "z_max": 80.0},
+                    "geometry_type": "plane",
+                },
+                {
+                    "sub_element": "Face3",
+                    "area": 120.0,
+                    "bounding_box": {"z_min": 75.0, "z_max": 75.0},
+                    "geometry_type": "cylinder",
+                },
+            ]
+        },
+    )
+    assert result_id is not None
+
+    # Auto-detects sub_elements list, filters by nested dot-path, sorts, and projects
+    filtered = audit.query_result(
+        result_id=result_id,
+        where=[
+            {"field": "bounding_box.z_min", "op": "gte", "value": 70.0},
+            {"field": "geometry_type", "op": "contains", "value": "PLAN"},
+        ],
+        select=["sub_element", "area", "bounding_box.z_min"],
+        sort_by="area",
+        descending=True,
+    )
+    assert filtered["found"] is True
+    assert filtered["item_path"] == "sub_elements"
+    assert filtered["total_count"] == 3
+    assert filtered["matched_count"] == 1
+    assert filtered["items"] == [
+        {"sub_element": "Face2", "area": 250.0, "bounding_box.z_min": 80.0}
+    ]
+
+    # Explicit in/exists/ne operators and missing sort key pushed to end
+    with_ne = audit.query_result(
+        bridge_request_id=42,
+        item_path="sub_elements",
+        where=[
+            {"field": "sub_element", "op": "in", "value": ["Face1", "Face3"]},
+            {"field": "missing_key", "op": "exists", "value": False},
+        ],
+        sort_by="area",
+        descending=False,
+        limit=1,
+        offset=1,
+    )
+    assert with_ne["matched_count"] == 2
+    assert with_ne["returned_count"] == 1
+    assert with_ne["items"][0]["sub_element"] == "Face3"
+
+    # Non-existent item_path raises ValueError
+    with pytest.raises(ValueError, match="item_path"):
+        audit.query_result(result_id=result_id, item_path="does_not_exist")
+
+    # Invalid dot-path raises ValueError
+    with pytest.raises(ValueError, match="dot-path"):
+        audit.query_result(result_id=result_id, select=["bad..path"])
+
+
+def _make_compact_faces_payload(count: int) -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "doc_name": "Assembly_v2",
+        "untrusted_model_metadata": True,
+        "state_revision": 2115,
+        "object": {"Name": "Body005", "Label": "Pusher", "TypeId": "App::Link"},
+        "coordinate_space": "object_shape",
+        "filters": {"sub_element_types": ["face"], "compact": True},
+        "total_count": count,
+        "returned_count": count,
+        "offset": 0,
+        "limit": 500,
+        "sub_elements": [
+            {
+                "sub_element": f"Face{i}",
+                "geometry_type": "plane",
+                "bbox": [45.5773, 4.7215, -291.2259, 50.2773, 4.7215, -288.7259],
+                "area": 11.75,
+                "normal": [0.0, 1.0, 0.0],
+            }
+            for i in range(1, count + 1)
+        ],
+    }
+
+
+def test_call_tool_minifies_compact_faces_without_truncation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = _make_compact_faces_payload(38)
+    assert len(json.dumps(payload, indent=2).encode("utf-8")) > 8500
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda *_args, **_kwargs: payload,
+    )
+    monkeypatch.delenv("WALTER_MAX_INLINE_BYTES", raising=False)
+
+    result = asyncio.run(
+        mcp_server.call_tool(
+            "query_sub_elements",
+            {"object_name": "Body005", "sub_element_types": ["face"], "compact": True},
+        )
+    )
+
+    assert result.is_error is False
+    raw = result.content[0].text
+    assert len(raw.encode("utf-8")) <= 8500
+    parsed = json.loads(raw)
+    assert "truncated_for_inline" not in parsed
+    assert len(parsed["sub_elements"]) == 38
+    assert "\n  " not in raw
+
+
+def test_call_tool_trims_oversized_result_and_links_full_stored_record(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    temp_audit = McpAuditLog(tmp_path / "audit.jsonl")
+    payload = _make_compact_faces_payload(150)
+
+    def fake_call(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        temp_audit.store_result(
+            method="query_sub_elements",
+            bridge_request_id=99,
+            result=payload,
+        )
+        return payload
+
+    monkeypatch.setattr("walter_mcp.server.audit_log", temp_audit)
+    monkeypatch.setattr("walter_mcp.server.client.call", fake_call)
+    monkeypatch.delenv("WALTER_MAX_INLINE_BYTES", raising=False)
+
+    result = asyncio.run(
+        mcp_server.call_tool(
+            "query_sub_elements",
+            {"object_name": "Body005", "sub_element_types": ["face"], "compact": True},
+        )
+    )
+
+    assert result.is_error is False
+    raw = result.content[0].text
+    assert len(raw.encode("utf-8")) <= 8500
+    parsed = json.loads(raw)
+    assert parsed["truncated_for_inline"] is True
+    kept = parsed["inline_returned_count"]
+    assert 0 < kept < 150
+    assert parsed["returned_count"] == kept
+    assert parsed["next_offset"] == kept
+    assert result.structured_content["truncated_for_inline"] is True
+    assert len(result.structured_content["sub_elements"]) == kept
+    stored_id = parsed["result_id"]
+    assert isinstance(stored_id, str) and stored_id
+
+    # query_mcp_result must still see all 150 untruncated faces
+    full_query = temp_audit.query_result(
+        result_id=stored_id,
+        where=[{"field": "sub_element", "op": "eq", "value": "Face150"}],
+    )
+    assert full_query["found"] is True
+    assert full_query["total_count"] == 150
+    assert full_query["matched_count"] == 1
+    assert full_query["items"][0]["sub_element"] == "Face150"
+
+
+def test_call_tool_inline_budget_disabled_with_zero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = _make_compact_faces_payload(38)
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda *_args, **_kwargs: payload,
+    )
+    monkeypatch.setenv("WALTER_MAX_INLINE_BYTES", "0")
+
+    result = asyncio.run(
+        mcp_server.call_tool(
+            "query_sub_elements",
+            {"object_name": "Body005", "sub_element_types": ["face"], "compact": True},
+        )
+    )
+
+    assert len(result.content[0].text.encode("utf-8")) > 8500

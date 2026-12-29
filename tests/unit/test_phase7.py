@@ -126,7 +126,7 @@ def test_slice_for_3d_printing_missing_orca_is_structured(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    output_3mf = tmp_path / "part.3mf"
+    output_3mf = tmp_path / "nested" / "part.3mf"
     monkeypatch.setattr(
         slicer_module,
         "export_manufacturing",
@@ -135,6 +135,11 @@ def test_slice_for_3d_printing_missing_orca_is_structured(
             "verified": True,
         },
     )
+    monkeypatch.delenv("WALTER_ORCASLICER_BINARY", raising=False)
+    monkeypatch.setattr(slicer_module.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(slicer_module, "_discover_orca_appimage", lambda: None)
+
+    # Auto-creates missing parent directory and returns SLICER_UNAVAILABLE when none found
     with pytest.raises(WalterRpcError) as exc_info:
         slicer_module.slice_for_3d_printing(
             SimpleNamespace(),
@@ -143,10 +148,151 @@ def test_slice_for_3d_printing_missing_orca_is_structured(
             {
                 "object_names": ["Box"],
                 "output_3mf": str(output_3mf),
-                "orca_slicer_binary": "/missing/orca-slicer",
             },
         )
-    assert exc_info.value.error_code in {"SLICER_UNAVAILABLE", "SLICER_FAILED"}
+    assert output_3mf.parent.is_dir()
+    assert exc_info.value.error_code == "SLICER_UNAVAILABLE"
+
+
+def test_slice_for_3d_printing_uses_orcaslicer_2x_cli_and_parses_statistics(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+    import subprocess
+
+    output_3mf = tmp_path / "auto_dir" / "box.3mf"
+    user_process = tmp_path / "user_process.json"
+    user_process.write_text(
+        json.dumps(
+            {
+                "type": "process",
+                "name": "MyCustomProcess",
+                "inherits": "0.20mm Standard @Creality K1C",
+                "wall_loops": "4",
+            }
+        ),
+        encoding="utf-8",
+    )
+    captured: dict[str, object] = {}
+
+    def fake_export(_app, _doc, _rev, params):
+        target = Path(params["output_path"])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"fake3mf")
+        return {"output_path": str(target), "verified": True}
+
+    def fake_run(cmd, **_kwargs):
+        captured["cmd"] = list(cmd)
+        # Verify flattened JSONs were passed and 'inherits' stripped
+        load_idx = cmd.index("--load-settings") + 1
+        machine_p, process_p = [Path(p) for p in cmd[load_idx].split(";")]
+        fil_p = Path(cmd[cmd.index("--load-filaments") + 1])
+        captured["machine"] = json.loads(machine_p.read_text(encoding="utf-8"))
+        captured["process"] = json.loads(process_p.read_text(encoding="utf-8"))
+        captured["filament"] = json.loads(fil_p.read_text(encoding="utf-8"))
+
+        out_dir = Path(cmd[cmd.index("--outputdir") + 1])
+        stats = {
+            "summary": {
+                "time": 1200.5,
+                "travel_time": 180.25,
+                "volume": 50000.0,
+                "weight": 63.5,
+                "layer_count": 100,
+                "filaments": [
+                    {
+                        "length": 20800.1,
+                        "support": {"volume": 2500.0},
+                    }
+                ],
+                "features": {
+                    "Outer wall": {"time": 300.0, "weight": 15.2},
+                    "Inner wall": {"time": 400.0, "weight": 20.1},
+                },
+            },
+            "layers": [
+                {"z": 1.0, "time": 100.0, "travel_time": 10.0, "volume": 5000.0, "weight": 6.35},
+                {"z": 2.0, "time": 200.0, "travel_time": 20.0, "volume": 10000.0, "weight": 12.7},
+                {"z": 10.0, "time": 300.0, "travel_time": 30.0, "volume": 15000.0, "weight": 19.05},
+            ],
+        }
+        (out_dir / "plate_1.statistics.json").write_text(json.dumps(stats), encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(slicer_module, "export_manufacturing", fake_export)
+    monkeypatch.setattr(slicer_module.subprocess, "run", fake_run)
+
+    result = slicer_module.slice_for_3d_printing(
+        SimpleNamespace(),
+        FakeSliceDocument(),
+        7,
+        {
+            "object_names": ["Box"],
+            "output_3mf": str(output_3mf),
+            "printer_profile": "creality_k1c",
+            "process_profile": str(user_process),
+            "nozzle_mm": 0.4,
+            "layer_height_mm": 0.28,
+            "speed_mm_s": 200,
+            "infill_percent": 0,
+            "material": "PETG",
+            "orca_slicer_binary": "/opt/orca/OrcaSlicer.AppImage",
+            "z_bands": [
+                {"label": "Floor", "z_min": 0.0, "z_max": 3.0},
+                {"label": "Walls", "z_min": 3.0, "z_max": 20.0},
+            ],
+        },
+    )
+
+    cmd = captured["cmd"]
+    assert isinstance(cmd, list)
+    assert "--printer" not in cmd
+    assert "--filament" not in cmd
+    assert "--load-settings" in cmd
+    assert "--load-filaments" in cmd
+    assert "--export-statistics" in cmd
+    assert captured["machine"]["printer_model"] == "Creality K1C"
+    assert captured["machine"]["nozzle_diameter"] == ["0.4"]
+    assert "inherits" not in captured["process"]
+    assert captured["process"]["wall_loops"] == "4"
+    assert captured["process"]["layer_height"] == "0.28"
+    assert captured["process"]["outer_wall_speed"] == "200"
+    assert captured["process"]["sparse_infill_density"] == "0%"
+    assert captured["filament"]["filament_type"] == ["PETG"]
+    assert result["print_time_seconds"] == pytest.approx(1200.5)
+    assert result["travel_time_seconds"] == pytest.approx(180.25)
+    assert result["filament_grams"] == pytest.approx(63.5)
+    assert result["filament_length_mm"] == pytest.approx(20800.1)
+    assert result["layer_count"] == 100
+    assert result["support_volume_ratio"] == pytest.approx(0.05)
+    assert result["feature_breakdown"]["Outer wall"] == {"time_s": 300.0, "weight_g": 15.2}
+    assert result["z_band_breakdown"] == [
+        {
+            "label": "Floor",
+            "z_min": 0.0,
+            "z_max": 3.0,
+            "layer_count": 2,
+            "time_seconds": 300.0,
+            "time_share_pct": pytest.approx(24.99, abs=0.01),
+            "travel_time_seconds": 30.0,
+            "volume_mm3": 15000.0,
+            "weight_grams": 19.05,
+        },
+        {
+            "label": "Walls",
+            "z_min": 3.0,
+            "z_max": 20.0,
+            "layer_count": 1,
+            "time_seconds": 300.0,
+            "time_share_pct": pytest.approx(24.99, abs=0.01),
+            "travel_time_seconds": 30.0,
+            "volume_mm3": 15000.0,
+            "weight_grams": 19.05,
+        },
+    ]
+    assert result["gcode_output"] is None
+    assert result["state_revision"] == 7
 
 
 def test_phase7_slicer_and_drawing_are_export_toolset() -> None:

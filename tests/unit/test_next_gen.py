@@ -114,7 +114,7 @@ def test_toolset_profiles_have_exact_membership_and_cover_every_mcp_tool() -> No
 
     assert set(membership["local"]) == expected_local
     assert len(expected_local) == 16
-    assert len(membership["core"]) == 26
+    assert len(membership["core"]) == 27
     assert len(membership["partdesign"]) == 24
     assert len(membership["assembly"]) == 3
     assert len(membership["sheetmetal"]) == 3
@@ -131,7 +131,7 @@ def test_toolset_profiles_have_exact_membership_and_cover_every_mcp_tool() -> No
 
     registered = {tool.name for tool in asyncio.run(server.list_tools())}
     assert resolve_toolsets("all") == registered
-    assert len(registered) == 73
+    assert len(registered) == 74
 
 
 def test_toolset_parser_rejects_unknown_profile() -> None:
