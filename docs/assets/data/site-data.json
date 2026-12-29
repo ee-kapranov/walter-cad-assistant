@@ -10,8 +10,8 @@
   "counts": {
     "mcp_tools": 74,
     "reusable_tools": 10,
-    "adrs": 74,
-    "unit_tests": 512,
+    "adrs": 75,
+    "unit_tests": 513,
     "headless_tests": 63,
     "gui_scripts": 13,
     "e2e_scripts": 4
@@ -673,7 +673,7 @@
     {
       "name": "capture_viewport",
       "category": "Inspection & Lifecycle",
-      "description": "Capture native FreeCAD views, optionally clipped, without moving the final camera.",
+      "description": "Capture native FreeCAD views, optionally staging PNGs for O.S.C.A.R. without images.",
       "required_params": [],
       "optional_params": [
         "doc_name",
@@ -683,7 +683,9 @@
         "resolution",
         "output_dir",
         "overwrite",
-        "frame_object_name"
+        "frame_object_name",
+        "stage_for_oscar",
+        "return_images"
       ]
     },
     {
@@ -2375,13 +2377,26 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0075",
+      "href": "adr/0075-universal-oscar-image-routing.md",
+      "title": "Universal O.S.C.A.R. Image Routing and Zero-Image Viewport Staging",
+      "status": "Accepted",
+      "date": "2026-12-29",
+      "affected_modules": [
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 512,
-    "unit_test_functions": 381,
+    "unit_tests": 513,
+    "unit_test_functions": 382,
     "unit_test_files": 37,
     "headless_tests": 63,
     "headless_test_files": 14,

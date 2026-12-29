@@ -316,10 +316,15 @@ server = WalterMCPServer(
         "The AI must not generate code for data inspection; if no read-only MCP tool "
         "can express a required query, stop and report the missing W.A.L.T.E.R. "
         "capability instead of executing generated code. "
-        "For photo-to-part work, use oscar-mcp for image ingest, calibration, "
-        "feature extraction, engineer-confirmed context, and CAD-photo comparison; "
-        "use W.A.L.T.E.R. attach_reference_image and persistent capture_viewport "
-        "only for the native FreeCAD handoff. "
+        "For all image-based work — CAD model render inspection/diff, user sketch "
+        "images, and user dimension or physical-part photos — route images through "
+        "oscar-mcp (analyze_model_renders, analyze_sketch_image, or ingest_photo_set + "
+        "calibrate_plane + extract_part_features) by local path / asset_id instead of "
+        "flooding the chat with full images. Use W.A.L.T.E.R. capture_viewport with "
+        "stage_for_oscar=True (or output_dir) and return_images=False to pass PNG paths "
+        "to oscar-mcp without inline Image tokens, and use attach_reference_image for "
+        "calibrated planes. Prefer exact B-Rep tools (query_document, audit_geometry, "
+        "audit_dfm) before taking screenshots. "
         "If the bridge is unavailable or the document is in edit mode, stop and tell "
         "the engineer to start the W.A.L.T.E.R. bridge or finish the FreeCAD task panel."
     ),
@@ -2247,6 +2252,29 @@ def get_selection(doc_name: str | None = None) -> dict[str, Any]:
     return client.call("get_selection", _params(doc_name=doc_name))
 
 
+def _oscar_handoff_dir() -> Path:
+    configured = os.environ.get("WALTER_OSCAR_HANDOFF_DIR")
+    if configured:
+        return Path(configured).expanduser().resolve()
+    return (Path.home() / ".cache" / "walter-cad" / "oscar_handoff").resolve()
+
+
+def _stage_viewport_images_for_oscar(images: list[dict[str, Any]]) -> None:
+    batch_dir = _oscar_handoff_dir() / uuid4().hex
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    for idx, image in enumerate(images):
+        encoded = image.get("data_base64")
+        if not isinstance(encoded, str) or not encoded:
+            continue
+        view = str(image.get("view") or f"view_{idx}")
+        safe_view = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in view)
+        dest = batch_dir / f"{safe_view}.png"
+        tmp = dest.with_suffix(".tmp")
+        tmp.write_bytes(base64.b64decode(encoded))
+        tmp.replace(dest)
+        image["output_path"] = str(dest)
+
+
 @server.tool(structured_output=False)
 def capture_viewport(
     doc_name: str | None = None,
@@ -2257,8 +2285,10 @@ def capture_viewport(
     output_dir: str | None = None,
     overwrite: bool = False,
     frame_object_name: Annotated[str | None, Field(min_length=1)] = None,
+    stage_for_oscar: bool = False,
+    return_images: bool | None = None,
 ) -> list[Any]:
-    """Capture native FreeCAD views, optionally clipped, without moving the final camera."""
+    """Capture native FreeCAD views, optionally staging PNGs for O.S.C.A.R. without images."""
     method = "capture_viewport_asset" if output_dir is not None else "capture_viewport"
     result = client.call(
         method,
@@ -2274,15 +2304,23 @@ def capture_viewport(
         ),
     )
     images = result.pop("images")
+    if stage_for_oscar and output_dir is None:
+        _stage_viewport_images_for_oscar(images)
     result["images"] = [
         {key: value for key, value in image.items() if key != "data_base64"} for image in images
     ]
-    content: list[Any] = [result]
-    content.extend(
-        Image(data=base64.b64decode(image["data_base64"]), format="png")
-        for image in images
-        if "data_base64" in image
+    include_images = (
+        (not stage_for_oscar and output_dir is None)
+        if return_images is None
+        else return_images
     )
+    content: list[Any] = [result]
+    if include_images:
+        content.extend(
+            Image(data=base64.b64decode(image["data_base64"]), format="png")
+            for image in images
+            if "data_base64" in image
+        )
     return content
 
 
