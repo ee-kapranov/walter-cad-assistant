@@ -1644,7 +1644,7 @@ def test_mcp_documentation_tools_forward_strict_options(
                 "object_names": ["RoverParams"],
                 "fields": ["properties", "expressions"],
                 "property_names": ["wheelbase"],
-                "compact": False,
+                "compact": True,
                 "offset": 2,
                 "limit": 5,
             },
@@ -2254,3 +2254,110 @@ def test_call_tool_inline_budget_disabled_with_zero(
     )
 
     assert len(result.content[0].text.encode("utf-8")) > 8500
+
+
+def test_default_compact_true_for_query_and_audit_tools() -> None:
+    tools = {tool.name: tool for tool in asyncio.run(mcp_server.list_tools())}
+    assert tools["query_document"].input_schema["properties"]["compact"]["default"] is True
+    assert tools["query_sub_elements"].input_schema["properties"]["compact"]["default"] is True
+    assert tools["query_mcp_audit"].input_schema["properties"]["compact"]["default"] is True
+    assert tools["audit_dfm"].input_schema["properties"]["compact"]["default"] is True
+    assert "since_revision" in tools["inspect_document"].input_schema["properties"]
+
+
+def test_audit_query_defaults_to_compact_and_preserves_full(tmp_path: Path) -> None:
+    audit = McpAuditLog(tmp_path / "audit.jsonl")
+    audit.record("mcp_tool_call", tool_name="query_document", status="ok", arguments={"x": 1})
+    default_page = audit.query(limit=10)
+    assert default_page["filters"]["compact"] is True
+    assert "arguments" not in default_page["events"][0]
+
+    full_page = audit.query(compact=False, limit=10)
+    assert full_page["filters"]["compact"] is False
+    assert full_page["events"][0]["arguments"] == {"x": 1}
+
+
+def test_mcp_audit_dfm_compact_groups_and_preserves_full_result(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    temp_audit = McpAuditLog(tmp_path / "audit.jsonl", enabled=True)
+    raw_violations = [
+        {
+            "code": "MAX_OVERHANG_ANGLE",
+            "severity": "error",
+            "object_name": "Body",
+            "sub_elements": [f"Face{i}"],
+            "measured": 50.123456 + i * 0.0001,
+            "limit": 45.0,
+        }
+        for i in range(1, 6)
+    ] + [
+        {
+            "code": "MIN_WALL_THICKNESS",
+            "severity": "warning",
+            "object_name": "Rib",
+            "sub_elements": ["Face9"],
+            "measured": 0.4,
+            "limit": 0.8,
+        }
+    ]
+    raw_payload = {
+        "doc_name": "Doc",
+        "file_path": None,
+        "state_revision": 4,
+        "process": "fdm",
+        "valid": False,
+        "violation_count": len(raw_violations),
+        "violations": raw_violations,
+        "scope_limitations": [],
+        "geometry": {"valid_geometry": True, "interference": False},
+    }
+    def fake_call(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        temp_audit.store_result(
+            method="audit_dfm",
+            bridge_request_id=101,
+            result=raw_payload,
+        )
+        return raw_payload
+
+    monkeypatch.setattr("walter_mcp.server.audit_log", temp_audit)
+    monkeypatch.setattr("walter_mcp.server.client.call", fake_call)
+
+    compact_call = asyncio.run(
+        mcp_server.call_tool("audit_dfm", {"object_names": ["Body", "Rib"], "process": "fdm"})
+    )
+    assert compact_call.is_error is False
+    compact_res = compact_call.structured_content
+    assert compact_res["compact"] is True
+    assert compact_res["violation_count"] == 6
+    assert compact_res["rule_count"] == 2
+    assert len(compact_res["violations"]) == 2
+    overhang_group = next(
+        g for g in compact_res["violations"] if g["code"] == "MAX_OVERHANG_ANGLE"
+    )
+    assert overhang_group["count"] == 5
+    assert overhang_group["object_names"] == ["Body"]
+    assert len(overhang_group["examples"]) == 3
+    assert overhang_group["examples"][0]["measured"] == 50.1236
+    assert "result_id" in compact_res
+    assert "hint" in compact_res
+
+    stored = temp_audit.query_result(
+        result_id=compact_res["result_id"],
+        item_path="violations",
+    )
+    assert stored["found"] is True
+    assert stored["total_count"] == 6
+
+    full_call = asyncio.run(
+        mcp_server.call_tool(
+            "audit_dfm",
+            {"object_names": ["Body", "Rib"], "process": "fdm", "compact": False},
+        )
+    )
+    assert full_call.is_error is False
+    full_res = full_call.structured_content
+    assert full_res["compact"] is False
+    assert len(full_res["violations"]) == 6
+    assert full_res["violations"][0]["sub_elements"] == ["Face1"]

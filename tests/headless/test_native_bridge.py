@@ -342,3 +342,63 @@ def test_compact_and_spatial_query_filters(bridge, document) -> None:
     assert sorted_faces["returned_count"] == 2
     assert sorted_faces["sub_elements"][0]["area"] == 800.0
     assert sorted_faces["sub_elements"][1]["area"] == 800.0
+
+
+def test_delta_inspect_and_default_compact(bridge, document) -> None:
+    initial = bridge.execute("inspect_document", {})
+    rev0 = initial["state_revision"]
+
+    unchanged = bridge.execute("inspect_document", {"since_revision": rev0})
+    assert unchanged["delta"] is True
+    assert unchanged["changed"] is False
+    assert unchanged["added"] == []
+    assert unchanged["modified"] == []
+    assert unchanged["removed"] == []
+
+    created = bridge.execute(
+        "create_box",
+        {
+            "expected_revision": rev0,
+            "body_name": "DeltaBody",
+            "object_name": "DeltaBox",
+            "length": 10,
+            "width": 10,
+            "height": 10,
+        },
+    )
+    rev1 = created["state_revision"]
+    delta_add = bridge.execute("inspect_document", {"since_revision": rev0})
+    assert delta_add["delta"] is True
+    assert delta_add["changed"] is True
+    assert any(item["Name"] == "DeltaBox" for item in delta_add["added"])
+
+    resized = bridge.execute(
+        "resize_box",
+        {
+            "expected_revision": rev1,
+            "object_name": "DeltaBox",
+            "length": 25,
+            "width": 10,
+            "height": 10,
+        },
+    )
+    rev2 = resized["state_revision"]
+    delta_mod = bridge.execute("inspect_document", {"since_revision": rev1})
+    assert delta_mod["delta"] is True
+    assert delta_mod["changed"] is True
+    assert any(item["Name"] == "DeltaBox" for item in delta_mod["modified"])
+
+    default_query = bridge.execute(
+        "query_document",
+        {"object_names": ["DeltaBox"], "fields": ["identity", "shape"]},
+    )
+    assert default_query["filters"]["compact"] is True
+    assert "Parents" not in default_query["objects"][0]
+
+    default_sub = bridge.execute(
+        "query_sub_elements",
+        {"object_name": "DeltaBox", "sub_element_types": ["face"], "limit": 2},
+    )
+    assert default_sub["filters"]["compact"] is True
+    assert "Children" not in default_sub["object"]
+    assert rev2 > rev1 > rev0

@@ -2,7 +2,7 @@
   "project": {
     "name": "W.A.L.T.E.R.",
     "full_name": "Workbench Assistant for Live Topology, Engineering & Review",
-    "protocol_version": "0.3.0",
+    "protocol_version": "0.4.0",
     "bridge_host": "127.0.0.1",
     "bridge_port": 43871,
     "freecad_version": "1.1.1"
@@ -10,312 +10,68 @@
   "counts": {
     "mcp_tools": 74,
     "reusable_tools": 10,
-    "adrs": 75,
-    "unit_tests": 513,
-    "headless_tests": 63,
+    "adrs": 76,
+    "unit_tests": 519,
+    "headless_tests": 64,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
   "mcp_categories": {
+    "Audit & DFM": 2,
     "Inspection & Lifecycle": 29,
-    "Assembly & SheetMetal": 8,
     "CAM": 6,
     "FEM": 1,
-    "Audit & DFM": 2,
+    "Tools & Python": 5,
     "Export & Docs": 6,
     "Modeling": 17,
-    "Tools & Python": 5
+    "Assembly & SheetMetal": 8
   },
   "mcp_tools": [
     {
-      "name": "bridge_hello",
-      "category": "Inspection & Lifecycle",
-      "description": "Check W.A.L.T.E.R. connectivity, protocol compatibility, and active document state.",
-      "required_params": [],
-      "optional_params": []
-    },
-    {
-      "name": "create_document",
-      "category": "Inspection & Lifecycle",
-      "description": "Create and save a new FCStd, optionally through FreeCAD's Save File dialog.",
-      "required_params": [],
-      "optional_params": [
-        "name",
-        "file_path",
-        "use_file_dialog"
-      ]
-    },
-    {
-      "name": "save_document_as",
-      "category": "Inspection & Lifecycle",
-      "description": "Save the live FreeCAD document to an audited .FCStd path as one transaction.",
+      "name": "audit_geometry",
+      "category": "Audit & DFM",
+      "description": "Audit native geometry validity and thresholded pairwise interference read-only.",
       "required_params": [
-        "output_path",
-        "expected_revision"
+        "object_names"
       ],
       "optional_params": [
-        "overwrite",
+        "interference_threshold",
         "doc_name"
       ]
     },
     {
-      "name": "open_document",
-      "category": "Inspection & Lifecycle",
-      "description": "Open and activate an FCStd; relative paths use the active file directory.",
+      "name": "audit_dfm",
+      "category": "Audit & DFM",
+      "description": "Audit native FDM, SheetMetal, or CNC DFM rules with exact sub-element highlighting.",
       "required_params": [
-        "file_path"
-      ],
-      "optional_params": []
-    },
-    {
-      "name": "activate_document",
-      "category": "Inspection & Lifecycle",
-      "description": "Switch to an already open FreeCAD document without closing or reloading it.",
-      "required_params": [
-        "doc_name"
-      ],
-      "optional_params": []
-    },
-    {
-      "name": "get_request_status",
-      "category": "Inspection & Lifecycle",
-      "description": "Return the authoritative bridge journal state for one mutating request.",
-      "required_params": [
-        "request_id"
-      ],
-      "optional_params": []
-    },
-    {
-      "name": "set_agent_status",
-      "category": "Inspection & Lifecycle",
-      "description": "Set the live, non-persistent agent activity indicator.",
-      "required_params": [
-        "state"
+        "object_names"
       ],
       "optional_params": [
-        "stage_label",
-        "ttl_seconds"
-      ]
-    },
-    {
-      "name": "get_agent_status",
-      "category": "Inspection & Lifecycle",
-      "description": "Return the live activity indicator without changing document state.",
-      "required_params": [],
-      "optional_params": []
-    },
-    {
-      "name": "get_background_job_status",
-      "category": "Inspection & Lifecycle",
-      "description": "Return the bounded status of one isolated background job.",
-      "required_params": [
-        "job_id"
-      ],
-      "optional_params": []
-    },
-    {
-      "name": "cancel_background_job",
-      "category": "Inspection & Lifecycle",
-      "description": "Request hard cancellation of one isolated background job.",
-      "required_params": [
-        "job_id"
-      ],
-      "optional_params": []
-    },
-    {
-      "name": "get_mcp_audit_summary",
-      "category": "Inspection & Lifecycle",
-      "description": "Summarize the local MCP/bridge audit trail without exposing payload contents.",
-      "required_params": [],
-      "optional_params": [
-        "limit"
-      ]
-    },
-    {
-      "name": "query_mcp_audit",
-      "category": "Inspection & Lifecycle",
-      "description": "Query sanitized local MCP/bridge audit events without running parsers.",
-      "required_params": [],
-      "optional_params": [
-        "event_types",
-        "tool_names",
-        "methods",
-        "statuses",
-        "trace_id",
-        "contains",
-        "since",
-        "until",
+        "process",
+        "vendor_profile",
+        "min_wall_thickness",
+        "max_overhang_angle",
+        "min_bend_radius_factor",
+        "min_bend_feature_clearance",
+        "min_k_factor",
+        "max_k_factor",
+        "min_internal_corner_radius",
+        "max_tool_reach",
+        "stock_object_name",
+        "stock_allowance",
+        "fixture_object_names",
+        "tool_diameter",
+        "holder_diameter",
+        "tool_stickout",
+        "tool_taper_angle",
+        "tool_axis",
+        "pull_direction",
+        "min_draft_angle",
+        "max_wall_thickness_ratio",
+        "lateral_toolpath_points",
+        "interference_threshold",
+        "highlight",
         "compact",
-        "offset",
-        "limit"
-      ]
-    },
-    {
-      "name": "get_mcp_result",
-      "category": "Inspection & Lifecycle",
-      "description": "Retrieve one bounded sanitized structured MCP bridge result.",
-      "required_params": [],
-      "optional_params": [
-        "result_id",
-        "trace_id",
-        "bridge_request_id"
-      ]
-    },
-    {
-      "name": "query_mcp_result",
-      "category": "Inspection & Lifecycle",
-      "description": "Filter, project, sort, and paginate a stored structured MCP result.",
-      "required_params": [],
-      "optional_params": [
-        "result_id",
-        "trace_id",
-        "bridge_request_id",
-        "item_path",
-        "where",
-        "select",
-        "sort_by",
-        "descending",
-        "offset",
-        "limit"
-      ]
-    },
-    {
-      "name": "get_project_memory",
-      "category": "Inspection & Lifecycle",
-      "description": "Read visible engineering intent from one resolved CAD project.",
-      "required_params": [],
-      "optional_params": [
-        "project_dir",
-        "document_path"
-      ]
-    },
-    {
-      "name": "list_toolsets",
-      "category": "Inspection & Lifecycle",
-      "description": "List available MCP toolsets and their exact tool memberships.",
-      "required_params": [],
-      "optional_params": []
-    },
-    {
-      "name": "query_project_memory",
-      "category": "Inspection & Lifecycle",
-      "description": "Query bounded durable project, file, and part decisions.",
-      "required_params": [],
-      "optional_params": [
-        "categories",
-        "contains",
-        "since",
-        "until",
-        "project_dir",
-        "document_path",
-        "document_ref",
-        "part_ref",
-        "status",
-        "offset",
-        "limit"
-      ]
-    },
-    {
-      "name": "append_project_memory",
-      "category": "Inspection & Lifecycle",
-      "description": "Stage or confirm one active-document, non-DAG decision-log entry.",
-      "required_params": [
-        "category",
-        "content"
-      ],
-      "optional_params": [
-        "document_ref",
-        "part_ref",
-        "supersedes",
-        "confirmation_token"
-      ]
-    },
-    {
-      "name": "get_verification_results",
-      "category": "Inspection & Lifecycle",
-      "description": "Read verification results and latest matrix from one resolved CAD project.",
-      "required_params": [],
-      "optional_params": [
-        "project_dir",
-        "document_path"
-      ]
-    },
-    {
-      "name": "query_verification_results",
-      "category": "Inspection & Lifecycle",
-      "description": "Query bounded verification results by check type, status, file, part, and revision.",
-      "required_params": [],
-      "optional_params": [
-        "check_types",
-        "statuses",
-        "document_ref",
-        "part_ref",
-        "state_revision",
-        "contains",
-        "since",
-        "until",
-        "project_dir",
-        "document_path",
-        "offset",
-        "limit"
-      ]
-    },
-    {
-      "name": "record_verification_result",
-      "category": "Inspection & Lifecycle",
-      "description": "Record one verification result for the active saved FCStd document.",
-      "required_params": [
-        "check_type",
-        "status",
-        "summary"
-      ],
-      "optional_params": [
-        "part_ref",
-        "state_revision",
-        "metrics",
-        "defects",
-        "document_ref",
-        "source"
-      ]
-    },
-    {
-      "name": "get_workbench_capabilities",
-      "category": "Inspection & Lifecycle",
-      "description": "Report native Assembly and SheetMetal capability without mutating FreeCAD.",
-      "required_params": [],
-      "optional_params": []
-    },
-    {
-      "name": "add_fastener",
-      "category": "Assembly & SheetMetal",
-      "description": "Insert an ISO/DIN Fasteners-addon hardware object as a native parametric feature.",
-      "required_params": [
-        "fastener_type",
-        "thread",
-        "expected_revision"
-      ],
-      "optional_params": [
-        "length",
-        "object_name",
-        "label",
-        "doc_name"
-      ]
-    },
-    {
-      "name": "add_fastener_to_holes",
-      "category": "Assembly & SheetMetal",
-      "description": "Align repeated Fasteners-addon hardware instances to circular hole axes via App::Link.",
-      "required_params": [
-        "hole_object_name",
-        "sub_elements",
-        "fastener_type",
-        "thread",
-        "expected_revision"
-      ],
-      "optional_params": [
-        "length",
-        "object_name",
-        "label",
         "doc_name"
       ]
     },
@@ -415,65 +171,6 @@
       ]
     },
     {
-      "name": "inspect_document",
-      "category": "Inspection & Lifecycle",
-      "description": "Inspect the live FreeCAD DAG, parameter sets, and monotonic state_revision.",
-      "required_params": [],
-      "optional_params": [
-        "doc_name",
-        "depth",
-        "filter",
-        "offset",
-        "limit"
-      ]
-    },
-    {
-      "name": "query_document",
-      "category": "Inspection & Lifecycle",
-      "description": "Query bounded live DAG data and semantic engineering fields read-only.",
-      "required_params": [],
-      "optional_params": [
-        "object_names",
-        "type_ids",
-        "type_id_contains",
-        "name_contains",
-        "name_patterns",
-        "fields",
-        "property_names",
-        "shape_fields",
-        "compact",
-        "offset",
-        "limit",
-        "doc_name"
-      ]
-    },
-    {
-      "name": "query_sub_elements",
-      "category": "Inspection & Lifecycle",
-      "description": "Query bounded Face, Edge, and Vertex topology for native model references.",
-      "required_params": [
-        "object_name"
-      ],
-      "optional_params": [
-        "sub_element_types",
-        "geometry_types",
-        "min_area",
-        "max_area",
-        "min_length",
-        "max_length",
-        "x_range",
-        "y_range",
-        "z_range",
-        "normal_direction",
-        "min_normal_alignment",
-        "sort_by",
-        "compact",
-        "offset",
-        "limit",
-        "doc_name"
-      ]
-    },
-    {
       "name": "run_fem_analysis",
       "category": "FEM",
       "description": "Run a bounded native static/modal FEM solve as one undoable transaction.",
@@ -504,49 +201,157 @@
       ]
     },
     {
-      "name": "audit_geometry",
-      "category": "Audit & DFM",
-      "description": "Audit native geometry validity and thresholded pairwise interference read-only.",
+      "name": "bridge_hello",
+      "category": "Inspection & Lifecycle",
+      "description": "Check W.A.L.T.E.R. connectivity, protocol compatibility, and active document state.",
+      "required_params": [],
+      "optional_params": []
+    },
+    {
+      "name": "create_document",
+      "category": "Inspection & Lifecycle",
+      "description": "Create and save a new FCStd, optionally through FreeCAD's Save File dialog.",
+      "required_params": [],
+      "optional_params": [
+        "name",
+        "file_path",
+        "use_file_dialog"
+      ]
+    },
+    {
+      "name": "save_document_as",
+      "category": "Inspection & Lifecycle",
+      "description": "Save the live FreeCAD document to an audited .FCStd path as one transaction.",
       "required_params": [
-        "object_names"
+        "output_path",
+        "expected_revision"
       ],
       "optional_params": [
-        "interference_threshold",
+        "overwrite",
         "doc_name"
       ]
     },
     {
-      "name": "audit_dfm",
-      "category": "Audit & DFM",
-      "description": "Audit native FDM, SheetMetal, or CNC DFM rules with exact sub-element highlighting.",
+      "name": "open_document",
+      "category": "Inspection & Lifecycle",
+      "description": "Open and activate an FCStd; relative paths use the active file directory.",
       "required_params": [
-        "object_names"
+        "file_path"
+      ],
+      "optional_params": []
+    },
+    {
+      "name": "activate_document",
+      "category": "Inspection & Lifecycle",
+      "description": "Switch to an already open FreeCAD document without closing or reloading it.",
+      "required_params": [
+        "doc_name"
+      ],
+      "optional_params": []
+    },
+    {
+      "name": "get_request_status",
+      "category": "Inspection & Lifecycle",
+      "description": "Return the authoritative bridge journal state for one mutating request.",
+      "required_params": [
+        "request_id"
+      ],
+      "optional_params": []
+    },
+    {
+      "name": "set_agent_status",
+      "category": "Inspection & Lifecycle",
+      "description": "Set the live, non-persistent agent activity indicator.",
+      "required_params": [
+        "state"
       ],
       "optional_params": [
-        "process",
-        "vendor_profile",
-        "min_wall_thickness",
-        "max_overhang_angle",
-        "min_bend_radius_factor",
-        "min_bend_feature_clearance",
-        "min_k_factor",
-        "max_k_factor",
-        "min_internal_corner_radius",
-        "max_tool_reach",
-        "stock_object_name",
-        "stock_allowance",
-        "fixture_object_names",
-        "tool_diameter",
-        "holder_diameter",
-        "tool_stickout",
-        "tool_taper_angle",
-        "tool_axis",
-        "pull_direction",
-        "min_draft_angle",
-        "max_wall_thickness_ratio",
-        "lateral_toolpath_points",
-        "interference_threshold",
-        "highlight",
+        "stage_label",
+        "ttl_seconds"
+      ]
+    },
+    {
+      "name": "get_agent_status",
+      "category": "Inspection & Lifecycle",
+      "description": "Return the live activity indicator without changing document state.",
+      "required_params": [],
+      "optional_params": []
+    },
+    {
+      "name": "get_background_job_status",
+      "category": "Inspection & Lifecycle",
+      "description": "Return the bounded status of one isolated background job.",
+      "required_params": [
+        "job_id"
+      ],
+      "optional_params": []
+    },
+    {
+      "name": "cancel_background_job",
+      "category": "Inspection & Lifecycle",
+      "description": "Request hard cancellation of one isolated background job.",
+      "required_params": [
+        "job_id"
+      ],
+      "optional_params": []
+    },
+    {
+      "name": "list_toolsets",
+      "category": "Inspection & Lifecycle",
+      "description": "List available MCP toolsets and their exact tool memberships.",
+      "required_params": [],
+      "optional_params": []
+    },
+    {
+      "name": "get_workbench_capabilities",
+      "category": "Inspection & Lifecycle",
+      "description": "Report native Assembly and SheetMetal capability without mutating FreeCAD.",
+      "required_params": [],
+      "optional_params": []
+    },
+    {
+      "name": "get_selection",
+      "category": "Inspection & Lifecycle",
+      "description": "Resolve native FreeCAD selection to object geometry and feature provenance.",
+      "required_params": [],
+      "optional_params": [
+        "doc_name"
+      ]
+    },
+    {
+      "name": "search_reusable_tools",
+      "category": "Tools & Python",
+      "description": "Search stable local W.A.L.T.E.R. tools before writing custom Python.",
+      "required_params": [],
+      "optional_params": [
+        "query",
+        "category"
+      ]
+    },
+    {
+      "name": "run_reusable_tool",
+      "category": "Tools & Python",
+      "description": "Run one stable native tool inside the standard atomic FreeCAD transaction.",
+      "required_params": [
+        "tool_id",
+        "params",
+        "expected_revision"
+      ],
+      "optional_params": [
+        "timeout_seconds",
+        "doc_name"
+      ]
+    },
+    {
+      "name": "execute_freecad_python",
+      "category": "Tools & Python",
+      "description": "Run engineer-supplied restricted Python; AI agents must not generate it.",
+      "required_params": [
+        "code",
+        "reason",
+        "expected_revision"
+      ],
+      "optional_params": [
         "doc_name"
       ]
     },
@@ -662,15 +467,6 @@
       ]
     },
     {
-      "name": "get_selection",
-      "category": "Inspection & Lifecycle",
-      "description": "Resolve native FreeCAD selection to object geometry and feature provenance.",
-      "required_params": [],
-      "optional_params": [
-        "doc_name"
-      ]
-    },
-    {
       "name": "capture_viewport",
       "category": "Inspection & Lifecycle",
       "description": "Capture native FreeCAD views, optionally staging PNGs for O.S.C.A.R. without images.",
@@ -686,6 +482,190 @@
         "frame_object_name",
         "stage_for_oscar",
         "return_images"
+      ]
+    },
+    {
+      "name": "get_mcp_audit_summary",
+      "category": "Inspection & Lifecycle",
+      "description": "Summarize the local MCP/bridge audit trail without exposing payload contents.",
+      "required_params": [],
+      "optional_params": [
+        "limit"
+      ]
+    },
+    {
+      "name": "query_mcp_audit",
+      "category": "Inspection & Lifecycle",
+      "description": "Query sanitized local MCP/bridge audit events without running parsers.",
+      "required_params": [],
+      "optional_params": [
+        "event_types",
+        "tool_names",
+        "methods",
+        "statuses",
+        "trace_id",
+        "contains",
+        "since",
+        "until",
+        "compact",
+        "offset",
+        "limit"
+      ]
+    },
+    {
+      "name": "get_mcp_result",
+      "category": "Inspection & Lifecycle",
+      "description": "Retrieve one bounded sanitized structured MCP bridge result.",
+      "required_params": [],
+      "optional_params": [
+        "result_id",
+        "trace_id",
+        "bridge_request_id"
+      ]
+    },
+    {
+      "name": "query_mcp_result",
+      "category": "Inspection & Lifecycle",
+      "description": "Filter, project, sort, and paginate a stored structured MCP result.",
+      "required_params": [],
+      "optional_params": [
+        "result_id",
+        "trace_id",
+        "bridge_request_id",
+        "item_path",
+        "where",
+        "select",
+        "sort_by",
+        "descending",
+        "offset",
+        "limit"
+      ]
+    },
+    {
+      "name": "get_project_memory",
+      "category": "Inspection & Lifecycle",
+      "description": "Read visible engineering intent from one resolved CAD project.",
+      "required_params": [],
+      "optional_params": [
+        "project_dir",
+        "document_path"
+      ]
+    },
+    {
+      "name": "query_project_memory",
+      "category": "Inspection & Lifecycle",
+      "description": "Query bounded durable project, file, and part decisions.",
+      "required_params": [],
+      "optional_params": [
+        "categories",
+        "contains",
+        "since",
+        "until",
+        "project_dir",
+        "document_path",
+        "document_ref",
+        "part_ref",
+        "status",
+        "offset",
+        "limit"
+      ]
+    },
+    {
+      "name": "append_project_memory",
+      "category": "Inspection & Lifecycle",
+      "description": "Stage or confirm one active-document, non-DAG decision-log entry.",
+      "required_params": [
+        "category",
+        "content"
+      ],
+      "optional_params": [
+        "document_ref",
+        "part_ref",
+        "supersedes",
+        "confirmation_token"
+      ]
+    },
+    {
+      "name": "get_verification_results",
+      "category": "Inspection & Lifecycle",
+      "description": "Read verification results and latest matrix from one resolved CAD project.",
+      "required_params": [],
+      "optional_params": [
+        "project_dir",
+        "document_path"
+      ]
+    },
+    {
+      "name": "query_verification_results",
+      "category": "Inspection & Lifecycle",
+      "description": "Query bounded verification results by check type, status, file, part, and revision.",
+      "required_params": [],
+      "optional_params": [
+        "check_types",
+        "statuses",
+        "document_ref",
+        "part_ref",
+        "state_revision",
+        "contains",
+        "since",
+        "until",
+        "project_dir",
+        "document_path",
+        "offset",
+        "limit"
+      ]
+    },
+    {
+      "name": "record_verification_result",
+      "category": "Inspection & Lifecycle",
+      "description": "Record one verification result for the active saved FCStd document.",
+      "required_params": [
+        "check_type",
+        "status",
+        "summary"
+      ],
+      "optional_params": [
+        "part_ref",
+        "state_revision",
+        "metrics",
+        "defects",
+        "document_ref",
+        "source"
+      ]
+    },
+    {
+      "name": "search_engineering_knowledge",
+      "category": "Tools & Python",
+      "description": "Search global knowledge and optional visible project memory with provenance.",
+      "required_params": [
+        "query"
+      ],
+      "optional_params": [
+        "process",
+        "category",
+        "limit",
+        "project_dir",
+        "document_path",
+        "document_ref",
+        "scope"
+      ]
+    },
+    {
+      "name": "record_engineering_lesson",
+      "category": "Tools & Python",
+      "description": "Persist one validated lesson in global or project-scoped memory.",
+      "required_params": [
+        "title",
+        "process",
+        "material",
+        "lesson"
+      ],
+      "optional_params": [
+        "tags",
+        "project_dir",
+        "document_path",
+        "document_ref",
+        "scope"
       ]
     },
     {
@@ -987,6 +967,19 @@
       ]
     },
     {
+      "name": "cleanup_model_tree",
+      "category": "Inspection & Lifecycle",
+      "description": "Hide or delete explicit temporary/reference objects in one undoable cleanup.",
+      "required_params": [
+        "expected_revision"
+      ],
+      "optional_params": [
+        "hide_object_names",
+        "delete_object_names",
+        "doc_name"
+      ]
+    },
+    {
       "name": "create_assembly",
       "category": "Assembly & SheetMetal",
       "description": "Create a native FreeCAD Assembly and its JointGroup.",
@@ -1090,87 +1083,96 @@
       ]
     },
     {
-      "name": "execute_freecad_python",
-      "category": "Tools & Python",
-      "description": "Run engineer-supplied restricted Python; AI agents must not generate it.",
+      "name": "add_fastener",
+      "category": "Assembly & SheetMetal",
+      "description": "Insert an ISO/DIN Fasteners-addon hardware object as a native parametric feature.",
       "required_params": [
-        "code",
-        "reason",
+        "fastener_type",
+        "thread",
         "expected_revision"
       ],
       "optional_params": [
+        "length",
+        "object_name",
+        "label",
         "doc_name"
       ]
     },
     {
-      "name": "cleanup_model_tree",
+      "name": "add_fastener_to_holes",
+      "category": "Assembly & SheetMetal",
+      "description": "Align repeated Fasteners-addon hardware instances to circular hole axes via App::Link.",
+      "required_params": [
+        "hole_object_name",
+        "sub_elements",
+        "fastener_type",
+        "thread",
+        "expected_revision"
+      ],
+      "optional_params": [
+        "length",
+        "object_name",
+        "label",
+        "doc_name"
+      ]
+    },
+    {
+      "name": "inspect_document",
       "category": "Inspection & Lifecycle",
-      "description": "Hide or delete explicit temporary/reference objects in one undoable cleanup.",
-      "required_params": [
-        "expected_revision"
-      ],
-      "optional_params": [
-        "hide_object_names",
-        "delete_object_names",
-        "doc_name"
-      ]
-    },
-    {
-      "name": "search_reusable_tools",
-      "category": "Tools & Python",
-      "description": "Search stable local W.A.L.T.E.R. tools before writing custom Python.",
+      "description": "Inspect the live FreeCAD DAG, parameter sets, and monotonic state_revision.",
       "required_params": [],
       "optional_params": [
-        "query",
-        "category"
-      ]
-    },
-    {
-      "name": "search_engineering_knowledge",
-      "category": "Tools & Python",
-      "description": "Search global knowledge and optional visible project memory with provenance.",
-      "required_params": [
-        "query"
-      ],
-      "optional_params": [
-        "process",
-        "category",
+        "doc_name",
+        "depth",
+        "filter",
+        "offset",
         "limit",
-        "project_dir",
-        "document_path",
-        "document_ref",
-        "scope"
+        "since_revision"
       ]
     },
     {
-      "name": "record_engineering_lesson",
-      "category": "Tools & Python",
-      "description": "Persist one validated lesson in global or project-scoped memory.",
-      "required_params": [
-        "title",
-        "process",
-        "material",
-        "lesson"
-      ],
+      "name": "query_document",
+      "category": "Inspection & Lifecycle",
+      "description": "Query bounded live DAG data and semantic engineering fields read-only.",
+      "required_params": [],
       "optional_params": [
-        "tags",
-        "project_dir",
-        "document_path",
-        "document_ref",
-        "scope"
+        "object_names",
+        "type_ids",
+        "type_id_contains",
+        "name_contains",
+        "name_patterns",
+        "fields",
+        "property_names",
+        "shape_fields",
+        "compact",
+        "offset",
+        "limit",
+        "doc_name"
       ]
     },
     {
-      "name": "run_reusable_tool",
-      "category": "Tools & Python",
-      "description": "Run one stable native tool inside the standard atomic FreeCAD transaction.",
+      "name": "query_sub_elements",
+      "category": "Inspection & Lifecycle",
+      "description": "Query bounded Face, Edge, and Vertex topology for native model references.",
       "required_params": [
-        "tool_id",
-        "params",
-        "expected_revision"
+        "object_name"
       ],
       "optional_params": [
-        "timeout_seconds",
+        "sub_element_types",
+        "geometry_types",
+        "min_area",
+        "max_area",
+        "min_length",
+        "max_length",
+        "x_range",
+        "y_range",
+        "z_range",
+        "normal_direction",
+        "min_normal_alignment",
+        "sort_by",
+        "compact",
+        "offset",
+        "limit",
         "doc_name"
       ]
     }
@@ -2390,15 +2392,29 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0076",
+      "href": "adr/0076-compact-defaults-and-delta-inspect.md",
+      "title": "Compact Query Defaults, Delta Document Inspection, and Grouped DFM Audit",
+      "status": "Accepted",
+      "date": "2026-12-29",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "tests",
+        "scripts",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 513,
-    "unit_test_functions": 382,
+    "unit_tests": 519,
+    "unit_test_functions": 388,
     "unit_test_files": 37,
-    "headless_tests": 63,
+    "headless_tests": 64,
     "headless_test_files": 14,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",

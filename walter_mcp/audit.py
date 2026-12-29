@@ -426,7 +426,7 @@ class McpAuditLog:
         contains: str | None = None,
         since: str | None = None,
         until: str | None = None,
-        compact: bool = False,
+        compact: bool = True,
         offset: int = 0,
         limit: int = 50,
     ) -> dict[str, Any]:

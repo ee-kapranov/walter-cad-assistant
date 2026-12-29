@@ -13,9 +13,14 @@ from walter_bridge.protocol import WalterRpcError
 class RevisionObserver:
     """Track one monotonic revision per document, including human edits."""
 
+    _MAX_HISTORY = 32
+
     def __init__(self) -> None:
         self._revisions: dict[str, int] = defaultdict(int)
         self._ignored_documents: set[str] = set()
+        self._snapshots: dict[str, dict[int, dict[str, dict[str, Any]]]] = defaultdict(dict)
+        self._dirty_by_revision: dict[str, dict[int, set[str]]] = defaultdict(dict)
+        self._pending_dirty: dict[str, set[str]] = defaultdict(set)
         self._attached = False
 
     def attach(self, app: Any) -> None:
@@ -53,6 +58,52 @@ class RevisionObserver:
                 },
             )
 
+    def record_snapshot(
+        self,
+        doc_name: str,
+        revision: int,
+        snapshot: dict[str, dict[str, Any]],
+    ) -> None:
+        """Store a bounded per-revision object snapshot for delta inspection."""
+        history = self._snapshots[doc_name]
+        history[revision] = snapshot
+        while len(history) > self._MAX_HISTORY:
+            oldest = min(history)
+            if oldest == revision:
+                break
+            del history[oldest]
+        dirty_history = self._dirty_by_revision.get(doc_name)
+        if dirty_history:
+            min_keep = min(history)
+            for rev in [r for r in dirty_history if r < min_keep]:
+                del dirty_history[rev]
+
+    def get_snapshot(
+        self,
+        doc_name: str,
+        revision: int,
+    ) -> dict[str, dict[str, Any]] | None:
+        """Return the stored snapshot for a document revision, if retained."""
+        history = self._snapshots.get(doc_name)
+        if history is None:
+            return None
+        return history.get(revision)
+
+    def dirty_objects_since(
+        self,
+        doc_name: str,
+        since_revision: int,
+        current_revision: int,
+    ) -> set[str]:
+        """Return object names touched in revisions (since_revision, current_revision]."""
+        dirty_history = self._dirty_by_revision.get(doc_name)
+        if not dirty_history or current_revision <= since_revision:
+            return set()
+        names: set[str] = set()
+        for rev in range(since_revision + 1, current_revision + 1):
+            names.update(dirty_history.get(rev, ()))
+        return names
+
     @contextmanager
     def managed_write(self, document: Any) -> Iterator[int]:
         """Suppress noisy object slots and publish one revision only on success."""
@@ -62,19 +113,45 @@ class RevisionObserver:
                 "Nested managed transactions are unsupported",
             )
         self._ignored_documents.add(document.Name)
+        self._pending_dirty[document.Name] = set()
         committed = False
         try:
             yield self.revision(document)
             committed = True
         finally:
             self._ignored_documents.remove(document.Name)
+            pending = self._pending_dirty.pop(document.Name, set())
             if committed:
-                self._revisions[document.Name] += 1
+                new_rev = self._revisions[document.Name] + 1
+                self._revisions[document.Name] = new_rev
+                if pending:
+                    dirty_history = self._dirty_by_revision[document.Name]
+                    dirty_history.setdefault(new_rev, set()).update(pending)
+                    while len(dirty_history) > self._MAX_HISTORY:
+                        oldest = min(dirty_history)
+                        if oldest == new_rev:
+                            break
+                        del dirty_history[oldest]
 
     def _changed(self, obj: Any) -> None:
         document = getattr(obj, "Document", None)
-        if document is not None and document.Name not in self._ignored_documents:
-            self._revisions[document.Name] += 1
+        if document is None:
+            return
+        name = getattr(obj, "Name", None)
+        if document.Name in self._ignored_documents:
+            if isinstance(name, str) and name:
+                self._pending_dirty[document.Name].add(name)
+            return
+        new_rev = self._revisions[document.Name] + 1
+        self._revisions[document.Name] = new_rev
+        if isinstance(name, str) and name:
+            dirty_history = self._dirty_by_revision[document.Name]
+            dirty_history.setdefault(new_rev, set()).add(name)
+            while len(dirty_history) > self._MAX_HISTORY:
+                oldest = min(dirty_history)
+                if oldest == new_rev:
+                    break
+                del dirty_history[oldest]
 
     def slotCreatedObject(self, obj: Any) -> None:
         self._changed(obj)
