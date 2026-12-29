@@ -10,16 +10,21 @@ Keep total token cost low for the same engineering output. In agent sessions, re
 - **Quiet commands:** `pytest -q --tb=line`, `git diff --stat` before full diffs, `| tail -n 40` for long output, `./scripts/verify_local.sh --summary`.
 - **Delegate triage:** log parsing, grep audits and test-output triage go to a fast/cheap subagent that returns a 5–10 line summary. Independent QA/diff review goes to a fresh agent. Heavy architecture/TNP/FEM work stays on the primary model.
 - **Status tools:** use `update_focus`/`update_steps` only for tasks with 3+ phases.
-- **Measure:** `python3 scripts/token_report.py --days 7` (see below).
+- **Measure:** `python3 scripts/token_report.py --days 7` (see below). Scans both `~/.gemini/antigravity/brain` and `~/.gemini/antigravity-cli/brain`; do not run ad-hoc shell `ls`/`wc` commands on `~/.gemini/.../brain/`.
 
 ## Measuring Usage (`scripts/token_report.py`)
 
 ```bash
 python3 scripts/token_report.py --days 7
 python3 scripts/token_report.py --days 7 --project walter-cad-assistant --out-dir output/token_report
+python3 scripts/token_report.py --run-id <uuid> --out-dir /tmp/token_report_run
 ```
 
-Writes `runs.csv`, `tools.csv`, and `files.csv` to `--out-dir` (default `output/token_report`) and prints KPI summary lines to stdout.
+Scans both `~/.gemini/antigravity/brain` and `~/.gemini/antigravity-cli/brain` by default (pass `--brain-dir` one or more times to override), prefers `transcript_full.jsonl` with automatic fallback to compact `transcript.jsonl`, deduplicates runs across directories, and supports `--run-id <uuid>` to inspect a single session bypassing the `--days` cutoff.
+
+Do not run ad-hoc shell `ls`/`wc` commands against `~/.gemini/.../brain/` transcripts (they trigger out-of-workspace permission prompts); use `python3 scripts/token_report.py [--run-id <id>]` or `read_file` instead.
+
+Writes `runs.csv` (including `source` and `lines`), `tools.csv`, and `files.csv` to `--out-dir` (default `output/token_report`) and prints KPI summary lines to stdout.
 
 ## Baseline (Dec 21–28, 2026)
 

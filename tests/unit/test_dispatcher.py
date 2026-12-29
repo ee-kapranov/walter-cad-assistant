@@ -426,6 +426,8 @@ def test_inspect_saved_document_scaffolds_project_memory(
     assert (memory_dir / "DECISIONS.md").is_file()
     assert (memory_dir / "verification.json").is_file()
     assert (memory_dir / "VERIFICATION.md").is_file()
+    assert (memory_dir / "handoff.json").is_file()
+    assert (memory_dir / "HANDOFF.md").is_file()
 
 
 def test_create_document_with_explicit_path_saves_and_activates(
@@ -455,6 +457,8 @@ def test_create_document_with_explicit_path_saves_and_activates(
     assert (memory_dir / "DECISIONS.md").is_file()
     assert (memory_dir / "verification.json").is_file()
     assert (memory_dir / "VERIFICATION.md").is_file()
+    assert (memory_dir / "handoff.json").is_file()
+    assert (memory_dir / "HANDOFF.md").is_file()
 
     inspected = bridge.execute("inspect_document", {})
     assert inspected["project_memory_dir"] == str(memory_dir)

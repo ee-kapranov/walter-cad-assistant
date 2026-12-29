@@ -7,13 +7,42 @@ import csv
 import json
 import statistics
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 DEFAULT_BRAIN_DIR = Path.home() / ".gemini" / "antigravity" / "brain"
+DEFAULT_CLI_BRAIN_DIR = Path.home() / ".gemini" / "antigravity-cli" / "brain"
+DEFAULT_BRAIN_DIRS: tuple[Path, ...] = (DEFAULT_BRAIN_DIR, DEFAULT_CLI_BRAIN_DIR)
 DEFAULT_OUT_DIR = Path("output/token_report")
 TRANSCRIPT_REL = Path(".system_generated") / "logs" / "transcript_full.jsonl"
+TRANSCRIPT_REL_CANDIDATES: tuple[Path, ...] = (
+    TRANSCRIPT_REL,
+    Path(".system_generated") / "logs" / "transcript.jsonl",
+)
+
+
+def _resolve_transcript(run_dir: Path) -> Path | None:
+    """Return the first existing transcript log under `run_dir`."""
+    for rel in TRANSCRIPT_REL_CANDIDATES:
+        candidate = run_dir / rel
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _unwrap_arg_str(raw: Any) -> str:
+    """Unwrap JSON-quoted string args emitted in compact transcripts."""
+    text = str(raw or "")
+    if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
+        try:
+            unwrapped = json.loads(text)
+        except json.JSONDecodeError:
+            return text
+        if isinstance(unwrapped, str):
+            return unwrapped
+    return text
 
 
 def _parse_timestamp(raw: str) -> datetime | None:
@@ -31,8 +60,10 @@ def _parse_timestamp(raw: str) -> datetime | None:
 def _analyze_transcript(
     run_id: str,
     transcript_path: Path,
-    cutoff: datetime,
+    cutoff: datetime | None,
     project: str | None,
+    *,
+    source: str = "",
 ) -> tuple[dict[str, Any], dict[str, list[int]], Counter[str], Counter[str]] | None:
     first = ""
     last = ""
@@ -111,17 +142,19 @@ def _analyze_transcript(
                 tool_name, tool_args = "other", {}
             tools[tool_name][1] += est_tokens
             if tool_name == "read_file":
-                path_arg = str(tool_args.get("Path") or "")
+                path_arg = _unwrap_arg_str(tool_args.get("Path"))
                 if path_arg:
                     file_reads[path_arg] += 1
                     file_tokens[path_arg] += est_tokens
 
     first_dt = _parse_timestamp(first)
-    if first_dt is None or first_dt < cutoff or not project_matched:
+    if first_dt is None or (cutoff is not None and first_dt < cutoff) or not project_matched:
         return None
 
     run_row: dict[str, Any] = {
         "run": run_id,
+        "source": source,
+        "lines": len(lines),
         "first": first,
         "last": last,
         "kind": kind,
@@ -137,39 +170,66 @@ def _analyze_transcript(
 
 
 def build_report(
-    brain_dir: Path,
+    brain_dir: Path | Sequence[Path] | None = None,
     days: int = 7,
     project: str | None = None,
     now: datetime | None = None,
+    run_id: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, list[int]], Counter[str], Counter[str]]:
-    """Collect runs, tool stats, and file-read stats from `brain_dir`."""
+    """Collect runs, tool stats, and file-read stats from one or more brain directories."""
     ref_now = now.astimezone(timezone.utc) if now is not None else datetime.now(timezone.utc)
-    cutoff = ref_now - timedelta(days=days)
+    cutoff = None if run_id else (ref_now - timedelta(days=days))
+
+    if brain_dir is None:
+        brain_dirs: tuple[Path, ...] = DEFAULT_BRAIN_DIRS
+    elif isinstance(brain_dir, Path):
+        brain_dirs = (brain_dir,)
+    else:
+        brain_dirs = tuple(brain_dir)
 
     runs: list[dict[str, Any]] = []
     tools_total: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     file_reads_total: Counter[str] = Counter()
     file_tokens_total: Counter[str] = Counter()
+    seen_runs: set[str] = set()
+    seen_paths: set[Path] = set()
 
-    if not brain_dir.is_dir():
-        return runs, tools_total, file_reads_total, file_tokens_total
-
-    for child in sorted(brain_dir.iterdir()):
-        if not child.is_dir():
+    for bdir in brain_dirs:
+        if not bdir.is_dir():
             continue
-        transcript = child / TRANSCRIPT_REL
-        if not transcript.is_file():
-            continue
-        parsed = _analyze_transcript(child.name, transcript, cutoff, project)
-        if parsed is None:
-            continue
-        run_row, tools, file_reads, file_tokens = parsed
-        runs.append(run_row)
-        for tool_name, (calls, tokens) in tools.items():
-            tools_total[tool_name][0] += calls
-            tools_total[tool_name][1] += tokens
-        file_reads_total.update(file_reads)
-        file_tokens_total.update(file_tokens)
+        source = bdir.parent.name if bdir.parent.name else bdir.name
+        if run_id:
+            target = bdir / run_id
+            candidates = [target] if target.is_dir() else []
+        else:
+            candidates = sorted(bdir.iterdir())
+        for child in candidates:
+            if not child.is_dir():
+                continue
+            transcript = _resolve_transcript(child)
+            if transcript is None:
+                continue
+            resolved_transcript = transcript.resolve()
+            if child.name in seen_runs or resolved_transcript in seen_paths:
+                continue
+            parsed = _analyze_transcript(
+                child.name,
+                transcript,
+                cutoff,
+                project,
+                source=source,
+            )
+            if parsed is None:
+                continue
+            seen_runs.add(child.name)
+            seen_paths.add(resolved_transcript)
+            run_row, tools, file_reads, file_tokens = parsed
+            runs.append(run_row)
+            for tool_name, (calls, tokens) in tools.items():
+                tools_total[tool_name][0] += calls
+                tools_total[tool_name][1] += tokens
+            file_reads_total.update(file_reads)
+            file_tokens_total.update(file_tokens)
 
     runs.sort(key=lambda r: r["first"])
     return runs, tools_total, file_reads_total, file_tokens_total
@@ -187,6 +247,8 @@ def write_report(
 
     run_fields = [
         "run",
+        "source",
+        "lines",
         "first",
         "last",
         "kind",
@@ -253,9 +315,24 @@ def format_kpis(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--brain-dir", type=Path, default=DEFAULT_BRAIN_DIR)
+    parser.add_argument(
+        "--brain-dir",
+        action="append",
+        type=Path,
+        default=None,
+        help=(
+            "Brain directory to scan (repeatable). Defaults to both "
+            "~/.gemini/antigravity/brain and ~/.gemini/antigravity-cli/brain."
+        ),
+    )
     parser.add_argument("--days", type=int, default=7)
     parser.add_argument("--project", type=str, default=None)
+    parser.add_argument(
+        "--run-id",
+        type=str,
+        default=None,
+        help="Inspect a single session by run ID (bypasses --days cutoff).",
+    )
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     args = parser.parse_args(argv)
 
@@ -263,6 +340,7 @@ def main(argv: list[str] | None = None) -> int:
         brain_dir=args.brain_dir,
         days=args.days,
         project=args.project,
+        run_id=args.run_id,
     )
     write_report(args.out_dir, runs, tools_total, file_reads_total, file_tokens_total)
     print(format_kpis(runs, tools_total))

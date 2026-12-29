@@ -26,6 +26,10 @@ from walter_mcp.audit import (
     set_last_result_id,
 )
 from walter_mcp.client import WalterClient, WalterClientError
+from walter_mcp.project_handoff import (  # noqa: F401
+    ProjectHandoffError,
+    ProjectHandoffStore,
+)
 from walter_mcp.project_memory import (
     ProjectMemoryError,
 )
@@ -304,9 +308,17 @@ server = WalterMCPServer(
         "confirmation. open_document both opens and activates the requested "
         "FCStd. When the bridge is healthy, never instruct the engineer to open "
         "or switch FCStd files manually; report a precise error only if the tool fails. "
-        "Before multi-step or resumed project work, call get_project_memory and "
-        "get_verification_results and use durable entries as project-specific "
-        "constraints, decisions, and verification history. "
+        "Before multi-step or resumed project work, call get_project_memory, "
+        "get_project_handoff, and get_verification_results and use durable entries as "
+        "project-specific constraints, decisions, handoff context "
+        "(walter_docs/handoff.json, HANDOFF.md), and verification history. "
+        "Before ending a session, switching agents, or resetting context, save portable "
+        "working state with save_project_handoff so any assistant can resume from "
+        "<project_root>/walter_docs/HANDOFF.md. Never read, list, search, or inspect "
+        "host-specific AI chat transcripts or client brain directories (such as "
+        "~/.gemini/antigravity*/brain/, transcript*.jsonl, ~/.claude/, ~/.codex/, or "
+        "~/.cursor/) to recall prior sessions; all portable cross-session and "
+        "cross-agent project context belongs in <project_root>/walter_docs/. "
         "After an engineer confirms a durable project, file, or part decision, stage it with "
         "append_project_memory (with optional part_ref and supersedes), show the returned "
         "active-document project_memory_path, "
@@ -440,6 +452,7 @@ from walter_mcp.tools.memory_audit import (  # noqa: E402,F401
     append_project_memory,
     get_mcp_audit_summary,
     get_mcp_result,
+    get_project_handoff,
     get_project_memory,
     get_verification_results,
     query_mcp_audit,
@@ -448,6 +461,7 @@ from walter_mcp.tools.memory_audit import (  # noqa: E402,F401
     query_verification_results,
     record_engineering_lesson,
     record_verification_result,
+    save_project_handoff,
     search_engineering_knowledge,
 )
 from walter_mcp.tools.modeling import (  # noqa: E402,F401
@@ -498,6 +512,7 @@ _READ_ONLY_TOOL_NAMES = {
     "query_mcp_result",
     "get_project_memory",
     "query_project_memory",
+    "get_project_handoff",
     "get_verification_results",
     "query_verification_results",
     "get_workbench_capabilities",
@@ -520,6 +535,7 @@ _EXTERNAL_SIDE_EFFECT_TOOL_NAMES = {
     "create_document",
     "save_document_as",
     "append_project_memory",
+    "save_project_handoff",
     "record_verification_result",
     "record_engineering_lesson",
     "export_manufacturing",
@@ -540,6 +556,7 @@ _POTENTIALLY_DESTRUCTIVE_TOOL_NAMES = {
     "create_document",
     "save_document_as",
     "append_project_memory",
+    "save_project_handoff",
     "record_verification_result",
     "export_manufacturing",
     "export_semantic_snapshot",
