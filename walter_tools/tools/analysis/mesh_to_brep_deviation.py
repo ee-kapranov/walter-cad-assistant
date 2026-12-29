@@ -97,6 +97,7 @@ def run(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     requested_samples = int(params.get("samples_per_face", 25))
     axis_samples = max(2, math.ceil(math.sqrt(requested_samples)))
     deviations: list[float] = []
+    max_deviation = -1.0
     worst_point: list[float] | None = None
     sampled_faces = 0
     missed_points = 0
@@ -120,7 +121,8 @@ def run(document: Any, params: dict[str, Any]) -> dict[str, Any]:
                     continue
                 distance, _local_hit = hit
                 deviations.append(distance)
-                if worst_point is None or distance == max(deviations):
+                if worst_point is None or distance > max_deviation:
+                    max_deviation = distance
                     worst_point = [
                         float(point.x),
                         float(point.y),
@@ -136,7 +138,7 @@ def run(document: Any, params: dict[str, Any]) -> dict[str, Any]:
                 "missed_sample_count": missed_points,
             },
         )
-    maximum = max(deviations)
+    maximum = max_deviation
     tolerance = float(params["tolerance_mm"])
     return {
         "body_name": body_name,

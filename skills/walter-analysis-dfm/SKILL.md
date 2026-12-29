@@ -39,7 +39,12 @@ description: Run native FEM, FDM, SheetMetal, CNC, injection-molding, robotics, 
 11. For manufacturing output, call `export_manufacturing` with the target format
     and explicit output path. Require the native STEP, 3MF, STL, or face-normal
     DXF round-trip verification result before reporting success; do not describe
-    an unverified file as ready to manufacture.
+    an unverified file as ready to manufacture. For print-time, filament, and
+    Z-band estimates, call `slice_for_3d_printing` directly (supports OrcaSlicer
+    2.x AppImage auto-discovery, `creality_k1c`/custom `.json` profiles, inline
+    overrides such as `nozzle_mm`, `speed_mm_s`, `wall_loops`, `infill_percent`,
+    `material`, and `z_bands` statistics) instead of invoking OrcaSlicer or
+    parsing statistics JSON via shell commands.
 12. Keep CNC claims within native radius, center-line reach, explicitly
     dimensioned explicit-axis stationary envelopes, and engineer-supplied
     straight-segment XY-projected lateral paths on the selected tool-axis

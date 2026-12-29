@@ -50,6 +50,7 @@ _MUTATING_METHODS = {
     "add_pad",
     "add_pocket",
     "add_revolution",
+    "add_loft",
     "add_pattern",
     "add_dressup",
     "add_countersunk_hole_pattern",

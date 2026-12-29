@@ -40,6 +40,7 @@ MCP_CATEGORY_MAP: dict[str, str] = {
     "add_pad": "Modeling",
     "add_pocket": "Modeling",
     "add_revolution": "Modeling",
+    "add_loft": "Modeling",
     "add_pattern": "Modeling",
     "add_dressup": "Modeling",
     "add_countersunk_hole_pattern": "Modeling",
@@ -59,6 +60,7 @@ MCP_CATEGORY_MAP: dict[str, str] = {
     "cancel_background_job": "Inspection & Lifecycle",
     "get_mcp_audit_summary": "Inspection & Lifecycle",
     "get_mcp_result": "Inspection & Lifecycle",
+    "query_mcp_result": "Inspection & Lifecycle",
     "query_mcp_audit": "Inspection & Lifecycle",
     "get_project_memory": "Inspection & Lifecycle",
     "query_project_memory": "Inspection & Lifecycle",
@@ -331,6 +333,16 @@ def render_outputs(data: dict[str, Any]) -> tuple[str, str]:
     json_text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     compact_data = {
         **data,
+        "mcp_tools": [
+            [
+                tool["name"],
+                tool["category"],
+                tool["description"],
+                tool["required_params"],
+                tool["optional_params"],
+            ]
+            for tool in data["mcp_tools"]
+        ],
         "reusable_tools": [
             [
                 tool["id"],

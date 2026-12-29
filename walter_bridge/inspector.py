@@ -580,6 +580,16 @@ def inspect_document(
     }
 
 
+def _round_numbers(value: Any, *, digits: int = 4) -> Any:
+    if isinstance(value, float):
+        return round(value, digits)
+    if isinstance(value, list):
+        return [_round_numbers(item, digits=digits) for item in value]
+    if isinstance(value, dict):
+        return {key: _round_numbers(item, digits=digits) for key, item in value.items()}
+    return value
+
+
 def query_document(
     app: Any,
     state_revision: int,
@@ -587,9 +597,13 @@ def query_document(
     doc_name: Any = None,
     object_names: Any = None,
     type_ids: Any = None,
+    type_id_contains: Any = None,
     name_contains: Any = None,
+    name_patterns: Any = None,
     fields: Any = None,
     property_names: Any = None,
+    shape_fields: Any = None,
+    compact: Any = False,
     offset: Any = 0,
     limit: Any = 50,
 ) -> dict[str, Any]:
@@ -616,9 +630,37 @@ def query_document(
 
     exact_names = string_list(object_names, "object_names", maximum=200)
     selected_type_ids = string_list(type_ids, "type_ids", maximum=50)
+    selected_type_patterns = string_list(type_id_contains, "type_id_contains", maximum=50)
+    selected_name_patterns = string_list(name_patterns, "name_patterns", maximum=50)
     selected_properties = string_list(property_names, "property_names", maximum=100)
-    selected_fields = string_list(fields, "fields", maximum=5)
-    allowed_fields = {"identity", "properties", "expressions", "shape", "sketch"}
+    selected_shape_fields = string_list(shape_fields, "shape_fields", maximum=9)
+    allowed_shape_fields = {
+        "bounding_box",
+        "area",
+        "volume",
+        "is_valid",
+        "is_closed",
+        "solid_count",
+        "face_count",
+        "edge_count",
+        "vertex_count",
+    }
+    if selected_shape_fields is not None:
+        unsupported_shape_fields = sorted(set(selected_shape_fields) - allowed_shape_fields)
+        if unsupported_shape_fields:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"shape_fields contains unsupported values: {unsupported_shape_fields}",
+            )
+    selected_fields = string_list(fields, "fields", maximum=6)
+    allowed_fields = {
+        "identity",
+        "properties",
+        "expressions",
+        "shape",
+        "sketch",
+        "sketch_summary",
+    }
     if selected_fields is not None:
         unsupported_fields = sorted(set(selected_fields) - allowed_fields)
         if unsupported_fields:
@@ -628,6 +670,8 @@ def query_document(
             )
     else:
         selected_fields = ["identity"]
+    if not isinstance(compact, bool):
+        raise WalterRpcError("INVALID_REQUEST", "compact must be a boolean")
     if name_contains is not None and (
         not isinstance(name_contains, str) or not name_contains
     ):
@@ -643,6 +687,8 @@ def query_document(
     document = resolve_document(app, doc_name)
     exact_name_set = set(exact_names or [])
     type_id_set = set(selected_type_ids or [])
+    type_patterns = [pattern.casefold() for pattern in (selected_type_patterns or [])]
+    name_pats = [pattern.casefold() for pattern in (selected_name_patterns or [])]
     contains = name_contains.casefold() if name_contains is not None else None
     matched: list[Any] = []
     for obj in document.Objects:
@@ -650,6 +696,14 @@ def query_document(
             continue
         if type_id_set and obj.TypeId not in type_id_set:
             continue
+        if type_patterns:
+            type_text = obj.TypeId.casefold()
+            if not any(pattern in type_text for pattern in type_patterns):
+                continue
+        if name_pats:
+            name_text = f"{obj.Name}\n{obj.Label}".casefold()
+            if not any(pattern in name_text for pattern in name_pats):
+                continue
         identity_text = f"{obj.Name}\n{obj.Label}\n{obj.TypeId}".casefold()
         if contains is not None and contains not in identity_text:
             continue
@@ -665,12 +719,12 @@ def query_document(
                 set(selected_properties) if selected_properties is not None else None
             ),
         )
-        result = {
+        result: dict[str, Any] = {
             "Name": item["Name"],
             "Label": item["Label"],
             "TypeId": item["TypeId"],
         }
-        if "identity" in selected_fields:
+        if "identity" in selected_fields and not compact:
             result.update(
                 {
                     "Parents": item["Parents"],
@@ -700,12 +754,34 @@ def query_document(
                 else expressions
             )
         if "shape" in selected_fields and "shape" in item:
-            result["shape"] = item["shape"]
+            shape_payload = item["shape"]
+            if selected_shape_fields is not None:
+                shape_payload = {
+                    field_name: shape_payload[field_name]
+                    for field_name in selected_shape_fields
+                    if field_name in shape_payload
+                }
+            result["shape"] = _round_numbers(shape_payload) if compact else shape_payload
         if "shape" in selected_fields and "mesh" in item:
-            result["mesh"] = item["mesh"]
+            result["mesh"] = _round_numbers(item["mesh"]) if compact else item["mesh"]
         if "sketch" in selected_fields and "sketch" in item:
             result["sketch"] = item["sketch"]
+        if "sketch_summary" in selected_fields and "sketch_summary" in item:
+            result["sketch_summary"] = item["sketch_summary"]
         page.append(result)
+    raw_filters: dict[str, Any] = {
+        "object_names": exact_names,
+        "type_ids": selected_type_ids,
+        "type_id_contains": selected_type_patterns,
+        "name_contains": name_contains,
+        "name_patterns": selected_name_patterns,
+        "fields": selected_fields,
+        "property_names": selected_properties,
+        "shape_fields": selected_shape_fields,
+        "compact": compact,
+    }
+    if compact:
+        raw_filters = {key: value for key, value in raw_filters.items() if value is not None}
     return {
         "schema_version": 1,
         "document": {
@@ -716,13 +792,7 @@ def query_document(
             "state_revision": int(state_revision),
         },
         "untrusted_model_metadata": True,
-        "filters": {
-            "object_names": exact_names,
-            "type_ids": selected_type_ids,
-            "name_contains": name_contains,
-            "fields": selected_fields,
-            "property_names": selected_properties,
-        },
+        "filters": raw_filters,
         "total_count": len(matched),
         "returned_count": len(page),
         "offset": offset,
@@ -745,8 +815,13 @@ def query_sub_elements(
     max_area: Any = None,
     min_length: Any = None,
     max_length: Any = None,
+    x_range: Any = None,
+    y_range: Any = None,
+    z_range: Any = None,
     normal_direction: Any = None,
     min_normal_alignment: Any = None,
+    sort_by: Any = None,
+    compact: Any = False,
     offset: Any = 0,
     limit: Any = 100,
     doc_name: Any = None,
@@ -767,6 +842,29 @@ def query_sub_elements(
                 f"{name} must be finite and at least {minimum:g}",
             )
         return result
+
+    def optional_range(value: Any, name: str) -> list[float] | None:
+        if value is None:
+            return None
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (list, tuple))
+            or len(value) != 2
+            or any(
+                isinstance(component, bool) or not isinstance(component, (int, float))
+                for component in value
+            )
+        ):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"{name} must be a [min, max] pair of finite numbers",
+            )
+        lo, hi = float(value[0]), float(value[1])
+        if not math.isfinite(lo) or not math.isfinite(hi):
+            raise WalterRpcError("INVALID_REQUEST", f"{name} bounds must be finite numbers")
+        if lo > hi:
+            raise WalterRpcError("INVALID_REQUEST", f"{name} min must not exceed max")
+        return [lo, hi]
 
     def optional_names(
         value: Any,
@@ -813,6 +911,27 @@ def query_sub_elements(
     maximum_area = optional_number(max_area, "max_area")
     minimum_length = optional_number(min_length, "min_length")
     maximum_length = optional_number(max_length, "max_length")
+    parsed_x_range = optional_range(x_range, "x_range")
+    parsed_y_range = optional_range(y_range, "y_range")
+    parsed_z_range = optional_range(z_range, "z_range")
+    allowed_sort_by = {
+        "index",
+        "area_desc",
+        "area_asc",
+        "length_desc",
+        "length_asc",
+        "z_max_desc",
+        "z_min_asc",
+    }
+    if sort_by is not None and (
+        not isinstance(sort_by, str) or sort_by not in allowed_sort_by
+    ):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"sort_by must be one of {sorted(allowed_sort_by)}",
+        )
+    if not isinstance(compact, bool):
+        raise WalterRpcError("INVALID_REQUEST", "compact must be a boolean")
     if minimum_area is not None and maximum_area is not None and minimum_area > maximum_area:
         raise WalterRpcError("INVALID_REQUEST", "min_area must not exceed max_area")
     if (
@@ -893,6 +1012,17 @@ def query_sub_elements(
             return "line"
         return "other"
 
+    def in_range(bbox: dict[str, float] | None, axis: str, bounds: list[float] | None) -> bool:
+        if bounds is None:
+            return True
+        if bbox is None:
+            return False
+        tol = 1e-6
+        return (
+            bbox[f"{axis}_min"] >= bounds[0] - tol
+            and bbox[f"{axis}_max"] <= bounds[1] + tol
+        )
+
     matches: list[dict[str, Any]] = []
     groups = (
         ("face", "Face", list(getattr(shape, "Faces", []))),
@@ -908,10 +1038,14 @@ def query_sub_elements(
             maximum_area,
             minimum_length,
             maximum_length,
+            parsed_x_range,
+            parsed_y_range,
+            parsed_z_range,
             direction,
             alignment,
         )
     )
+    needs_full_scan = sort_by is not None and sort_by != "index"
     truncated_scan = False
     scanned = 0
     for kind, prefix, elements in groups:
@@ -919,7 +1053,8 @@ def query_sub_elements(
             continue
         for index, element in enumerate(elements, start=1):
             if total_raw > MAX_SUB_ELEMENT_SCAN and (
-                len(matches) >= offset + limit or scanned >= MAX_SUB_ELEMENT_SCAN
+                (not needs_full_scan and len(matches) >= offset + limit)
+                or scanned >= MAX_SUB_ELEMENT_SCAN
             ):
                 truncated_scan = True
                 break
@@ -938,11 +1073,18 @@ def query_sub_elements(
                 continue
             if maximum_length is not None and (length is None or length > maximum_length):
                 continue
+            bbox = _bounding_box(element)
+            if not (
+                in_range(bbox, "x", parsed_x_range)
+                and in_range(bbox, "y", parsed_y_range)
+                and in_range(bbox, "z", parsed_z_range)
+            ):
+                continue
             item: dict[str, Any] = {
                 "sub_element": f"{prefix}{index}",
                 "kind": kind,
                 "shape_type": str(getattr(element, "ShapeType", "")),
-                "bounding_box": _bounding_box(element),
+                "bounding_box": bbox,
                 "center_of_mass": compact_value(
                     getattr(element, "CenterOfMass", None)
                 ),
@@ -972,24 +1114,101 @@ def query_sub_elements(
             matches.append(item)
         if truncated_scan:
             break
+
+    if sort_by is not None and sort_by != "index":
+        def _sort_key(entry: dict[str, Any]) -> tuple[int, float]:
+            if sort_by in {"area_desc", "area_asc"}:
+                val = entry.get("area")
+                if val is None:
+                    return (1, 0.0)
+                return (0, -float(val) if sort_by == "area_desc" else float(val))
+            if sort_by in {"length_desc", "length_asc"}:
+                val = entry.get("length")
+                if val is None:
+                    return (1, 0.0)
+                return (0, -float(val) if sort_by == "length_desc" else float(val))
+            bbox_entry = entry.get("bounding_box")
+            if not isinstance(bbox_entry, dict):
+                return (1, 0.0)
+            if sort_by == "z_max_desc":
+                return (0, -float(bbox_entry["z_max"]))
+            return (0, float(bbox_entry["z_min"]))
+
+        matches.sort(key=_sort_key)
+
     page = matches[offset : offset + limit]
+    if compact:
+        include_kind = len(kinds) > 1
+        compact_page: list[dict[str, Any]] = []
+        for entry in page:
+            bbox_entry = entry.get("bounding_box")
+            compact_item: dict[str, Any] = {
+                "sub_element": entry["sub_element"],
+            }
+            if include_kind:
+                compact_item["kind"] = entry["kind"]
+            compact_item["geometry_type"] = entry["geometry_type"]
+            compact_item["bbox"] = (
+                [
+                    round(bbox_entry["x_min"], 4),
+                    round(bbox_entry["y_min"], 4),
+                    round(bbox_entry["z_min"], 4),
+                    round(bbox_entry["x_max"], 4),
+                    round(bbox_entry["y_max"], 4),
+                    round(bbox_entry["z_max"], 4),
+                ]
+                if isinstance(bbox_entry, dict)
+                else None
+            )
+            if "area" in entry:
+                compact_item["area"] = round(float(entry["area"]), 4)
+            if "length" in entry:
+                compact_item["length"] = round(float(entry["length"]), 4)
+            geom = entry.get("geometry", {})
+            if isinstance(geom, dict):
+                if geom.get("normal") is not None:
+                    compact_item["normal"] = _round_numbers(geom["normal"], digits=4)
+                if geom.get("radius") is not None:
+                    compact_item["radius"] = round(float(geom["radius"]), 4)
+            if "normal_alignment" in entry:
+                compact_item["normal_alignment"] = round(float(entry["normal_alignment"]), 4)
+            compact_page.append(compact_item)
+        page = compact_page
+
+    obj_info: dict[str, Any] = (
+        {
+            "Name": sanitize_model_string(obj.Name),
+            "Label": sanitize_model_string(obj.Label),
+            "TypeId": sanitize_model_string(obj.TypeId),
+        }
+        if compact
+        else object_summary(obj, include_visibility=False)
+    )
+    raw_filters: dict[str, Any] = {
+        "sub_element_types": kinds,
+        "geometry_types": selected_geometry_types,
+        "min_area": minimum_area,
+        "max_area": maximum_area,
+        "min_length": minimum_length,
+        "max_length": maximum_length,
+        "x_range": parsed_x_range,
+        "y_range": parsed_y_range,
+        "z_range": parsed_z_range,
+        "normal_direction": direction,
+        "min_normal_alignment": alignment,
+        "sort_by": sort_by,
+        "compact": compact,
+    }
+    if compact:
+        raw_filters = {key: value for key, value in raw_filters.items() if value is not None}
     result: dict[str, Any] = {
         "schema_version": 1,
         "doc_name": sanitize_model_string(document.Name),
         "untrusted_model_metadata": True,
         "state_revision": int(state_revision),
-        "object": object_summary(obj, include_visibility=False),
+        "object": obj_info,
         "coordinate_space": "object_shape",
-        "filters": {
-            "sub_element_types": kinds,
-            "geometry_types": selected_geometry_types,
-            "min_area": minimum_area,
-            "max_area": maximum_area,
-            "min_length": minimum_length,
-            "max_length": maximum_length,
-            "normal_direction": direction,
-            "min_normal_alignment": alignment,
-        },
+        "filters": raw_filters,
         "total_count": total_raw if truncated_scan and not has_filters else len(matches),
         "returned_count": len(page),
         "offset": offset,

@@ -27,7 +27,7 @@ You perform independent, **strictly read-only** geometric and visual QA. Your MC
 ## Workflow
 1. Call `bridge_hello` and `inspect_document` to verify the active document name and exact `state_revision`.
 2. Run `audit_geometry` (BOPCheck, manifold integrity, solid count, interference threshold > 0.05 mm^3) and inspect `query_document` for recompute errors, `DoF != 0` sketches, or dress-up ordering issues.
-3. Capture multi-view visual checks using **in-memory** `capture_viewport` (`output_dir` MUST remain omitted/null). Keep raw PNG images inside your isolated QA context — **never** dump base64 or bloated visual details back to the orchestrator.
+3. Stage multi-view visual checks using `capture_viewport` with `stage_for_oscar=True` (`output_dir` MUST remain omitted/null) so PNG paths are written to cache with zero inline image tokens. Include those `output_path` entries in your verdict for `oscar.analyze_model_renders`; use inline `capture_viewport` (`return_images=True`) only when 3D shading/section inspection cannot be resolved by B-Rep or O.S.C.A.R. Keep raw PNG images out of the orchestrator summary.
 4. Cross-check bounding box, key dimensions, and requested acceptance criteria against the actual DAG.
 
 ## Hard Prohibitions

@@ -1,6 +1,6 @@
 ---
 name: walter-live-workflow
-description: Inspect, open, activate, or safely edit the live FreeCAD document, resolve selected-face references, preserve revisions, handle modal edit state, keep native writes atomic and undoable, and bootstrap OSCAR MCP availability when requested.
+description: Inspect, open, activate, or safely edit the live FreeCAD document, resolve selected-face references, preserve revisions, handle modal edit state, keep native writes atomic and undoable, and route all image/sketch/photo/render workflows through OSCAR MCP.
 ---
 
 # Live FreeCAD workflow
@@ -11,12 +11,15 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
    with `get_selection`; never rely on cached geometry or labels.
    For ambiguous or multi-step CAD work, use `walter-design-alignment` as the
    mandatory pre-mutation gate before any write.
-   Read project model facts through `query_document`, topology through
-   `query_sub_elements`, durable decisions through `query_project_memory`,
-   verification history through `get_verification_results` /
-   `query_verification_results`, and
-   historical W.A.L.T.E.R. activity through `query_mcp_audit` plus
-   `get_mcp_result`. Never generate or run client-side Python,
+   Read project model facts through `query_document` (prefer `compact=true`,
+   `type_id_contains`, `name_patterns`, `shape_fields`, or `sketch_summary` to
+   keep payloads inline), topology through `query_sub_elements` (use `x_range`/
+   `y_range`/`z_range`, `sort_by`, and `compact=true`), durable decisions through
+   `query_project_memory`, verification history through
+   `get_verification_results` / `query_verification_results`, and historical
+   W.A.L.T.E.R. activity through `query_mcp_audit` (`compact=true`) plus
+   `get_mcp_result` / `query_mcp_result` (server-side `item_path`, `where`,
+   `select`, `sort_by`). Never generate or run client-side Python,
    shell parsers, JSON scripts, or FreeCAD CLI commands to inspect, filter, or
    summarize either source. If a query cannot be represented by the typed MCP
    schema, stop and report the missing capability rather than bypassing MCP.
@@ -51,9 +54,10 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
    Do not use `execute_freecad_python` for read-only inspection, analysis of tool
    output, historical audit lookup, or any purpose expressible by
    `query_document`, `query_mcp_audit`, `audit_geometry`, or `audit_dfm`.
-11. When the request calls out OSCAR (`OSCAR`, `O.S.C.A.R.`, `oscar-mcp`, `photo-to-part`,
-    `каліброване фото`, `реверс-інжиніринг з фото`), first verify that `oscar` MCP
-    tools are present in the current session.
+11. Route **all** image-based work through O.S.C.A.R. (`oscar` MCP) — including
+    model render inspection, user sketch images, and user photos with
+    dimensions or calibration references — even when the engineer does not say
+    `OSCAR`. First verify that `oscar` MCP tools are present in the current session.
 12. If `oscar` tools are missing, immediately register `oscar` without changing
     `walter`: use `<cli> mcp add oscar <oscar-mcp-command>` for `agy`/`claude`/`gemini`
     and `<cli> mcp add oscar -- <oscar-mcp-command>` for `copilot`/`codex`.
@@ -65,23 +69,28 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
 14. If the external OSCAR skill file is not loaded, align with
     the configured OSCAR workspace's `skills/oscar-photo-to-part/SKILL.md` (commonly
     the sibling directory `../oscar-cad-vision`)
-    before continuing the photo-to-part flow.
-15. Route photo-derived work through O.S.C.A.R.; never approximate this pipeline
-    in W.A.L.T.E.R. Use `generate_calibration_mat` only when a mat is needed,
-    then `ingest_photo_set` → `calibrate_plane` → `extract_part_features` →
-    `inspect_feature_crop` for uncertain features → `update_part_context` for
-    engineer-confirmed overrides. Stop on any `ErrorPayload`.
-16. The authoritative dimensions come from the returned OSCAR `spec`; preserve
-    `raw_mm` and use confirmed `snapped_mm`. After a fresh `bridge_hello`,
-    attach the calibrated asset with W.A.L.T.E.R. `attach_reference_image` using
-    OSCAR `calibrated_image_path`, `plane_size_mm`, and the latest
-    `expected_revision`. Build only native parametric sketches/features from
-    that spec.
-17. Finish every OSCAR photo-to-part task with `capture_viewport` in `wireframe`
-    mode, orthographic calibrated view, matching aspect ratio, and a persistent
-    `output_dir`; set `frame_object_name` to the returned OSCAR reference
-    `Image::ImagePlane` object name so camera center and pixel scale use its
-    physical bounds. Pass that returned `output_path` to OSCAR
+    before continuing any photo-to-part flow.
+15. Never analyze full-resolution user photos/sketches or raw viewport renders
+    directly in main chat when O.S.C.A.R. can pre-process them:
+    - **Calibrated part/dimension photo:** `generate_calibration_mat` (if needed)
+      → `ingest_photo_set` → `calibrate_plane` → `extract_part_features` →
+      `inspect_feature_crop` → `update_part_context`.
+    - **Uncalibrated user sketch or dimension photo (no markers/mat):**
+      `oscar.analyze_sketch_image` (`include_crops=false` first; request
+      `include_crops=true` only when reading small cropped dimension labels).
+    - **Model render inspection / before-after visual diff:**
+      `walter.capture_viewport(stage_for_oscar=True)` (zero inline image tokens)
+      → `oscar.analyze_model_renders` (`include_crops=false` first; request crops
+      only for flagged diff regions). Stop on any `ErrorPayload`.
+16. For calibrated photos, authoritative dimensions come from the returned OSCAR
+    `spec`; preserve `raw_mm` and use confirmed `snapped_mm`. Attach calibrated
+    references with `attach_reference_image` (`calibrated_image_path`,
+    `plane_size_mm`, latest `expected_revision`). Build only native parametric
+    sketches/features.
+17. Finish every calibrated OSCAR photo-to-part task with `capture_viewport` in
+    `wireframe` mode, orthographic calibrated view, matching aspect ratio,
+    `output_dir` set, `return_images=False`, and `frame_object_name` set to the
+    returned `Image::ImagePlane` name. Pass the returned `output_path` to OSCAR
     `compare_cad_to_photo`; repeat native corrections until `passed = true`.
     Never raise the threshold or hide mismatched geometry to force a pass.
 

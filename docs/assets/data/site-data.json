@@ -2,28 +2,28 @@
   "project": {
     "name": "W.A.L.T.E.R.",
     "full_name": "Workbench Assistant for Live Topology, Engineering & Review",
-    "protocol_version": "0.2.1",
+    "protocol_version": "0.3.0",
     "bridge_host": "127.0.0.1",
     "bridge_port": 43871,
     "freecad_version": "1.1.1"
   },
   "counts": {
-    "mcp_tools": 72,
+    "mcp_tools": 74,
     "reusable_tools": 10,
-    "adrs": 72,
-    "unit_tests": 501,
-    "headless_tests": 61,
+    "adrs": 75,
+    "unit_tests": 513,
+    "headless_tests": 63,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
   "mcp_categories": {
-    "Inspection & Lifecycle": 28,
+    "Inspection & Lifecycle": 29,
     "Assembly & SheetMetal": 8,
     "CAM": 6,
     "FEM": 1,
     "Audit & DFM": 2,
     "Export & Docs": 6,
-    "Modeling": 16,
+    "Modeling": 17,
     "Tools & Python": 5
   },
   "mcp_tools": [
@@ -145,6 +145,7 @@
         "contains",
         "since",
         "until",
+        "compact",
         "offset",
         "limit"
       ]
@@ -158,6 +159,24 @@
         "result_id",
         "trace_id",
         "bridge_request_id"
+      ]
+    },
+    {
+      "name": "query_mcp_result",
+      "category": "Inspection & Lifecycle",
+      "description": "Filter, project, sort, and paginate a stored structured MCP result.",
+      "required_params": [],
+      "optional_params": [
+        "result_id",
+        "trace_id",
+        "bridge_request_id",
+        "item_path",
+        "where",
+        "select",
+        "sort_by",
+        "descending",
+        "offset",
+        "limit"
       ]
     },
     {
@@ -416,9 +435,13 @@
       "optional_params": [
         "object_names",
         "type_ids",
+        "type_id_contains",
         "name_contains",
+        "name_patterns",
         "fields",
         "property_names",
+        "shape_fields",
+        "compact",
         "offset",
         "limit",
         "doc_name"
@@ -438,8 +461,13 @@
         "max_area",
         "min_length",
         "max_length",
+        "x_range",
+        "y_range",
+        "z_range",
         "normal_direction",
         "min_normal_alignment",
+        "sort_by",
+        "compact",
         "offset",
         "limit",
         "doc_name"
@@ -607,7 +635,7 @@
     {
       "name": "slice_for_3d_printing",
       "category": "Export & Docs",
-      "description": "Slice verified 3MF with OrcaSlicer and return print-time and filament estimates.",
+      "description": "Slice verified 3MF with OrcaSlicer 2.x and return print-time, filament, and Z-band stats.",
       "required_params": [
         "object_names",
         "output_3mf"
@@ -616,6 +644,16 @@
         "printer_profile",
         "filament_profile",
         "process_profile",
+        "nozzle_mm",
+        "layer_height_mm",
+        "wall_loops",
+        "infill_percent",
+        "infill_pattern",
+        "speed_mm_s",
+        "material",
+        "enable_support",
+        "export_gcode",
+        "z_bands",
         "gcode_output",
         "orca_slicer_binary",
         "timeout_ms",
@@ -635,7 +673,7 @@
     {
       "name": "capture_viewport",
       "category": "Inspection & Lifecycle",
-      "description": "Capture native FreeCAD views, optionally clipped, without moving the final camera.",
+      "description": "Capture native FreeCAD views, optionally staging PNGs for O.S.C.A.R. without images.",
       "required_params": [],
       "optional_params": [
         "doc_name",
@@ -645,7 +683,9 @@
         "resolution",
         "output_dir",
         "overwrite",
-        "frame_object_name"
+        "frame_object_name",
+        "stage_for_oscar",
+        "return_images"
       ]
     },
     {
@@ -857,6 +897,26 @@
         "axis_name",
         "angle",
         "angle_expression",
+        "doc_name"
+      ]
+    },
+    {
+      "name": "add_loft",
+      "category": "Modeling",
+      "description": "Add a native PartDesign AdditiveLoft or SubtractiveLoft across constrained sketches.",
+      "required_params": [
+        "body_name",
+        "profile_sketch_name",
+        "section_sketch_names",
+        "expected_revision"
+      ],
+      "optional_params": [
+        "loft_type",
+        "object_name",
+        "label",
+        "ruled",
+        "closed",
+        "refine",
         "doc_name"
       ]
     },
@@ -1110,6 +1170,7 @@
         "expected_revision"
       ],
       "optional_params": [
+        "timeout_seconds",
         "doc_name"
       ]
     }
@@ -2274,6 +2335,20 @@
       ]
     },
     {
+      "id": "ADR-0072",
+      "href": "adr/0072-native-partdesign-loft-and-reusable-tool-timeout.md",
+      "title": "Native PartDesign Loft and Reusable Tool Timeout Alignment",
+      "status": "Accepted",
+      "date": "2026-12-27",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "walter_tools",
+        "tests",
+        "docs"
+      ]
+    },
+    {
       "id": "ADR-0073",
       "href": "adr/0073-project-decision-log-and-verification-results.md",
       "title": "Per-Project Decision Log and Verification Results in `walter_docs/`",
@@ -2287,15 +2362,43 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0074",
+      "href": "adr/0074-compact-queries-result-filtering-and-orcaslicer-2x.md",
+      "title": "Compact Queries, Server-Side Result Filtering, and OrcaSlicer 2.x Slicing",
+      "status": "Accepted",
+      "date": "2026-12-27",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "skills",
+        "scripts",
+        "tests",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0075",
+      "href": "adr/0075-universal-oscar-image-routing.md",
+      "title": "Universal O.S.C.A.R. Image Routing and Zero-Image Viewport Staging",
+      "status": "Accepted",
+      "date": "2026-12-29",
+      "affected_modules": [
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 501,
-    "unit_test_functions": 370,
-    "unit_test_files": 35,
-    "headless_tests": 61,
+    "unit_tests": 513,
+    "unit_test_functions": 382,
+    "unit_test_files": 37,
+    "headless_tests": 63,
     "headless_test_files": 14,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",

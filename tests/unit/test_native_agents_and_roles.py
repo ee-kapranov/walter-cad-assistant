@@ -216,6 +216,10 @@ async def run():
     assert calls and calls[0][0] == "capture_viewport"
     assert result is not None
 
+    staged = await srv.server.call_tool("capture_viewport", {"stage_for_oscar": True})
+    assert staged is not None
+    assert len(staged.content) == 1
+
 asyncio.run(run())
 print("OK")
 """

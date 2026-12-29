@@ -1,5 +1,14 @@
 import { SITE_DATA } from "./site-data.js";
 
+const MCP_TOOLS = SITE_DATA.mcp_tools.map(
+  ([name, category, description, required_params, optional_params]) => ({
+    name,
+    category,
+    description,
+    required_params,
+    optional_params,
+  }),
+);
 const REUSABLE_TOOLS = SITE_DATA.reusable_tools.map(
   ([id, category, description, tags, test_status, verified_freecad_version, native_objects_created, required_params]) => ({
     id,
@@ -439,7 +448,7 @@ function initToolExplorer() {
       }
       if (cat === "All") {
         const total =
-          state.source === "mcp" ? SITE_DATA.mcp_tools.length : REUSABLE_TOOLS.length;
+          state.source === "mcp" ? MCP_TOOLS.length : REUSABLE_TOOLS.length;
         btn.textContent = `All (${total})`;
       } else if (state.source === "mcp") {
         btn.textContent = `${cat} (${SITE_DATA.mcp_categories[cat]})`;
@@ -461,7 +470,7 @@ function initToolExplorer() {
     grid.replaceChildren();
 
     if (state.source === "mcp") {
-      const items = SITE_DATA.mcp_tools.filter((tool) => {
+      const items = MCP_TOOLS.filter((tool) => {
         if (state.category !== "All" && tool.category !== state.category) {
           return false;
         }
@@ -479,7 +488,7 @@ function initToolExplorer() {
         );
       });
 
-      countBar.textContent = `Showing ${items.length} of ${SITE_DATA.mcp_tools.length} MCP tools from walter_mcp/server.py`;
+      countBar.textContent = `Showing ${items.length} of ${MCP_TOOLS.length} MCP tools from walter_mcp/server.py`;
 
       items.forEach((tool) => {
         const card = document.createElement("article");

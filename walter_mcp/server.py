@@ -14,7 +14,7 @@ from uuid import uuid4
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import UnexpectedToolError
 from mcp.server.mcpserver.tools.tool_manager import ToolError
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from knowledge.index import (
@@ -22,7 +22,13 @@ from knowledge.index import (
 )
 from knowledge.index import search_engineering_knowledge as search_local_engineering_knowledge
 from walter_bridge.project import normalize_document_ref
-from walter_mcp.audit import AuditMiddleware, audit_log
+from walter_mcp.audit import (
+    AuditMiddleware,
+    audit_log,
+    get_last_result_id,
+    reset_last_result_id,
+    set_last_result_id,
+)
 from walter_mcp.client import WalterClient, WalterClientError
 from walter_mcp.project_memory import (
     ProjectMemoryError,
@@ -100,6 +106,139 @@ def _format_tool_error(exc: BaseException | None) -> str | None:
     return None
 
 
+DEFAULT_MAX_INLINE_BYTES = 8500
+_INLINE_LIST_KEYS = ("sub_elements", "objects", "events", "items", "slices", "results")
+_INLINE_HINT = (
+    "Full result stored; use query_mcp_result(result_id=...) or paginate "
+    "with offset/limit or compact=true."
+)
+
+
+def _max_inline_bytes() -> int:
+    raw = os.environ.get("WALTER_MAX_INLINE_BYTES")
+    if raw is None or not raw.strip():
+        return DEFAULT_MAX_INLINE_BYTES
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        return DEFAULT_MAX_INLINE_BYTES
+    return max(0, value)
+
+
+def _apply_inline_budget(
+    tool_name: str,
+    result: Any,
+    *,
+    max_bytes: int | None = None,
+) -> Any:
+    """Minify or budget-cap read-only JSON tool outputs to avoid host spills."""
+    read_only = globals().get("_READ_ONLY_TOOL_NAMES", set())
+    if tool_name not in read_only:
+        return result
+    limit_bytes = _max_inline_bytes() if max_bytes is None else max_bytes
+    if limit_bytes <= 0:
+        return result
+    if not isinstance(result, CallToolResult) or result.is_error:
+        return result
+    if len(result.content) != 1 or not isinstance(result.content[0], TextContent):
+        return result
+    text_block = result.content[0]
+    if len(text_block.text.encode("utf-8")) <= limit_bytes:
+        return result
+
+    payload: Any = result.structured_content
+    if not isinstance(payload, dict):
+        try:
+            payload = json.loads(text_block.text)
+        except (TypeError, ValueError):
+            return result
+    if not isinstance(payload, dict):
+        return result
+
+    minified = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+    if len(minified.encode("utf-8")) <= limit_bytes or tool_name == "get_mcp_result":
+        return result.model_copy(
+            update={"content": [TextContent(type="text", text=minified)]}
+        )
+
+    stored_result_id = get_last_result_id()
+    if stored_result_id is None:
+        stored_result_id = audit_log.store_result(
+            method=tool_name,
+            bridge_request_id=0,
+            result=payload,
+        )
+
+    best_key: str | None = None
+    best_len = -1
+    for key in _INLINE_LIST_KEYS:
+        candidate = payload.get(key)
+        if isinstance(candidate, list) and len(candidate) > best_len:
+            best_key = key
+            best_len = len(candidate)
+
+    def _build_trimmed(kept: int) -> tuple[dict[str, Any], str]:
+        assert best_key is not None
+        full_list = payload[best_key]
+        trimmed = dict(payload)
+        trimmed[best_key] = full_list[:kept]
+        trimmed["truncated_for_inline"] = True
+        trimmed["inline_returned_count"] = kept
+        if "returned_count" in payload:
+            trimmed["returned_count"] = kept
+        if isinstance(payload.get("offset"), int) and kept < len(full_list):
+            trimmed["next_offset"] = payload["offset"] + kept
+        if stored_result_id is not None:
+            trimmed["result_id"] = stored_result_id
+        trimmed["hint"] = _INLINE_HINT
+        return trimmed, json.dumps(trimmed, separators=(",", ":"), ensure_ascii=False)
+
+    if best_key is not None:
+        lo, hi = 0, len(payload[best_key])
+        best_pair: tuple[dict[str, Any], str] | None = None
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            trimmed_obj, trimmed_json = _build_trimmed(mid)
+            if len(trimmed_json.encode("utf-8")) <= limit_bytes:
+                best_pair = (trimmed_obj, trimmed_json)
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        if best_pair is not None:
+            trimmed_obj, trimmed_json = best_pair
+            return result.model_copy(
+                update={
+                    "content": [TextContent(type="text", text=trimmed_json)],
+                    "structured_content": trimmed_obj,
+                }
+            )
+
+    stub: dict[str, Any] = {
+        key: payload[key]
+        for key in (
+            "schema_version",
+            "doc_name",
+            "state_revision",
+            "total_count",
+            "offset",
+            "limit",
+            "untrusted_model_metadata",
+        )
+        if key in payload
+    }
+    stub["truncated_for_inline"] = True
+    if stored_result_id is not None:
+        stub["result_id"] = stored_result_id
+    stub["hint"] = _INLINE_HINT
+    stub_json = json.dumps(stub, separators=(",", ":"), ensure_ascii=False)
+    return result.model_copy(
+        update={
+            "content": [TextContent(type="text", text=stub_json)],
+            "structured_content": stub,
+        }
+    )
+
+
 class WalterMCPServer(MCPServer):
     async def call_tool(
         self,
@@ -118,18 +257,22 @@ class WalterMCPServer(MCPServer):
                 and name not in globals().get("_READ_ONLY_TOOL_NAMES", set())
             ):
                 raise RoleWriteForbidden(name)
+        result_token = set_last_result_id(None)
         try:
-            return await super().call_tool(name, arguments, context)
+            tool_result = await super().call_tool(name, arguments, context)
+            return _apply_inline_budget(name, tool_result)
         except UnexpectedToolError as exc:
             formatted = _format_tool_error(exc.__cause__)
             if formatted is not None:
                 raise ToolError(f"Error executing tool {name}: {formatted}") from exc.__cause__
             raise
+        finally:
+            reset_last_result_id(result_token)
 
 
 server = WalterMCPServer(
     "W.A.L.T.E.R.",
-    version="0.2.1",
+    version="0.3.0",
     middleware=[AuditMiddleware(audit_log)],
     instructions=(
         "W.A.L.T.E.R. is the only interface for work on the active FreeCAD model. "
@@ -140,9 +283,12 @@ server = WalterMCPServer(
         "Use the live MCP tools instead; if a typed operation is missing, use "
         "search_reusable_tools and run a stable registered tool when one exists. "
         "Do not generate an execute_freecad_python payload. "
-        "For read-only model or audit data, use query_document and query_mcp_audit; "
-        "use query_sub_elements for FaceN/EdgeN/VertexN and get_mcp_result for a "
-        "bounded prior structured result; use query_project_memory for prior "
+        "For read-only model or audit data, use query_document (with compact=true, "
+        "type_id_contains, name_patterns, shape_fields, or sketch_summary) and "
+        "query_mcp_audit (with compact=true); use query_sub_elements (with x_range/"
+        "y_range/z_range, sort_by, and compact=true) for FaceN/EdgeN/VertexN; "
+        "use get_mcp_result or query_mcp_result (item_path, where, select, sort_by) "
+        "for bounded prior structured results; use query_project_memory for prior "
         "durable project/file/part decisions (walter_docs/decisions.json, DECISIONS.md) "
         "and query_verification_results for verification evidence "
         "(walter_docs/verification.json, VERIFICATION.md). "
@@ -170,10 +316,15 @@ server = WalterMCPServer(
         "The AI must not generate code for data inspection; if no read-only MCP tool "
         "can express a required query, stop and report the missing W.A.L.T.E.R. "
         "capability instead of executing generated code. "
-        "For photo-to-part work, use oscar-mcp for image ingest, calibration, "
-        "feature extraction, engineer-confirmed context, and CAD-photo comparison; "
-        "use W.A.L.T.E.R. attach_reference_image and persistent capture_viewport "
-        "only for the native FreeCAD handoff. "
+        "For all image-based work — CAD model render inspection/diff, user sketch "
+        "images, and user dimension or physical-part photos — route images through "
+        "oscar-mcp (analyze_model_renders, analyze_sketch_image, or ingest_photo_set + "
+        "calibrate_plane + extract_part_features) by local path / asset_id instead of "
+        "flooding the chat with full images. Use W.A.L.T.E.R. capture_viewport with "
+        "stage_for_oscar=True (or output_dir) and return_images=False to pass PNG paths "
+        "to oscar-mcp without inline Image tokens, and use attach_reference_image for "
+        "calibrated planes. Prefer exact B-Rep tools (query_document, audit_geometry, "
+        "audit_dfm) before taking screenshots. "
         "If the bridge is unavailable or the document is in edit mode, stop and tell "
         "the engineer to start the W.A.L.T.E.R. bridge or finish the FreeCAD task panel."
     ),
@@ -452,6 +603,18 @@ Vector2Input = tuple[FiniteFloat, FiniteFloat]
 class ClipPlaneInput(_StrictModel):
     point: Vector3Input
     normal: Vector3Input
+
+
+class SliceZBandInput(_StrictModel):
+    label: Annotated[str, Field(min_length=1)]
+    z_min: Annotated[float, Field(allow_inf_nan=False)]
+    z_max: Annotated[float, Field(allow_inf_nan=False)]
+
+
+class ResultFilterCondition(_StrictModel):
+    field: Annotated[str, Field(min_length=1)]
+    op: Literal["eq", "ne", "gt", "gte", "lt", "lte", "contains", "in", "exists"]
+    value: Any = None
 
 
 class FemForceLoad(_StrictModel):
@@ -770,6 +933,7 @@ def query_mcp_audit(
     contains: Annotated[str | None, Field(min_length=1)] = None,
     since: Annotated[str | None, Field(min_length=1)] = None,
     until: Annotated[str | None, Field(min_length=1)] = None,
+    compact: bool = False,
     offset: Annotated[int, Field(ge=0)] = 0,
     limit: Annotated[int, Field(ge=1, le=200)] = 50,
 ) -> dict[str, Any]:
@@ -783,6 +947,7 @@ def query_mcp_audit(
         contains=contains,
         since=since,
         until=until,
+        compact=compact,
         offset=offset,
         limit=limit,
     )
@@ -806,6 +971,49 @@ def get_mcp_result(
         result_id=result_id,
         trace_id=trace_id,
         bridge_request_id=bridge_request_id,
+    )
+
+
+@server.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=True,
+        destructive_hint=False,
+        idempotent_hint=True,
+        open_world_hint=False,
+    )
+)
+def query_mcp_result(
+    result_id: Annotated[str | None, Field(min_length=1)] = None,
+    trace_id: Annotated[str | None, Field(min_length=1)] = None,
+    bridge_request_id: Annotated[int | None, Field(ge=1)] = None,
+    item_path: Annotated[str | None, Field(min_length=1)] = None,
+    where: Annotated[
+        list[ResultFilterCondition],
+        Field(max_length=20),
+    ]
+    | None = None,
+    select: Annotated[
+        list[Annotated[str, Field(min_length=1)]],
+        Field(min_length=1, max_length=30),
+    ]
+    | None = None,
+    sort_by: Annotated[str | None, Field(min_length=1)] = None,
+    descending: bool = False,
+    offset: Annotated[int, Field(ge=0)] = 0,
+    limit: Annotated[int, Field(ge=1, le=200)] = 50,
+) -> dict[str, Any]:
+    """Filter, project, sort, and paginate a stored structured MCP result."""
+    return audit_log.query_result(
+        result_id=result_id,
+        trace_id=trace_id,
+        bridge_request_id=bridge_request_id,
+        item_path=item_path,
+        where=[item.model_dump() for item in where] if where is not None else None,
+        select=select,
+        sort_by=sort_by,
+        descending=descending,
+        offset=offset,
+        limit=limit,
     )
 
 
@@ -1316,7 +1524,17 @@ def query_document(
         Field(min_length=1, max_length=50),
     ]
     | None = None,
+    type_id_contains: Annotated[
+        list[Annotated[str, Field(min_length=1)]],
+        Field(min_length=1, max_length=50),
+    ]
+    | None = None,
     name_contains: Annotated[str | None, Field(min_length=1)] = None,
+    name_patterns: Annotated[
+        list[Annotated[str, Field(min_length=1)]],
+        Field(min_length=1, max_length=50),
+    ]
+    | None = None,
     fields: Annotated[
         list[
             Literal[
@@ -1325,9 +1543,10 @@ def query_document(
                 "expressions",
                 "shape",
                 "sketch",
+                "sketch_summary",
             ]
         ],
-        Field(min_length=1, max_length=5),
+        Field(min_length=1, max_length=6),
     ]
     | None = None,
     property_names: Annotated[
@@ -1335,6 +1554,24 @@ def query_document(
         Field(min_length=1, max_length=100),
     ]
     | None = None,
+    shape_fields: Annotated[
+        list[
+            Literal[
+                "bounding_box",
+                "area",
+                "volume",
+                "is_valid",
+                "is_closed",
+                "solid_count",
+                "face_count",
+                "edge_count",
+                "vertex_count",
+            ]
+        ],
+        Field(min_length=1, max_length=9),
+    ]
+    | None = None,
+    compact: bool = False,
     offset: Annotated[int, Field(ge=0)] = 0,
     limit: Annotated[int, Field(ge=1, le=200)] = 50,
     doc_name: str | None = None,
@@ -1346,9 +1583,13 @@ def query_document(
             doc_name=doc_name,
             object_names=object_names,
             type_ids=type_ids,
+            type_id_contains=type_id_contains,
             name_contains=name_contains,
+            name_patterns=name_patterns,
             fields=fields,
             property_names=property_names,
+            shape_fields=shape_fields,
+            compact=compact,
             offset=offset,
             limit=limit,
         ),
@@ -1379,11 +1620,37 @@ def query_sub_elements(
     max_area: Annotated[float | None, Field(ge=0, allow_inf_nan=False)] = None,
     min_length: Annotated[float | None, Field(ge=0, allow_inf_nan=False)] = None,
     max_length: Annotated[float | None, Field(ge=0, allow_inf_nan=False)] = None,
+    x_range: Annotated[
+        list[Annotated[float, Field(allow_inf_nan=False)]],
+        Field(min_length=2, max_length=2),
+    ]
+    | None = None,
+    y_range: Annotated[
+        list[Annotated[float, Field(allow_inf_nan=False)]],
+        Field(min_length=2, max_length=2),
+    ]
+    | None = None,
+    z_range: Annotated[
+        list[Annotated[float, Field(allow_inf_nan=False)]],
+        Field(min_length=2, max_length=2),
+    ]
+    | None = None,
     normal_direction: Vector3Input | None = None,
     min_normal_alignment: Annotated[
         float | None,
         Field(ge=-1, le=1, allow_inf_nan=False),
     ] = None,
+    sort_by: Literal[
+        "index",
+        "area_desc",
+        "area_asc",
+        "length_desc",
+        "length_asc",
+        "z_max_desc",
+        "z_min_asc",
+    ]
+    | None = None,
+    compact: bool = False,
     offset: Annotated[int, Field(ge=0)] = 0,
     limit: Annotated[int, Field(ge=1, le=500)] = 100,
     doc_name: str | None = None,
@@ -1400,8 +1667,13 @@ def query_sub_elements(
             max_area=max_area,
             min_length=min_length,
             max_length=max_length,
+            x_range=x_range,
+            y_range=y_range,
+            z_range=z_range,
             normal_direction=normal_direction,
             min_normal_alignment=min_normal_alignment,
+            sort_by=sort_by,
+            compact=compact,
             offset=offset,
             limit=limit,
         ),
@@ -1927,21 +2199,26 @@ def export_techdraw_pdf(
 def slice_for_3d_printing(
     object_names: Annotated[list[str], Field(min_length=1)],
     output_3mf: Annotated[str, Field(min_length=1)],
-    printer_profile: Literal[
-        "bambu_p1s",
-        "bambu_x1c",
-        "prusa_mk4",
-        "klipper_generic",
-    ] = "bambu_p1s",
+    printer_profile: Annotated[str, Field(min_length=1)] = "bambu_p1s",
     filament_profile: Annotated[str | None, Field(min_length=1)] = None,
     process_profile: Annotated[str | None, Field(min_length=1)] = None,
+    nozzle_mm: Annotated[float | None, Field(gt=0, le=2.0, allow_inf_nan=False)] = None,
+    layer_height_mm: Annotated[float | None, Field(gt=0, le=1.5, allow_inf_nan=False)] = None,
+    wall_loops: Annotated[int | None, Field(ge=1, le=20)] = None,
+    infill_percent: Annotated[float | None, Field(ge=0, le=100, allow_inf_nan=False)] = None,
+    infill_pattern: Annotated[str | None, Field(min_length=1)] = None,
+    speed_mm_s: Annotated[float | None, Field(gt=0, le=1000, allow_inf_nan=False)] = None,
+    material: Literal["PLA", "PETG", "ABS", "ASA", "TPU", "PA"] | None = None,
+    enable_support: bool | None = None,
+    export_gcode: bool = False,
+    z_bands: Annotated[list[SliceZBandInput], Field(min_length=1, max_length=20)] | None = None,
     gcode_output: Annotated[str | None, Field(min_length=1)] = None,
     orca_slicer_binary: Annotated[str | None, Field(min_length=1)] = None,
     timeout_ms: Annotated[int, Field(gt=0, le=55000)] = 30000,
     overwrite: bool = False,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
-    """Slice verified 3MF with OrcaSlicer and return print-time and filament estimates."""
+    """Slice verified 3MF with OrcaSlicer 2.x and return print-time, filament, and Z-band stats."""
     return client.call(
         "slice_for_3d_printing",
         _params(
@@ -1951,6 +2228,16 @@ def slice_for_3d_printing(
             printer_profile=printer_profile,
             filament_profile=filament_profile,
             process_profile=process_profile,
+            nozzle_mm=nozzle_mm,
+            layer_height_mm=layer_height_mm,
+            wall_loops=wall_loops,
+            infill_percent=infill_percent,
+            infill_pattern=infill_pattern,
+            speed_mm_s=speed_mm_s,
+            material=material,
+            enable_support=enable_support,
+            export_gcode=export_gcode,
+            z_bands=[band.model_dump() for band in z_bands] if z_bands is not None else None,
             gcode_output=gcode_output,
             orca_slicer_binary=orca_slicer_binary,
             timeout_ms=timeout_ms,
@@ -1965,6 +2252,29 @@ def get_selection(doc_name: str | None = None) -> dict[str, Any]:
     return client.call("get_selection", _params(doc_name=doc_name))
 
 
+def _oscar_handoff_dir() -> Path:
+    configured = os.environ.get("WALTER_OSCAR_HANDOFF_DIR")
+    if configured:
+        return Path(configured).expanduser().resolve()
+    return (Path.home() / ".cache" / "walter-cad" / "oscar_handoff").resolve()
+
+
+def _stage_viewport_images_for_oscar(images: list[dict[str, Any]]) -> None:
+    batch_dir = _oscar_handoff_dir() / uuid4().hex
+    batch_dir.mkdir(parents=True, exist_ok=True)
+    for idx, image in enumerate(images):
+        encoded = image.get("data_base64")
+        if not isinstance(encoded, str) or not encoded:
+            continue
+        view = str(image.get("view") or f"view_{idx}")
+        safe_view = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in view)
+        dest = batch_dir / f"{safe_view}.png"
+        tmp = dest.with_suffix(".tmp")
+        tmp.write_bytes(base64.b64decode(encoded))
+        tmp.replace(dest)
+        image["output_path"] = str(dest)
+
+
 @server.tool(structured_output=False)
 def capture_viewport(
     doc_name: str | None = None,
@@ -1975,8 +2285,10 @@ def capture_viewport(
     output_dir: str | None = None,
     overwrite: bool = False,
     frame_object_name: Annotated[str | None, Field(min_length=1)] = None,
+    stage_for_oscar: bool = False,
+    return_images: bool | None = None,
 ) -> list[Any]:
-    """Capture native FreeCAD views, optionally clipped, without moving the final camera."""
+    """Capture native FreeCAD views, optionally staging PNGs for O.S.C.A.R. without images."""
     method = "capture_viewport_asset" if output_dir is not None else "capture_viewport"
     result = client.call(
         method,
@@ -1992,15 +2304,23 @@ def capture_viewport(
         ),
     )
     images = result.pop("images")
+    if stage_for_oscar and output_dir is None:
+        _stage_viewport_images_for_oscar(images)
     result["images"] = [
         {key: value for key, value in image.items() if key != "data_base64"} for image in images
     ]
-    content: list[Any] = [result]
-    content.extend(
-        Image(data=base64.b64decode(image["data_base64"]), format="png")
-        for image in images
-        if "data_base64" in image
+    include_images = (
+        (not stage_for_oscar and output_dir is None)
+        if return_images is None
+        else return_images
     )
+    content: list[Any] = [result]
+    if include_images:
+        content.extend(
+            Image(data=base64.b64decode(image["data_base64"]), format="png")
+            for image in images
+            if "data_base64" in image
+        )
     return content
 
 
@@ -2334,6 +2654,39 @@ def add_revolution(
             axis_name=axis_name,
             angle=angle,
             angle_expression=angle_expression,
+            doc_name=doc_name,
+        ),
+    )
+
+
+@server.tool()
+def add_loft(
+    body_name: str,
+    profile_sketch_name: str,
+    section_sketch_names: Annotated[list[str], Field(min_length=1)],
+    expected_revision: Annotated[int, Field(ge=0)],
+    loft_type: Literal["additive", "subtractive"] = "additive",
+    object_name: str = "Loft",
+    label: str = "WALTER Loft",
+    ruled: bool = False,
+    closed: bool = False,
+    refine: bool | None = None,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Add a native PartDesign AdditiveLoft or SubtractiveLoft across constrained sketches."""
+    return client.call(
+        "add_loft",
+        _params(
+            expected_revision=expected_revision,
+            body_name=body_name,
+            profile_sketch_name=profile_sketch_name,
+            section_sketch_names=section_sketch_names,
+            loft_type=loft_type,
+            object_name=object_name,
+            label=label,
+            ruled=ruled,
+            closed=closed,
+            refine=refine,
             doc_name=doc_name,
         ),
     )
@@ -2767,6 +3120,10 @@ def run_reusable_tool(
     tool_id: Annotated[str, Field(min_length=1, pattern=r"^[a-z][a-z0-9_-]*$")],
     params: dict[str, Any],
     expected_revision: Annotated[int, Field(ge=0)],
+    timeout_seconds: Annotated[
+        float,
+        Field(ge=1, le=235, allow_inf_nan=False),
+    ] = 60.0,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
     """Run one stable native tool inside the standard atomic FreeCAD transaction."""
@@ -2778,6 +3135,7 @@ def run_reusable_tool(
             params=params,
             doc_name=doc_name,
         ),
+        timeout=min(240.0, timeout_seconds + 5.0),
     )
 
 
@@ -2790,6 +3148,7 @@ _READ_ONLY_TOOL_NAMES = {
     "get_mcp_audit_summary",
     "query_mcp_audit",
     "get_mcp_result",
+    "query_mcp_result",
     "get_project_memory",
     "query_project_memory",
     "get_verification_results",

@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.0] - 2026-12-29
+
+### Added
+- feat(mcp,skills): route all image workflows via O.S.C.A.R. and add zero-image viewport staging (ADR-0075) (6b6b30d)
+- feat(mcp,slicer): compact queries, query_mcp_result, OrcaSlicer 2.x slicing (ADR-0074) (6ddf3b9)
+- feat(project-docs,mcp): add per-project decision log and verification results in walter_docs (ADR-0073) (0657842)
+- feat(modeling,mcp): add native PartDesign loft and reusable tool timeout alignment (ADR-0072) (1d61d74)
+
+### Documentation
+- docs(agents): token-efficiency protocol, slim AGENTS.md, codemap, verify --summary, token_report (050b222)
+
+### Other
+- Merge branch 'feat/oscar-universal-images' into release/v0.3.0 (3120cdf)
+- Merge branch 'agents/token-efficiency' into release/v0.3.0 (b43efb8)
+- Merge branch 'feat/compact-queries-and-orcaslicer-2x' into release/v0.3.0 (1e1c796)
+- Merge branch 'feat/add-loft-and-reusable-tool-timeout' into release/v0.3.0 (c69a356)
+- Merge pull request #9 from ee-kapranov/feat/project-decisions-and-verification-logs (acf9781)
+
 ## [0.2.1] - 2026-12-19
 
 ### Fixed

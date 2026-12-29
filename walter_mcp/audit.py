@@ -23,6 +23,25 @@ _CURRENT_TRACE_ID: ContextVar[str | None] = ContextVar(
     "walter_mcp_audit_trace_id",
     default=None,
 )
+_LAST_RESULT_ID: ContextVar[str | None] = ContextVar(
+    "walter_mcp_last_result_id",
+    default=None,
+)
+
+
+def get_last_result_id() -> str | None:
+    """Return the most recent stored result_id in the current request context."""
+    return _LAST_RESULT_ID.get()
+
+
+def set_last_result_id(value: str | None) -> Any:
+    """Set the current request's last stored result_id and return the reset token."""
+    return _LAST_RESULT_ID.set(value)
+
+
+def reset_last_result_id(token: Any) -> None:
+    """Restore the previous last_result_id context value."""
+    _LAST_RESULT_ID.reset(token)
 _SENSITIVE_KEYS = {
     "api_key",
     "apikey",
@@ -335,6 +354,7 @@ class McpAuditLog:
         ).encode()
         with self._lock:
             self._write_file(self.result_path, line, self.max_result_bytes)
+        _LAST_RESULT_ID.set(result_id)
         return result_id
 
     def get_result(
@@ -406,10 +426,13 @@ class McpAuditLog:
         contains: str | None = None,
         since: str | None = None,
         until: str | None = None,
+        compact: bool = False,
         offset: int = 0,
         limit: int = 50,
     ) -> dict[str, Any]:
         """Return a filtered, paginated view of sanitized audit records."""
+        if not isinstance(compact, bool):
+            raise ValueError("compact must be a boolean")
         if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
             raise ValueError("offset must be a non-negative integer")
         if (
@@ -455,6 +478,7 @@ class McpAuditLog:
                 "contains": contains,
                 "since": since,
                 "until": until,
+                "compact": compact,
             },
             "total_count": 0,
             "returned_count": 0,
@@ -501,6 +525,8 @@ class McpAuditLog:
             matched.append(record)
         matched.reverse()
         page = matched[offset : offset + limit]
+        if compact:
+            page = [self._compact_event(record) for record in page]
         result.update(
             {
                 "total_count": len(matched),
@@ -510,6 +536,270 @@ class McpAuditLog:
             }
         )
         return result
+
+    @staticmethod
+    def _compact_event(record: Mapping[str, Any]) -> dict[str, Any]:
+        nested_result = record.get("result")
+        result_id = record.get("result_id")
+        if result_id is None and isinstance(nested_result, Mapping):
+            result_id = nested_result.get("result_id")
+        duration = record.get("duration_ms")
+        item: dict[str, Any] = {
+            "timestamp": record.get("timestamp"),
+            "event_type": record.get("event_type"),
+            "tool_name": record.get("tool_name"),
+            "method": record.get("method"),
+            "status": record.get("status"),
+            "duration_ms": (
+                round(float(duration), 1)
+                if isinstance(duration, (int, float)) and not isinstance(duration, bool)
+                else None
+            ),
+            "trace_id": record.get("trace_id"),
+            "result_id": result_id,
+        }
+        if record.get("error") is not None:
+            item["error"] = record.get("error")
+        elif record.get("error_code") is not None:
+            item["error_code"] = record.get("error_code")
+        return item
+
+    @staticmethod
+    def _resolve_dot_path(value: Any, path: str) -> tuple[bool, Any]:
+        segments = path.split(".")
+        if not segments or len(segments) > 10 or any(not seg for seg in segments):
+            raise ValueError(f"invalid dot-path {path!r}")
+        current = value
+        for segment in segments:
+            if isinstance(current, Mapping):
+                if segment not in current:
+                    return False, None
+                current = current[segment]
+            elif isinstance(current, list):
+                if not segment.isdigit():
+                    return False, None
+                idx = int(segment)
+                if idx < 0 or idx >= len(current):
+                    return False, None
+                current = current[idx]
+            else:
+                return False, None
+        return True, current
+
+    @classmethod
+    def _matches_condition(cls, item: Any, condition: Mapping[str, Any]) -> bool:
+        field = condition["field"]
+        op = condition["op"]
+        expected = condition.get("value")
+        found, actual = cls._resolve_dot_path(item, field)
+        if op == "exists":
+            want = True if expected is None else bool(expected)
+            return found is want
+        if not found:
+            return False
+        if op == "eq":
+            return actual == expected
+        if op == "ne":
+            return actual != expected
+        if op == "contains":
+            if isinstance(actual, str) and isinstance(expected, str):
+                return expected.casefold() in actual.casefold()
+            if isinstance(actual, list):
+                return expected in actual
+            return False
+        if op == "in":
+            return isinstance(expected, list) and actual in expected
+        if (
+            isinstance(actual, bool)
+            or isinstance(expected, bool)
+            or not isinstance(actual, (int, float, str))
+            or type(actual) is not type(expected)
+            and not (
+                isinstance(actual, (int, float))
+                and isinstance(expected, (int, float))
+            )
+        ):
+            return False
+        if op == "gt":
+            return actual > expected
+        if op == "gte":
+            return actual >= expected
+        if op == "lt":
+            return actual < expected
+        if op == "lte":
+            return actual <= expected
+        return False
+
+    def query_result(
+        self,
+        *,
+        result_id: str | None = None,
+        trace_id: str | None = None,
+        bridge_request_id: int | None = None,
+        item_path: str | None = None,
+        where: list[dict[str, Any]] | None = None,
+        select: list[str] | None = None,
+        sort_by: str | None = None,
+        descending: bool = False,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        """Filter, project, sort, and paginate a stored structured bridge result."""
+        if not isinstance(descending, bool):
+            raise ValueError("descending must be a boolean")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise ValueError("offset must be a non-negative integer")
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not 1 <= limit <= 200
+        ):
+            raise ValueError("limit must be an integer from 1 to 200")
+        if item_path is not None and (not isinstance(item_path, str) or not item_path):
+            raise ValueError("item_path must be a non-empty string")
+        if sort_by is not None and (not isinstance(sort_by, str) or not sort_by):
+            raise ValueError("sort_by must be a non-empty string")
+
+        allowed_ops = {"eq", "ne", "gt", "gte", "lt", "lte", "contains", "in", "exists"}
+        validated_where: list[dict[str, Any]] = []
+        if where is not None:
+            if not isinstance(where, list) or len(where) > 20:
+                raise ValueError("where must be a list of at most 20 filter conditions")
+            for idx, cond in enumerate(where):
+                if not isinstance(cond, Mapping):
+                    raise ValueError(f"where[{idx}] must be an object")
+                field = cond.get("field")
+                op = cond.get("op")
+                if not isinstance(field, str) or not field:
+                    raise ValueError(f"where[{idx}].field must be a non-empty string")
+                self._resolve_dot_path({}, field)  # validate dot-path syntax
+                if not isinstance(op, str) or op not in allowed_ops:
+                    raise ValueError(
+                        f"where[{idx}].op must be one of {sorted(allowed_ops)}"
+                    )
+                if op != "exists" and "value" not in cond:
+                    raise ValueError(f"where[{idx}].value is required for op={op!r}")
+                validated_where.append(dict(cond))
+
+        validated_select: list[str] | None = None
+        if select is not None:
+            if (
+                not isinstance(select, list)
+                or not select
+                or len(select) > 30
+                or any(not isinstance(item, str) or not item for item in select)
+                or len(set(select)) != len(select)
+            ):
+                raise ValueError("select must be a unique non-empty list of up to 30 paths")
+            for path in select:
+                self._resolve_dot_path({}, path)
+            validated_select = list(select)
+        if sort_by is not None:
+            self._resolve_dot_path({}, sort_by)
+
+        lookup = self.get_result(
+            result_id=result_id,
+            trace_id=trace_id,
+            bridge_request_id=bridge_request_id,
+        )
+        if not lookup.get("found"):
+            return lookup
+        record = lookup["record"]
+        root = record.get("result")
+
+        resolved_path = item_path
+        if item_path is not None:
+            found_target, target = self._resolve_dot_path(root, item_path)
+            if not found_target:
+                raise ValueError(f"item_path {item_path!r} was not found in stored result")
+        elif (
+            isinstance(root, Mapping)
+            and (validated_where or sort_by is not None)
+        ):
+            common_keys = ("objects", "sub_elements", "events", "slices", "items", "results")
+            matches = [key for key in common_keys if isinstance(root.get(key), list)]
+            if len(matches) == 1:
+                resolved_path = matches[0]
+                target = root[matches[0]]
+            else:
+                target = root
+        else:
+            target = root
+
+        base: dict[str, Any] = {
+            "found": True,
+            "result_id": record.get("result_id"),
+            "method": record.get("method"),
+            "timestamp": record.get("timestamp"),
+            "trace_id": record.get("trace_id"),
+            "item_path": resolved_path,
+        }
+
+        if not isinstance(target, list):
+            if validated_select is not None and isinstance(target, Mapping):
+                projected = {
+                    path: (val if found else None)
+                    for path in validated_select
+                    for found, val in [self._resolve_dot_path(target, path)]
+                }
+                base["value"] = projected
+            else:
+                base["value"] = target
+            return base
+
+        total_count = len(target)
+        filtered = (
+            [
+                item
+                for item in target
+                if all(self._matches_condition(item, cond) for cond in validated_where)
+            ]
+            if validated_where
+            else list(target)
+        )
+        if sort_by is not None:
+            present: list[tuple[Any, Any]] = []
+            missing: list[Any] = []
+            for item in filtered:
+                found_val, val = self._resolve_dot_path(item, sort_by)
+                if not found_val or val is None:
+                    missing.append(item)
+                else:
+                    present.append((val, item))
+            try:
+                present.sort(key=lambda pair: pair[0], reverse=descending)
+            except TypeError:
+                present.sort(key=lambda pair: str(pair[0]), reverse=descending)
+            filtered = [pair[1] for pair in present] + missing
+
+        matched_count = len(filtered)
+        page = filtered[offset : offset + limit]
+        if validated_select is not None:
+            projected_page: list[Any] = []
+            for item in page:
+                if isinstance(item, Mapping):
+                    projected_page.append(
+                        {
+                            path: (val if found else None)
+                            for path in validated_select
+                            for found, val in [self._resolve_dot_path(item, path)]
+                        }
+                    )
+                else:
+                    projected_page.append(item)
+            page = projected_page
+
+        base.update(
+            {
+                "total_count": total_count,
+                "matched_count": matched_count,
+                "returned_count": len(page),
+                "offset": offset,
+                "limit": limit,
+                "items": page,
+            }
+        )
+        return base
 
     @staticmethod
     def _parse_timestamp(value: str | None, name: str) -> datetime | None:
@@ -599,6 +889,7 @@ class AuditMiddleware:
 
     async def __call__(self, context: Any, call_next: Any) -> Any:
         trace_token = _CURRENT_TRACE_ID.set(str(uuid4()))
+        result_token = _LAST_RESULT_ID.set(None)
         started = time.perf_counter()
         params = context.params if isinstance(context.params, Mapping) else {}
         event_type = "mcp_request"
@@ -643,6 +934,7 @@ class AuditMiddleware:
             )
             return result
         finally:
+            _LAST_RESULT_ID.reset(result_token)
             _CURRENT_TRACE_ID.reset(trace_token)
 
 

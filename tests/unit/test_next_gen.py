@@ -88,6 +88,7 @@ def test_toolset_profiles_have_exact_membership_and_cover_every_mcp_tool() -> No
             "add_pad",
             "add_pocket",
             "add_revolution",
+            "add_loft",
             "add_pattern",
             "add_dressup",
             "add_countersunk_hole_pattern",
@@ -113,24 +114,24 @@ def test_toolset_profiles_have_exact_membership_and_cover_every_mcp_tool() -> No
 
     assert set(membership["local"]) == expected_local
     assert len(expected_local) == 16
-    assert len(membership["core"]) == 26
-    assert len(membership["partdesign"]) == 23
+    assert len(membership["core"]) == 27
+    assert len(membership["partdesign"]) == 24
     assert len(membership["assembly"]) == 3
     assert len(membership["sheetmetal"]) == 3
     assert len(membership["fasteners"]) == 2
-    assert len(membership["modeling"]) == 31
+    assert len(membership["modeling"]) == 32
     for name, expected in expected_split_profiles.items():
         assert set(membership[name]) == expected
     assert set(membership["modeling"]) == set().union(
         *(set(membership[name]) for name in expected_split_profiles)
     )
-    assert sum(len(membership[name]) for name in expected_split_profiles) == 31
+    assert sum(len(membership[name]) for name in expected_split_profiles) == 32
 
     from walter_mcp.server import server
 
     registered = {tool.name for tool in asyncio.run(server.list_tools())}
     assert resolve_toolsets("all") == registered
-    assert len(registered) == 72
+    assert len(registered) == 74
 
 
 def test_toolset_parser_rejects_unknown_profile() -> None:
