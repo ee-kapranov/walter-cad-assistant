@@ -25,7 +25,7 @@
       ]
     },
     "walter-live-workflow": {
-      "description": "Inspect, open, activate, or safely edit the live FreeCAD document, resolve selected-face references, preserve revisions, handle modal edit state, keep native writes atomic and undoable, and bootstrap OSCAR MCP availability when requested.",
+      "description": "Inspect, open, activate, or safely edit the live FreeCAD document, resolve selected-face references, preserve revisions, handle modal edit state, keep native writes atomic and undoable, and route all image/sketch/photo/render workflows through OSCAR MCP.",
       "triggers": [
         "live document",
         "selected face",
@@ -42,8 +42,12 @@
         "o.s.c.a.r.",
         "oscar-mcp",
         "photo-to-part",
+        "sketch image",
+        "dimension photo",
         "каліброване фото",
-        "реверс-інжиніринг з фото"
+        "реверс-інжиніринг з фото",
+        "ескіз з картинки",
+        "фото розмірів"
       ],
       "owns": [
         "live document coordination",

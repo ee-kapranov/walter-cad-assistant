@@ -7,7 +7,13 @@ description: Review native geometry with BOP and collision audits, multi-view or
 
 1. After a structural edit, inspect the live document again and run `audit_geometry` on the affected internal object `Name` values.
 2. Treat invalid BOP state, non-manifold solids, multi-solid Bodies, or thresholded collisions as stop conditions until corrected.
-3. Capture Isometric plus the required orthographic views with `capture_viewport` for visual intent checks. Add a clipping section only when the caller needs internal geometry evidence.
+3. Prefer exact B-Rep queries (`audit_geometry`, `query_document`) before
+   rendering. When visual checks are needed, call `capture_viewport` with
+   `stage_for_oscar=True` (omitting `output_dir`) and pass the staged PNG paths
+   to `oscar.analyze_model_renders` (`include_crops=False` first; inspect crops
+   or inline `capture_viewport` only when diff/blank checks or 3D shading
+   require it). Add a clipping section only when internal geometry evidence is
+   needed.
 4. Compare visual and dimensional findings to the stated requirements; never infer dimensional correctness from a screenshot alone.
 5. Preserve the engineer's camera and selection unless an explicit DFM highlighting operation is requested.
 6. Use `export_semantic_snapshot` for deterministic, human-readable DAG diffs. For saved documents, omit `output_path`; for unsaved documents, require an explicit path ending in `.fcstd.snapshot.json`. Never treat snapshot success as proof of geometric validity.

@@ -1455,6 +1455,40 @@ def test_mcp_viewport_persists_oscar_asset(monkeypatch: pytest.MonkeyPatch) -> N
     assert len(content) == 1
 
 
+def test_mcp_viewport_stages_for_oscar_without_inline_images(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("WALTER_OSCAR_HANDOFF_DIR", str(tmp_path / "handoff"))
+    calls: list[tuple[str, dict[str, Any]]] = []
+    response = {
+        "doc_name": "Document",
+        "display_mode": "rendered",
+        "images": [
+            {
+                "view": "iso",
+                "mime_type": "image/png",
+                "width": 100,
+                "height": 100,
+                "data_base64": base64.b64encode(b"pngbytes").decode("ascii"),
+                "sha256": "digest",
+            }
+        ],
+    }
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda method, params: calls.append((method, params)) or response,
+    )
+
+    content = capture_viewport_tool(stage_for_oscar=True)
+
+    assert calls[0][0] == "capture_viewport"
+    assert len(content) == 1
+    staged_path = Path(content[0]["images"][0]["output_path"])
+    assert staged_path.is_file()
+    assert staged_path.read_bytes() == b"pngbytes"
+
+
 def test_mcp_export_forwards_strict_options(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
     monkeypatch.setattr(
