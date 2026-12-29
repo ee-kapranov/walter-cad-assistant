@@ -8,11 +8,11 @@
     "freecad_version": "1.1.1"
   },
   "counts": {
-    "mcp_tools": 72,
+    "mcp_tools": 73,
     "reusable_tools": 10,
-    "adrs": 72,
-    "unit_tests": 501,
-    "headless_tests": 61,
+    "adrs": 73,
+    "unit_tests": 502,
+    "headless_tests": 62,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
@@ -23,7 +23,7 @@
     "FEM": 1,
     "Audit & DFM": 2,
     "Export & Docs": 6,
-    "Modeling": 16,
+    "Modeling": 17,
     "Tools & Python": 5
   },
   "mcp_tools": [
@@ -861,6 +861,26 @@
       ]
     },
     {
+      "name": "add_loft",
+      "category": "Modeling",
+      "description": "Add a native PartDesign AdditiveLoft or SubtractiveLoft across constrained sketches.",
+      "required_params": [
+        "body_name",
+        "profile_sketch_name",
+        "section_sketch_names",
+        "expected_revision"
+      ],
+      "optional_params": [
+        "loft_type",
+        "object_name",
+        "label",
+        "ruled",
+        "closed",
+        "refine",
+        "doc_name"
+      ]
+    },
+    {
       "name": "add_pattern",
       "category": "Modeling",
       "description": "Create one native linear or polar PartDesign pattern from an existing feature.",
@@ -1110,6 +1130,7 @@
         "expected_revision"
       ],
       "optional_params": [
+        "timeout_seconds",
         "doc_name"
       ]
     }
@@ -2274,6 +2295,20 @@
       ]
     },
     {
+      "id": "ADR-0072",
+      "href": "adr/0072-native-partdesign-loft-and-reusable-tool-timeout.md",
+      "title": "Native PartDesign Loft and Reusable Tool Timeout Alignment",
+      "status": "Accepted",
+      "date": "2026-12-27",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "walter_tools",
+        "tests",
+        "docs"
+      ]
+    },
+    {
       "id": "ADR-0073",
       "href": "adr/0073-project-decision-log-and-verification-results.md",
       "title": "Per-Project Decision Log and Verification Results in `walter_docs/`",
@@ -2292,10 +2327,10 @@
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 501,
-    "unit_test_functions": 370,
+    "unit_tests": 502,
+    "unit_test_functions": 371,
     "unit_test_files": 35,
-    "headless_tests": 61,
+    "headless_tests": 62,
     "headless_test_files": 14,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",

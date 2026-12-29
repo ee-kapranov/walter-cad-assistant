@@ -675,6 +675,182 @@ def test_native_revolution_from_fully_constrained_sketch(
     assert document.Body.Shape.Volume == pytest.approx(6 * 6 * 10 * 3.141592653589793)
 
 
+def _add_centered_rect_sketch(
+    model: Model,
+    *,
+    sketch_name: str,
+    support_name: str,
+    side: float,
+) -> None:
+    half = side / 2.0
+    model.call(
+        "create_sketch",
+        {
+            "body_name": "Body",
+            "support_name": support_name,
+            "object_name": sketch_name,
+        },
+    )
+    model.call(
+        "add_sketch_geometry_and_constraints",
+        {
+            "object_name": sketch_name,
+            "geometry": [
+                {"type": "line", "start": [-half, -half], "end": [half, -half]},
+                {"type": "line", "start": [half, -half], "end": [half, half]},
+                {"type": "line", "start": [half, half], "end": [-half, half]},
+                {"type": "line", "start": [-half, half], "end": [-half, -half]},
+            ],
+            "constraints": [
+                {
+                    "type": "coincident",
+                    "first_geometry": 0,
+                    "first_position": 2,
+                    "second_geometry": 1,
+                    "second_position": 1,
+                },
+                {
+                    "type": "coincident",
+                    "first_geometry": 1,
+                    "first_position": 2,
+                    "second_geometry": 2,
+                    "second_position": 1,
+                },
+                {
+                    "type": "coincident",
+                    "first_geometry": 2,
+                    "first_position": 2,
+                    "second_geometry": 3,
+                    "second_position": 1,
+                },
+                {
+                    "type": "coincident",
+                    "first_geometry": 3,
+                    "first_position": 2,
+                    "second_geometry": 0,
+                    "second_position": 1,
+                },
+                {"type": "horizontal", "geometry": 0},
+                {"type": "horizontal", "geometry": 2},
+                {"type": "vertical", "geometry": 1},
+                {"type": "vertical", "geometry": 3},
+                {"type": "distance_x", "geometry": 0, "position": 1, "value": -half},
+                {"type": "distance_y", "geometry": 0, "position": 1, "value": -half},
+                {"type": "length", "geometry": 0, "value": side},
+                {"type": "length", "geometry": 1, "value": side},
+            ],
+        },
+    )
+
+
+def test_native_additive_and_subtractive_loft_preserve_one_solid(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    model = Model(bridge)
+    model.call("create_body", {"object_name": "Body"})
+    model.call(
+        "add_datum_plane",
+        {
+            "body_name": "Body",
+            "object_name": "TopPlane",
+            "support_name": "XY_Plane",
+            "offset_z": 10.0,
+        },
+    )
+    _add_centered_rect_sketch(
+        model,
+        sketch_name="OuterBottom",
+        support_name="XY_Plane",
+        side=20.0,
+    )
+    _add_centered_rect_sketch(
+        model,
+        sketch_name="OuterTop",
+        support_name="TopPlane",
+        side=10.0,
+    )
+
+    with pytest.raises(WalterRpcError) as empty_sections:
+        model.call(
+            "add_loft",
+            {
+                "body_name": "Body",
+                "profile_sketch_name": "OuterBottom",
+                "section_sketch_names": [],
+                "object_name": "EmptyLoft",
+            },
+        )
+    assert empty_sections.value.error_code == "INVALID_REQUEST"
+
+    with pytest.raises(WalterRpcError) as duplicate_section:
+        model.call(
+            "add_loft",
+            {
+                "body_name": "Body",
+                "profile_sketch_name": "OuterBottom",
+                "section_sketch_names": ["OuterBottom"],
+                "object_name": "DupLoft",
+            },
+        )
+    assert duplicate_section.value.error_code == "INVALID_REQUEST"
+
+    additive = model.call(
+        "add_loft",
+        {
+            "body_name": "Body",
+            "profile_sketch_name": "OuterBottom",
+            "section_sketch_names": ["OuterTop"],
+            "loft_type": "additive",
+            "object_name": "OuterLoft",
+            "ruled": True,
+        },
+    )
+    assert additive["object"]["TypeId"] == "PartDesign::AdditiveLoft"
+    assert document.OuterLoft.State == ["Up-to-date"]
+    assert bool(document.OuterBottom.Visibility) is False
+    assert bool(document.OuterTop.Visibility) is False
+    assert document.Body.Tip is document.OuterLoft
+    assert len(document.Body.Shape.Solids) == 1
+    assert document.Body.Shape.isValid()
+    expected_outer = (10.0 / 3.0) * (400.0 + 100.0 + 200.0)
+    assert document.Body.Shape.Volume == pytest.approx(expected_outer, rel=1e-4)
+
+    _add_centered_rect_sketch(
+        model,
+        sketch_name="InnerBottom",
+        support_name="XY_Plane",
+        side=6.0,
+    )
+    _add_centered_rect_sketch(
+        model,
+        sketch_name="InnerTop",
+        support_name="TopPlane",
+        side=4.0,
+    )
+    subtractive = model.call(
+        "add_loft",
+        {
+            "body_name": "Body",
+            "profile_sketch_name": "InnerBottom",
+            "section_sketch_names": ["InnerTop"],
+            "loft_type": "subtractive",
+            "object_name": "InnerLoft",
+            "ruled": True,
+        },
+    )
+    assert subtractive["object"]["TypeId"] == "PartDesign::SubtractiveLoft"
+    assert document.InnerLoft.State == ["Up-to-date"]
+    assert document.Body.Tip is document.InnerLoft
+    assert len(document.Body.Shape.Solids) == 1
+    assert document.Body.Shape.isValid()
+    expected_inner = (10.0 / 3.0) * (36.0 + 16.0 + 24.0)
+    assert document.Body.Shape.Volume == pytest.approx(
+        expected_outer - expected_inner,
+        rel=1e-4,
+    )
+
+
 @pytest.mark.parametrize(
     ("dressup_type", "expected_type"),
     [("fillet", "PartDesign::Fillet"), ("chamfer", "PartDesign::Chamfer")],
