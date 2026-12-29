@@ -10,9 +10,9 @@
   "counts": {
     "mcp_tools": 74,
     "reusable_tools": 10,
-    "adrs": 75,
-    "unit_tests": 513,
-    "headless_tests": 63,
+    "adrs": 76,
+    "unit_tests": 519,
+    "headless_tests": 64,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
@@ -424,7 +424,8 @@
         "depth",
         "filter",
         "offset",
-        "limit"
+        "limit",
+        "since_revision"
       ]
     },
     {
@@ -547,6 +548,7 @@
         "lateral_toolpath_points",
         "interference_threshold",
         "highlight",
+        "compact",
         "doc_name"
       ]
     },
@@ -2390,15 +2392,29 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0076",
+      "href": "adr/0076-compact-defaults-and-delta-inspect.md",
+      "title": "Compact Query Defaults, Delta Document Inspection, and Grouped DFM Audit",
+      "status": "Accepted",
+      "date": "2026-12-29",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "tests",
+        "scripts",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 513,
-    "unit_test_functions": 382,
+    "unit_tests": 519,
+    "unit_test_functions": 388,
     "unit_test_files": 37,
-    "headless_tests": 63,
+    "headless_tests": 64,
     "headless_test_files": 14,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",

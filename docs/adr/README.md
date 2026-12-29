@@ -79,6 +79,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0073](0073-project-decision-log-and-verification-results.md) | Per-Project Decision Log and Verification Results in `walter_docs/` | Accepted | 2026-12-27 | `walter_bridge`, `walter_mcp`, `knowledge`, `skills`, `tests`, `docs` |
 | [ADR-0074](0074-compact-queries-result-filtering-and-orcaslicer-2x.md) | Compact Queries, Server-Side Result Filtering, and OrcaSlicer 2.x Slicing | Accepted | 2026-12-27 | `walter_bridge`, `walter_mcp`, `skills`, `scripts`, `tests`, `docs` |
 | [ADR-0075](0075-universal-oscar-image-routing.md) | Universal O.S.C.A.R. Image Routing and Zero-Image Viewport Staging | Accepted | 2026-12-29 | `walter_mcp`, `skills`, `tests`, `docs` |
+| [ADR-0076](0076-compact-defaults-and-delta-inspect.md) | Compact Query Defaults, Delta Document Inspection, and Grouped DFM Audit | Accepted | 2026-12-29 | `walter_bridge`, `walter_mcp`, `tests`, `scripts`, `docs` |
 
 ## Quick Rules
 

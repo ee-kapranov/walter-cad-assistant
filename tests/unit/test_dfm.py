@@ -1423,3 +1423,37 @@ def test_audit_dfm_skips_pairwise_checks_for_high_face_count_shapes(
     assert limitations[0]["face_count"] == face_count
     assert limitations[0]["planar_face_count"] == expected_planar_count
     assert result["valid"] is False
+
+
+def test_audit_dfm_compact_groups_violations_by_rule() -> None:
+    from walter_bridge.dfm import compact_dfm_violations
+
+    raw = [
+        {
+            "code": "MAX_OVERHANG_ANGLE",
+            "severity": "error",
+            "object_name": "Body",
+            "sub_elements": [f"Face{i}"],
+            "measured": 48.123456,
+        }
+        for i in range(4)
+    ] + [
+        {
+            "code": "MIN_WALL_THICKNESS",
+            "severity": "warning",
+            "object_name": "Rib",
+            "sub_elements": ["Face9"],
+            "measured": 0.5,
+        }
+    ]
+    grouped = compact_dfm_violations(raw, max_examples=3)
+    assert len(grouped) == 2
+    assert grouped[0]["code"] == "MAX_OVERHANG_ANGLE"
+    assert grouped[0]["count"] == 4
+    assert len(grouped[0]["examples"]) == 3
+    assert grouped[0]["examples"][0]["measured"] == 48.1235
+    assert grouped[1]["code"] == "MIN_WALL_THICKNESS"
+    assert grouped[1]["count"] == 1
+
+    with pytest.raises(WalterRpcError, match="compact"):
+        audit_dfm(None, FakeDocument(), 0, {"object_names": ["ThinBox"], "compact": "yes"})

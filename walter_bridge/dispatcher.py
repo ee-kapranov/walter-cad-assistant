@@ -45,6 +45,7 @@ from walter_bridge.fem import (
     run_fem_analysis,
 )
 from walter_bridge.inspector import (
+    build_revision_snapshot,
     get_selection,
     inspect_document,
     is_edit_mode_active,
@@ -530,6 +531,8 @@ class BridgeDispatcher:
                 object_filter=params.get("filter"),
                 offset=params.get("offset", 0),
                 limit=params.get("limit", 200),
+                since_revision=params.get("since_revision"),
+                revision_observer=self.revisions,
             )
         document = resolve_document(self.app, params.get("doc_name"))
         if method == "audit_geometry":
@@ -558,7 +561,7 @@ class BridgeDispatcher:
                 fields=params.get("fields"),
                 property_names=params.get("property_names"),
                 shape_fields=params.get("shape_fields"),
-                compact=params.get("compact", False),
+                compact=params.get("compact", True),
                 offset=params.get("offset", 0),
                 limit=params.get("limit", 50),
             )
@@ -580,7 +583,7 @@ class BridgeDispatcher:
                 normal_direction=params.get("normal_direction"),
                 min_normal_alignment=params.get("min_normal_alignment"),
                 sort_by=params.get("sort_by"),
-                compact=params.get("compact", False),
+                compact=params.get("compact", True),
                 offset=params.get("offset", 0),
                 limit=params.get("limit", 100),
             )
@@ -1201,6 +1204,13 @@ class BridgeDispatcher:
                     params["property_name"],
                     current_expression,
                 )
+        pre_revision = self.revisions.revision(document)
+        if self.revisions.get_snapshot(document.Name, pre_revision) is None:
+            self.revisions.record_snapshot(
+                document.Name,
+                pre_revision,
+                build_revision_snapshot(document),
+            )
         usage_token: UsageToken | None = None
         with self.revisions.managed_write(document), capture_console(self.app) as console:
             document.openTransaction(f"WALTER: {action}")
@@ -1283,10 +1293,16 @@ class BridgeDispatcher:
         if self.gui is not None:
             self.gui.updateGui()
         _restore_visual_state(self.gui, document, fem_visual_state)
+        post_revision = self.revisions.revision(document)
+        self.revisions.record_snapshot(
+            document.Name,
+            post_revision,
+            build_revision_snapshot(document),
+        )
         return {
             **result,
             "doc_name": document.Name,
-            "state_revision": self.revisions.revision(document),
+            "state_revision": post_revision,
         }
 
     def _execute_lifecycle(

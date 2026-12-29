@@ -769,6 +769,7 @@ def test_query_document_filters_fields_and_paginates(
             "name_contains": "Rover",
             "fields": ["identity", "properties", "expressions"],
             "property_names": ["wheelbase"],
+            "compact": False,
             "offset": 0,
             "limit": 1,
         },
@@ -1256,3 +1257,89 @@ def test_controlled_python_runtime_failure_aborts_transaction() -> None:
     assert exc_info.value.error_code == "RECOMPUTE_FAILED"
     assert document.open_count == document.abort_count == 1
     assert document.commit_count == 0
+
+
+def test_query_document_defaults_to_compact(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bridge, document, _gui = dispatcher()
+    monkeypatch.setattr(
+        "walter_bridge.snapshot.semantic_object",
+        lambda obj, **_kwargs: {
+            "Name": obj.Name,
+            "Label": obj.Label,
+            "TypeId": obj.TypeId,
+            "Parents": [],
+            "Children": ["Child"],
+            "properties": {"wheelbase": 420.0},
+        },
+    )
+    params = document.addObject("PartDesign::Body", "Params")
+    params.TypeId = "App::VarSet"
+    params.OutList = [document.addObject("PartDesign::Body", "Child")]
+
+    result = bridge.execute(
+        "query_document",
+        {
+            "type_ids": ["App::VarSet"],
+            "fields": ["identity", "properties"],
+            "property_names": ["wheelbase"],
+        },
+    )
+    assert result["filters"]["compact"] is True
+    assert "Parents" not in result["objects"][0]
+    assert "Children" not in result["objects"][0]
+
+
+def test_inspect_document_delta_tracks_unchanged_added_modified_removed() -> None:
+    bridge, document, _gui = dispatcher()
+    base = bridge.execute("inspect_document", {})
+    base_rev = base["state_revision"]
+
+    unchanged = bridge.execute("inspect_document", {"since_revision": base_rev})
+    assert unchanged["delta"] is True
+    assert unchanged["changed"] is False
+    assert unchanged["added"] == []
+    assert unchanged["modified"] == []
+    assert unchanged["removed"] == []
+    assert "objects" not in unchanged
+
+    # Add an object via create_box
+    created = bridge.execute(
+        "create_box",
+        {"expected_revision": base_rev, "body_name": "Body", "object_name": "Box"},
+    )
+    rev1 = created["state_revision"]
+    delta1 = bridge.execute("inspect_document", {"since_revision": base_rev})
+    assert delta1["delta"] is True
+    assert delta1["changed"] is True
+    assert {item["Name"] for item in delta1["added"]} >= {"Body", "Box"}
+    assert delta1["removed"] == []
+
+    # Modify object via human edit
+    box = document.getObject("Box")
+    box.Length = 25.0
+    bridge.revisions.slotChangedObject(box, "Length")
+    rev2 = bridge.revisions.revision(document)
+    delta2 = bridge.execute("inspect_document", {"since_revision": rev1})
+    assert delta2["delta"] is True
+    assert delta2["changed"] is True
+    assert any(item["Name"] == "Box" for item in delta2["modified"])
+
+    # Remove object via human edit
+    document.removeObject("Box")
+    bridge.revisions.slotDeletedObject(box)
+    delta3 = bridge.execute("inspect_document", {"since_revision": rev2})
+    assert delta3["delta"] is True
+    assert delta3["changed"] is True
+    assert any(item["Name"] == "Box" for item in delta3["removed"])
+
+    # Ahead baseline falls back cleanly
+    ahead = bridge.execute("inspect_document", {"since_revision": 9999})
+    assert ahead["delta"] is False
+    assert ahead["changed"] is True
+    assert ahead["delta_fallback_reason"] == "since_revision_ahead"
+
+    # Invalid since_revision rejected
+    with pytest.raises(WalterRpcError, match="since_revision"):
+        bridge.execute("inspect_document", {"since_revision": -1})

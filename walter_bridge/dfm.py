@@ -1900,6 +1900,50 @@ def _vendor_profile_violations(
     return violations
 
 
+def _round_violation_numbers(value: Any, *, digits: int = 4) -> Any:
+    if isinstance(value, float):
+        return round(value, digits)
+    if isinstance(value, list):
+        return [_round_violation_numbers(item, digits=digits) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: _round_violation_numbers(item, digits=digits)
+            for key, item in value.items()
+        }
+    return value
+
+
+def compact_dfm_violations(
+    violations: list[dict[str, Any]],
+    *,
+    max_examples: int = 3,
+) -> list[dict[str, Any]]:
+    """Group DFM violations by (code, severity) with count and top examples."""
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for item in violations:
+        if not isinstance(item, dict):
+            continue
+        key = (str(item.get("code") or "UNKNOWN"), str(item.get("severity") or "error"))
+        groups.setdefault(key, []).append(item)
+    grouped: list[dict[str, Any]] = []
+    for (code, severity) in sorted(groups):
+        items = groups[(code, severity)]
+        grouped.append(
+            {
+                "code": code,
+                "severity": severity,
+                "count": len(items),
+                "object_names": sorted(
+                    {str(v["object_name"]) for v in items if v.get("object_name")}
+                ),
+                "examples": [
+                    _round_violation_numbers(v) for v in items[:max_examples]
+                ],
+            }
+        )
+    return grouped
+
+
 def audit_dfm(
     gui: Any | None,
     document: Any,
@@ -1907,6 +1951,9 @@ def audit_dfm(
     params: dict[str, Any],
 ) -> dict[str, Any]:
     """Audit native manufacturing geometry without mutating the FreeCAD document."""
+    compact = params.get("compact", False)
+    if not isinstance(compact, bool):
+        raise WalterRpcError("INVALID_REQUEST", "compact must be a boolean")
     process = params.get("process", "fdm")
     if process not in {"fdm", "sheet_metal", "cnc", "injection_molding"}:
         raise WalterRpcError(
@@ -2287,6 +2334,11 @@ def audit_dfm(
         and not violations
         and not scope_limitations,
     }
+    if compact:
+        grouped = compact_dfm_violations(violations)
+        result["violations"] = grouped
+        result["compact"] = True
+        result["rule_count"] = len(grouped)
     if stock_geometry_audit is not None:
         result["stock"] = {
             "object_name": stock_object_name,

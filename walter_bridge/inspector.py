@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -484,6 +485,117 @@ def is_edit_mode_active(
     return editor is not None and not _is_assembly_editor(editor)
 
 
+def _object_fingerprint(obj: Any) -> tuple[Any, ...]:
+    """Compute a lightweight comparable fingerprint for delta change detection."""
+    summary = object_summary(obj)
+    parts: list[Any] = [
+        summary["Label"],
+        summary["TypeId"],
+        tuple(summary["State"]),
+        tuple(summary["Parents"]),
+        tuple(summary["Children"]),
+        summary["Visibility"],
+        tuple(summary["Status"]),
+    ]
+    type_id = getattr(obj, "TypeId", "")
+    if type_id == "App::VarSet":
+        var_entries = []
+        for prop_name in sorted(getattr(obj, "PropertiesList", ())):
+            if prop_name in _COMMON_PROPERTIES:
+                continue
+            try:
+                val = compact_value(getattr(obj, prop_name))
+                expr = compact_value(expression_value(obj, prop_name))
+                var_entries.append((prop_name, repr(val), repr(expr)))
+            except (AttributeError, RuntimeError):
+                var_entries.append((prop_name, "<error>", ""))
+        parts.append(("varset", tuple(var_entries)))
+    elif type_id == "Spreadsheet::Sheet":
+        aliases = sorted(
+            prop_name.removeprefix("Alias_")
+            for prop_name in getattr(obj, "PropertiesList", ())
+            if prop_name.startswith("Alias_")
+        )
+        sheet_entries = []
+        for alias in aliases:
+            try:
+                sheet_entries.append((alias, repr(compact_value(getattr(obj, alias)))))
+            except (AttributeError, RuntimeError):
+                sheet_entries.append((alias, "<error>"))
+        parts.append(("sheet", tuple(sheet_entries)))
+    else:
+        shape = getattr(obj, "Shape", None)
+        if shape is not None:
+            try:
+                is_null = shape.isNull()
+                if not is_null:
+                    box = shape.BoundBox
+                    parts.append(
+                        (
+                            "shape",
+                            round(float(getattr(shape, "Volume", 0.0)), 4),
+                            round(float(getattr(shape, "Area", 0.0)), 4),
+                            round(float(box.XMin), 4),
+                            round(float(box.YMin), 4),
+                            round(float(box.ZMin), 4),
+                            round(float(box.XMax), 4),
+                            round(float(box.YMax), 4),
+                            round(float(box.ZMax), 4),
+                        )
+                    )
+            except (AttributeError, RuntimeError, TypeError, ValueError):
+                pass
+        if type_id == "Sketcher::SketchObject":
+            parts.append(
+                (
+                    "sketch",
+                    getattr(obj, "GeometryCount", None),
+                    getattr(obj, "ConstraintCount", None),
+                )
+            )
+        extra_props = []
+        for prop_name in ("Length", "Width", "Height", "Radius", "Angle", "Placement"):
+            if hasattr(obj, prop_name):
+                with contextlib.suppress(AttributeError, RuntimeError):
+                    extra_props.append((prop_name, repr(compact_value(getattr(obj, prop_name)))))
+        if extra_props:
+            parts.append(("props", tuple(extra_props)))
+    return tuple(parts)
+
+
+def build_revision_snapshot(
+    document: Any,
+    *,
+    depth: int = 2,
+) -> dict[str, dict[str, Any]]:
+    """Capture unfiltered per-object summaries and fingerprints for delta inspect."""
+    snapshot: dict[str, dict[str, Any]] = {}
+    for obj in document.Objects:
+        summary = object_summary(obj)
+        if depth == 0:
+            summary.pop("Parents", None)
+            summary.pop("Children", None)
+        else:
+            summary["Parents"] = relationship_names(obj, "InList", depth)
+            summary["Children"] = relationship_names(obj, "OutList", depth)
+        mesh = mesh_metrics(obj)
+        if mesh is not None:
+            summary.update(mesh)
+        snapshot[obj.Name] = {
+            "summary": summary,
+            "fingerprint": _object_fingerprint(obj),
+            "filter_text": f"{obj.Name}\n{obj.Label}\n{obj.TypeId}".lower(),
+        }
+    return snapshot
+
+
+def _matches_object_filter(summary: dict[str, Any], object_filter: str | None) -> bool:
+    if object_filter is None:
+        return True
+    text = f"{summary.get('Name', '')}\n{summary.get('Label', '')}\n{summary.get('TypeId', '')}"
+    return object_filter.lower() in text.lower()
+
+
 def inspect_document(
     app: Any,
     state_revision: int,
@@ -493,8 +605,10 @@ def inspect_document(
     object_filter: Any = None,
     offset: Any = 0,
     limit: Any = 200,
+    since_revision: Any = None,
+    revision_observer: Any = None,
 ) -> dict[str, Any]:
-    """Return a bounded compact DAG snapshot."""
+    """Return a bounded compact DAG snapshot or revision delta."""
     if isinstance(depth, bool) or not isinstance(depth, int) or not 0 <= depth <= 20:
         raise WalterRpcError("INVALID_REQUEST", "depth must be an integer from 0 to 20")
     if object_filter is not None and (
@@ -508,8 +622,17 @@ def inspect_document(
         raise WalterRpcError("INVALID_REQUEST", "offset must be a non-negative integer")
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
         raise WalterRpcError("INVALID_REQUEST", "limit must be an integer from 1 to 500")
+    if since_revision is not None and (
+        isinstance(since_revision, bool)
+        or not isinstance(since_revision, int)
+        or since_revision < 0
+    ):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "since_revision must be a non-negative integer",
+        )
     if doc_name is None and app.ActiveDocument is None:
-        return {
+        empty: dict[str, Any] = {
             "has_active_document": False,
             "document_name": None,
             "file_path": None,
@@ -518,7 +641,119 @@ def inspect_document(
             "project_memory_dir": None,
             "state_revision": 0,
         }
+        if since_revision is not None:
+            empty.update(
+                {
+                    "since_revision": since_revision,
+                    "delta": True,
+                    "changed": since_revision != 0,
+                    "added": [],
+                    "modified": [],
+                    "removed": [],
+                }
+            )
+        return empty
     document = resolve_document(app, doc_name)
+    file_path = sanitize_model_string(document.FileName or "") or None
+    if since_revision is not None and since_revision == state_revision:
+        if (
+            revision_observer is not None
+            and revision_observer.get_snapshot(document.Name, state_revision) is None
+        ):
+            revision_observer.record_snapshot(
+                document.Name,
+                state_revision,
+                build_revision_snapshot(document, depth=depth),
+            )
+        return {
+            "has_active_document": True,
+            "document_name": sanitize_model_string(document.Name),
+            "file_path": file_path,
+            "in_edit_mode": is_edit_mode_active(app, document),
+            "DocumentModified": bool(document.isSaved() is False),
+            "state_revision": state_revision,
+            "since_revision": since_revision,
+            "delta": True,
+            "changed": False,
+            "added": [],
+            "modified": [],
+            "removed": [],
+            "untrusted_model_metadata": True,
+        }
+    project_root = None
+    project_memory_dir = None
+    if file_path is not None:
+        scaffold = ensure_project_memory_scaffold(file_path)
+        resolved_root = resolve_project_root(file_path)
+        project_root = str(resolved_root)
+        project_memory_dir = str(scaffold) if scaffold is not None else None
+    current_snap: dict[str, dict[str, Any]] | None = None
+    if revision_observer is not None or since_revision is not None:
+        current_snap = build_revision_snapshot(document, depth=depth)
+        if revision_observer is not None:
+            revision_observer.record_snapshot(
+                document.Name,
+                state_revision,
+                current_snap,
+            )
+    if since_revision is not None and current_snap is not None:
+        prev_snap = (
+            revision_observer.get_snapshot(document.Name, since_revision)
+            if revision_observer is not None
+            else None
+        )
+        if prev_snap is not None and since_revision < state_revision:
+            dirty_names = revision_observer.dirty_objects_since(
+                document.Name,
+                since_revision,
+                state_revision,
+            )
+            added: list[dict[str, Any]] = []
+            modified: list[dict[str, Any]] = []
+            removed: list[dict[str, Any]] = []
+            changed_names: set[str] = set()
+            for name, entry in current_snap.items():
+                if name not in prev_snap:
+                    changed_names.add(name)
+                    if _matches_object_filter(entry["summary"], object_filter):
+                        added.append({**entry["summary"], "untrusted_model_metadata": True})
+                elif (
+                    name in dirty_names
+                    or entry["fingerprint"] != prev_snap[name]["fingerprint"]
+                ):
+                    changed_names.add(name)
+                    if _matches_object_filter(entry["summary"], object_filter):
+                        modified.append({**entry["summary"], "untrusted_model_metadata": True})
+            for name, entry in prev_snap.items():
+                if name not in current_snap and _matches_object_filter(
+                    entry["summary"], object_filter
+                ):
+                    removed.append({**entry["summary"], "untrusted_model_metadata": True})
+            return {
+                "has_active_document": True,
+                "document_name": sanitize_model_string(document.Name),
+                "file_path": file_path,
+                "in_edit_mode": is_edit_mode_active(app, document),
+                "project_root": project_root,
+                "project_memory_dir": project_memory_dir,
+                "Name": sanitize_model_string(document.Name),
+                "Label": sanitize_model_string(document.Label),
+                "FileName": sanitize_model_string(document.FileName or ""),
+                "untrusted_model_metadata": True,
+                "DocumentModified": bool(document.isSaved() is False),
+                "state_revision": state_revision,
+                "since_revision": since_revision,
+                "delta": True,
+                "changed": True,
+                "added": added,
+                "modified": modified,
+                "removed": removed,
+                "parameter_sets": [
+                    {**item, "untrusted_model_metadata": True}
+                    for item in parameter_sets(document, changed_names)
+                ],
+                "tree_hygiene_warnings": tree_hygiene_warnings(document),
+            }
     matched = []
     for obj in document.Objects:
         text = f"{obj.Name}\n{obj.Label}\n{obj.TypeId}".lower()
@@ -540,15 +775,7 @@ def inspect_document(
             summary.update(mesh)
         objects.append(summary)
     bodies = [obj for obj in document.Objects if obj.TypeId == "PartDesign::Body"]
-    file_path = sanitize_model_string(document.FileName or "") or None
-    project_root = None
-    project_memory_dir = None
-    if file_path is not None:
-        scaffold = ensure_project_memory_scaffold(file_path)
-        resolved_root = resolve_project_root(file_path)
-        project_root = str(resolved_root)
-        project_memory_dir = str(scaffold) if scaffold is not None else None
-    return {
+    payload: dict[str, Any] = {
         "has_active_document": True,
         "document_name": sanitize_model_string(document.Name),
         "file_path": file_path,
@@ -578,6 +805,16 @@ def inspect_document(
         ],
         "tree_hygiene_warnings": tree_hygiene_warnings(document),
     }
+    if since_revision is not None:
+        payload["since_revision"] = since_revision
+        payload["delta"] = False
+        payload["changed"] = True
+        payload["delta_fallback_reason"] = (
+            "since_revision_ahead"
+            if since_revision > state_revision
+            else "baseline_unavailable"
+        )
+    return payload
 
 
 def _round_numbers(value: Any, *, digits: int = 4) -> Any:
@@ -603,7 +840,7 @@ def query_document(
     fields: Any = None,
     property_names: Any = None,
     shape_fields: Any = None,
-    compact: Any = False,
+    compact: Any = True,
     offset: Any = 0,
     limit: Any = 50,
 ) -> dict[str, Any]:
@@ -821,7 +1058,7 @@ def query_sub_elements(
     normal_direction: Any = None,
     min_normal_alignment: Any = None,
     sort_by: Any = None,
-    compact: Any = False,
+    compact: Any = True,
     offset: Any = 0,
     limit: Any = 100,
     doc_name: Any = None,

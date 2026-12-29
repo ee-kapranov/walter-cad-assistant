@@ -107,7 +107,15 @@ def _format_tool_error(exc: BaseException | None) -> str | None:
 
 
 DEFAULT_MAX_INLINE_BYTES = 8500
-_INLINE_LIST_KEYS = ("sub_elements", "objects", "events", "items", "slices", "results")
+_INLINE_LIST_KEYS = (
+    "sub_elements",
+    "objects",
+    "events",
+    "violations",
+    "items",
+    "slices",
+    "results",
+)
 _INLINE_HINT = (
     "Full result stored; use query_mcp_result(result_id=...) or paginate "
     "with offset/limit or compact=true."
@@ -283,12 +291,15 @@ server = WalterMCPServer(
         "Use the live MCP tools instead; if a typed operation is missing, use "
         "search_reusable_tools and run a stable registered tool when one exists. "
         "Do not generate an execute_freecad_python payload. "
-        "For read-only model or audit data, use query_document (with compact=true, "
-        "type_id_contains, name_patterns, shape_fields, or sketch_summary) and "
-        "query_mcp_audit (with compact=true); use query_sub_elements (with x_range/"
-        "y_range/z_range, sort_by, and compact=true) for FaceN/EdgeN/VertexN; "
-        "use get_mcp_result or query_mcp_result (item_path, where, select, sort_by) "
-        "for bounded prior structured results; use query_project_memory for prior "
+        "For read-only model or audit data, compact=true is the default for "
+        "query_document, query_sub_elements, query_mcp_audit, and audit_dfm "
+        "(pass compact=false for full verbose payloads). Use inspect_document"
+        "(since_revision=...) for delta inspection between revisions. Use "
+        "query_document (type_id_contains, name_patterns, shape_fields, or "
+        "sketch_summary), query_sub_elements (with x_range/y_range/z_range and "
+        "sort_by) for FaceN/EdgeN/VertexN, and get_mcp_result or query_mcp_result "
+        "(item_path, where, select, sort_by) for bounded prior structured results; "
+        "use query_project_memory for prior "
         "durable project/file/part decisions (walter_docs/decisions.json, DECISIONS.md) "
         "and query_verification_results for verification evidence "
         "(walter_docs/verification.json, VERIFICATION.md). "
@@ -933,7 +944,7 @@ def query_mcp_audit(
     contains: Annotated[str | None, Field(min_length=1)] = None,
     since: Annotated[str | None, Field(min_length=1)] = None,
     until: Annotated[str | None, Field(min_length=1)] = None,
-    compact: bool = False,
+    compact: bool = True,
     offset: Annotated[int, Field(ge=0)] = 0,
     limit: Annotated[int, Field(ge=1, le=200)] = 50,
 ) -> dict[str, Any]:
@@ -1491,6 +1502,7 @@ def inspect_document(
     filter: str | None = None,
     offset: Annotated[int, Field(ge=0)] = 0,
     limit: Annotated[int, Field(ge=1, le=500)] = 200,
+    since_revision: Annotated[int | None, Field(ge=0)] = None,
 ) -> dict[str, Any]:
     """Inspect the live FreeCAD DAG, parameter sets, and monotonic state_revision."""
     return client.call(
@@ -1501,6 +1513,7 @@ def inspect_document(
             filter=filter,
             offset=offset,
             limit=limit,
+            since_revision=since_revision,
         ),
     )
 
@@ -1571,7 +1584,7 @@ def query_document(
         Field(min_length=1, max_length=9),
     ]
     | None = None,
-    compact: bool = False,
+    compact: bool = True,
     offset: Annotated[int, Field(ge=0)] = 0,
     limit: Annotated[int, Field(ge=1, le=200)] = 50,
     doc_name: str | None = None,
@@ -1650,7 +1663,7 @@ def query_sub_elements(
         "z_min_asc",
     ]
     | None = None,
-    compact: bool = False,
+    compact: bool = True,
     offset: Annotated[int, Field(ge=0)] = 0,
     limit: Annotated[int, Field(ge=1, le=500)] = 100,
     doc_name: str | None = None,
@@ -1854,6 +1867,47 @@ def audit_geometry(
     return result
 
 
+def _round_dfm_numbers(value: Any, *, digits: int = 4) -> Any:
+    if isinstance(value, float):
+        return round(value, digits)
+    if isinstance(value, list):
+        return [_round_dfm_numbers(item, digits=digits) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: _round_dfm_numbers(item, digits=digits)
+            for key, item in value.items()
+        }
+    return value
+
+
+def _group_dfm_violations(
+    violations: list[dict[str, Any]],
+    *,
+    max_examples: int = 3,
+) -> list[dict[str, Any]]:
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for item in violations:
+        if not isinstance(item, dict):
+            continue
+        key = (str(item.get("code") or "UNKNOWN"), str(item.get("severity") or "error"))
+        groups.setdefault(key, []).append(item)
+    grouped: list[dict[str, Any]] = []
+    for code, severity in sorted(groups):
+        items = groups[(code, severity)]
+        grouped.append(
+            {
+                "code": code,
+                "severity": severity,
+                "count": len(items),
+                "object_names": sorted(
+                    {str(v["object_name"]) for v in items if v.get("object_name")}
+                ),
+                "examples": [_round_dfm_numbers(v) for v in items[:max_examples]],
+            }
+        )
+    return grouped
+
+
 @server.tool()
 def audit_dfm(
     object_names: Annotated[list[str], Field(min_length=1)],
@@ -1920,6 +1974,7 @@ def audit_dfm(
         Field(ge=0, allow_inf_nan=False),
     ] = 0.05,
     highlight: bool = False,
+    compact: bool = True,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
     """Audit native FDM, SheetMetal, or CNC DFM rules with exact sub-element highlighting."""
@@ -2021,6 +2076,32 @@ def audit_dfm(
             },
             defects=defects,
         )
+        if isinstance(result.get("violations"), list):
+            if compact:
+                grouped = _group_dfm_violations(violations)
+                compacted = dict(result)
+                compacted["violations"] = grouped
+                compacted["compact"] = True
+                compacted["rule_count"] = len(grouped)
+                if violations:
+                    stored_id = get_last_result_id()
+                    if stored_id is None:
+                        stored_id = audit_log.store_result(
+                            method="audit_dfm",
+                            bridge_request_id=0,
+                            result=result,
+                        )
+                    if stored_id is not None:
+                        compacted["result_id"] = stored_id
+                    if any(group["count"] > 3 for group in grouped):
+                        compacted["hint"] = (
+                            "Violations grouped by rule (top 3 examples/rule); "
+                            "pass compact=false or call "
+                            "query_mcp_result(result_id=..., item_path='violations') "
+                            "for the full flat list."
+                        )
+                return compacted
+            return {**result, "compact": False}
     return result
 
 
