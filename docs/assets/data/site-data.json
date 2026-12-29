@@ -2,7 +2,7 @@
   "project": {
     "name": "W.A.L.T.E.R.",
     "full_name": "Workbench Assistant for Live Topology, Engineering & Review",
-    "protocol_version": "0.3.0",
+    "protocol_version": "0.4.0",
     "bridge_host": "127.0.0.1",
     "bridge_port": 43871,
     "freecad_version": "1.1.1"

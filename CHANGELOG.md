@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.0] - 2026-12-29
+
+### Added
+- feat(mcp,bridge): default compact queries, delta inspect_document, grouped DFM audit (ADR-0076) (ae8fe27)
+
+### Changed
+- refactor(mcp,bridge): split server, dispatcher, and inspector monoliths into focused modules (ce202a2)
+
 ## [0.3.0] - 2026-12-29
 
 ### Added
