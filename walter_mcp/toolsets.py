@@ -21,6 +21,8 @@ CORE = {
     "get_project_memory",
     "query_project_memory",
     "append_project_memory",
+    "get_project_handoff",
+    "save_project_handoff",
     "get_verification_results",
     "query_verification_results",
     "record_verification_result",
@@ -116,6 +118,7 @@ READ_ONLY = {
     "audit_geometry",
     "audit_dfm",
     "get_selection",
+    "get_project_handoff",
     "get_verification_results",
     "query_verification_results",
     "search_reusable_tools",
@@ -155,12 +158,22 @@ ROLE_TOOLSETS = {
     | ASSEMBLY
     | SHEETMETAL
     | FASTENERS
-    | {"audit_dfm", "export_semantic_snapshot", "record_verification_result"},
+    | {
+        "audit_dfm",
+        "export_semantic_snapshot",
+        "record_verification_result",
+        "save_project_handoff",
+    },
     "builder_solid": READ_ONLY
     | (PARTDESIGN - {"execute_freecad_python", "run_reusable_tool"})
     | ASSEMBLY
     | FASTENERS
-    | {"audit_dfm", "export_semantic_snapshot", "record_verification_result"},
+    | {
+        "audit_dfm",
+        "export_semantic_snapshot",
+        "record_verification_result",
+        "save_project_handoff",
+    },
     "builder_sheetmetal": READ_ONLY
     | {
         "create_document",
@@ -176,21 +189,33 @@ ROLE_TOOLSETS = {
     }
     | SHEETMETAL
     | FASTENERS
-    | {"audit_dfm", "export_semantic_snapshot", "record_verification_result"},
+    | {
+        "audit_dfm",
+        "export_semantic_snapshot",
+        "record_verification_result",
+        "save_project_handoff",
+    },
     "builder_truss": READ_ONLY
     | (PARTDESIGN - {"execute_freecad_python", "run_reusable_tool"})
     | ASSEMBLY
     | FASTENERS
-    | {"export_semantic_snapshot", "record_verification_result"},
+    | {"export_semantic_snapshot", "record_verification_result", "save_project_handoff"},
     "reverse_engineer": READ_ONLY
     | (PARTDESIGN - {"execute_freecad_python"})
-    | {"audit_dfm", "export_semantic_snapshot", "record_verification_result"},
-    "analyst_fem": READ_ONLY | FEM | {"export_semantic_snapshot", "record_verification_result"},
+    | {
+        "audit_dfm",
+        "export_semantic_snapshot",
+        "record_verification_result",
+        "save_project_handoff",
+    },
+    "analyst_fem": READ_ONLY
+    | FEM
+    | {"export_semantic_snapshot", "record_verification_result", "save_project_handoff"},
     "drafter": READ_ONLY
     | {"create_document", "save_document_as", "open_document", "activate_document"}
     | EXPORT
     | ROBOTICS
-    | {"record_verification_result"},
+    | {"record_verification_result", "save_project_handoff"},
 }
 
 

@@ -8,6 +8,7 @@ from typing import Any
 
 from walter_bridge.project import normalize_document_ref
 from walter_mcp import server as _srv
+from walter_mcp.project_handoff import ProjectHandoffError, ProjectHandoffStore
 from walter_mcp.project_memory import ProjectMemoryError, ProjectMemoryStore
 from walter_mcp.verification_log import VerificationLogError, VerificationLogStore
 
@@ -68,6 +69,27 @@ def _verification_log_store(
         return store
     assert project_dir is not None
     return VerificationLogStore(Path(project_dir))
+
+
+def _project_handoff_store(
+    *,
+    project_dir: str | None = None,
+    document_path: str | None = None,
+) -> ProjectHandoffStore:
+    if project_dir is None and document_path is None:
+        document_path = _active_project_document_path()
+    if document_path is not None:
+        store = ProjectHandoffStore.for_document(document_path)
+        if (
+            project_dir is not None
+            and store.root != Path(project_dir).expanduser().resolve()
+        ):
+            raise ProjectHandoffError(
+                "project_dir does not match the root resolved from document_path"
+            )
+        return store
+    assert project_dir is not None
+    return ProjectHandoffStore(Path(project_dir))
 
 
 

@@ -65,6 +65,8 @@ MCP_CATEGORY_MAP: dict[str, str] = {
     "get_project_memory": "Inspection & Lifecycle",
     "query_project_memory": "Inspection & Lifecycle",
     "append_project_memory": "Inspection & Lifecycle",
+    "get_project_handoff": "Inspection & Lifecycle",
+    "save_project_handoff": "Inspection & Lifecycle",
     "get_verification_results": "Inspection & Lifecycle",
     "query_verification_results": "Inspection & Lifecycle",
     "record_verification_result": "Inspection & Lifecycle",

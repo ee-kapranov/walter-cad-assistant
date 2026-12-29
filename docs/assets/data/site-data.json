@@ -8,17 +8,17 @@
     "freecad_version": "1.1.1"
   },
   "counts": {
-    "mcp_tools": 74,
+    "mcp_tools": 76,
     "reusable_tools": 10,
-    "adrs": 76,
-    "unit_tests": 519,
+    "adrs": 77,
+    "unit_tests": 532,
     "headless_tests": 64,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
   "mcp_categories": {
     "Audit & DFM": 2,
-    "Inspection & Lifecycle": 29,
+    "Inspection & Lifecycle": 31,
     "CAM": 6,
     "FEM": 1,
     "Tools & Python": 5,
@@ -583,6 +583,34 @@
         "part_ref",
         "supersedes",
         "confirmation_token"
+      ]
+    },
+    {
+      "name": "get_project_handoff",
+      "category": "Inspection & Lifecycle",
+      "description": "Read the portable cross-session project handoff from walter_docs/handoff.json.",
+      "required_params": [],
+      "optional_params": [
+        "project_dir",
+        "document_path"
+      ]
+    },
+    {
+      "name": "save_project_handoff",
+      "category": "Inspection & Lifecycle",
+      "description": "Save portable cross-session handoff state into the active project's walter_docs/.",
+      "required_params": [
+        "goal"
+      ],
+      "optional_params": [
+        "completed",
+        "in_progress",
+        "next_steps",
+        "open_questions",
+        "active_files",
+        "document_ref",
+        "state_revision",
+        "agent"
       ]
     },
     {
@@ -2406,14 +2434,28 @@
         "scripts",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0077",
+      "href": "adr/0077-project-local-cross-agent-handoff.md",
+      "title": "Project-Local Cross-Agent Handoff in `walter_docs/`",
+      "status": "Accepted",
+      "date": "2026-12-29",
+      "affected_modules": [
+        "walter_mcp",
+        "knowledge",
+        "skills",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 519,
-    "unit_test_functions": 388,
-    "unit_test_files": 37,
+    "unit_tests": 532,
+    "unit_test_functions": 394,
+    "unit_test_files": 38,
     "headless_tests": 64,
     "headless_test_files": 14,
     "gui_scripts": [

@@ -11,6 +11,7 @@ from pydantic import Field
 
 from walter_bridge.project import normalize_document_ref
 from walter_mcp import server as _srv
+from walter_mcp.project_handoff import ProjectHandoffStore
 from walter_mcp.project_memory import ProjectMemoryError, ProjectMemoryStore, normalize_part_ref
 from walter_mcp.schemas import (
     ResultFilterCondition,
@@ -20,6 +21,7 @@ from walter_mcp.tools._helpers import (
     _PROJECT_MEMORY_CONFIRMATION_TTL_SECONDS,
     _active_project_document_path,
     _active_project_memory_target,
+    _project_handoff_store,
     _project_memory_confirmations,
     _project_memory_confirmations_lock,
     _project_memory_store,
@@ -310,6 +312,67 @@ def append_project_memory(
         supersedes=resolved_supersedes,
     )
 
+
+
+@server.tool()
+def get_project_handoff(
+    project_dir: Annotated[str | None, Field(min_length=1)] = None,
+    document_path: Annotated[str | None, Field(min_length=1)] = None,
+) -> dict[str, Any]:
+    """Read the portable cross-session project handoff from walter_docs/handoff.json."""
+    return _project_handoff_store(
+        project_dir=project_dir,
+        document_path=document_path,
+    ).read()
+
+
+@server.tool()
+def save_project_handoff(
+    goal: Annotated[str, Field(min_length=1, max_length=2_000)],
+    completed: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=500)]],
+        Field(max_length=50),
+    ]
+    | None = None,
+    in_progress: Annotated[str | None, Field(min_length=1, max_length=2_000)] = None,
+    next_steps: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=500)]],
+        Field(max_length=50),
+    ]
+    | None = None,
+    open_questions: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=500)]],
+        Field(max_length=50),
+    ]
+    | None = None,
+    active_files: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=260)]],
+        Field(max_length=50),
+    ]
+    | None = None,
+    document_ref: Annotated[str | None, Field(min_length=1)] = None,
+    state_revision: Annotated[int | None, Field(ge=0)] = None,
+    agent: Annotated[str, Field(min_length=1, max_length=120)] = "walter",
+) -> dict[str, Any]:
+    """Save portable cross-session handoff state into the active project's walter_docs/."""
+    document_path = _active_project_document_path()
+    store = ProjectHandoffStore.for_document(document_path)
+    resolved_ref = document_ref or normalize_document_ref(
+        store.root,
+        document_path=document_path,
+    )
+    return store.save(
+        goal=goal,
+        completed=completed,
+        in_progress=in_progress,
+        next_steps=next_steps,
+        open_questions=open_questions,
+        active_files=active_files,
+        document_path=document_path,
+        document_ref=resolved_ref,
+        state_revision=state_revision,
+        agent=agent,
+    )
 
 
 @server.tool()

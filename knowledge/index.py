@@ -64,12 +64,14 @@ def ensure_project_memory_scaffold(doc_path: str | Path) -> Path | None:
     if not str(path):
         return None
     from walter_bridge.project import resolve_project_root
+    from walter_mcp.project_handoff import ProjectHandoffStore
     from walter_mcp.project_memory import ProjectMemoryStore
     from walter_mcp.verification_log import VerificationLogStore
 
     root = resolve_project_root(path)
     docs_dir = ProjectMemoryStore(root).ensure_scaffold()
     VerificationLogStore(root).ensure_scaffold()
+    ProjectHandoffStore(root).ensure_scaffold()
     return docs_dir
 
 
@@ -327,6 +329,7 @@ class EngineeringKnowledgeIndex:
                     [
                         *self._project_memory_rows(),
                         *self._verification_result_rows(),
+                        *self._project_handoff_rows(),
                         *self._project_document_rows(),
                     ]
                 )
@@ -412,7 +415,8 @@ class EngineeringKnowledgeIndex:
                        CASE
                            WHEN kind = 'project_memory' THEN 0
                            WHEN kind = 'verification_result' THEN 1
-                           ELSE 2
+                           WHEN kind = 'project_handoff' THEN 2
+                           ELSE 3
                        END AS priority,
                        bm25(knowledge) AS score
                 FROM knowledge
@@ -602,6 +606,28 @@ class EngineeringKnowledgeIndex:
             for entry in verification["entries"]
         ]
 
+    def _project_handoff_rows(self) -> list[tuple[Any, ...]]:
+        from walter_mcp.project_handoff import ProjectHandoffStore
+
+        store = ProjectHandoffStore(self.project_root)
+        handoff = store.read()
+        current = handoff["current"]
+        if current is None:
+            return []
+        return [
+            self._row(
+                kind="project_handoff",
+                process="",
+                category="handoff",
+                source_file=handoff["path"],
+                entry_id=current["id"],
+                document_ref=current["document_ref"],
+                version=1,
+                title=f"handoff {current['document_ref']} {current['goal'][:80]}",
+                data=current,
+            )
+        ]
+
     def _project_document_rows(self) -> list[tuple[Any, ...]]:
         directory = self.project_root / "walter_docs"
         if not directory.exists():
@@ -612,7 +638,7 @@ class EngineeringKnowledgeIndex:
             )
         rows = []
         for path in sorted(directory.glob("*.md")):
-            if path.name in {"MEMORY.md", "DECISIONS.md", "VERIFICATION.md"}:
+            if path.name in {"MEMORY.md", "DECISIONS.md", "VERIFICATION.md", "HANDOFF.md"}:
                 continue
             if path.is_symlink() or not path.is_file():
                 raise EngineeringKnowledgeError(
