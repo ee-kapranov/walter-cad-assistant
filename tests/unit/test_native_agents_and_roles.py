@@ -132,6 +132,9 @@ def test_role_profiles_have_no_swarm_dependency() -> None:
     assert get_role_profile("reverse_engineer").access_mode == "write"
     assert "export_robotics_model" in resolve_toolsets("drafter")
     assert "capture_viewport" in READ_ONLY
+    assert "get_project_handoff" in READ_ONLY
+    assert "save_project_handoff" not in READ_ONLY
+    assert "save_project_handoff" in resolve_toolsets("builder")
     assert "get_verification_results" in READ_ONLY
     assert "query_verification_results" in READ_ONLY
     assert "record_verification_result" not in READ_ONLY
@@ -261,6 +264,8 @@ def test_agent_manifests_schema_isolation_and_budget() -> None:
             assert "knowledge/domains/" in body
             assert "walter_docs/DECISIONS.md" in body
             assert "walter_docs/VERIFICATION.md" in body
+            assert "walter_docs/HANDOFF.md" in body
+            assert "transcript*.jsonl" in body
             assert "sequentially" in body
             assert "2-iteration rework cap" in body
             assert "freecad" in body.lower()

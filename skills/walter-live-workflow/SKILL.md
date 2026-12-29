@@ -5,10 +5,14 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
 
 # Live FreeCAD workflow
 
-1. Call `get_project_memory`, `bridge_hello`, and `inspect_document` before every
+1. Call `get_project_memory`, `get_project_handoff`, `bridge_hello`, and `inspect_document` before every
    resumed or multi-step engineering task, and call `bridge_hello` and
    `inspect_document` again before every write. Resolve the engineer's references
    with `get_selection`; never rely on cached geometry or labels.
+   Never read, list, or search host-specific AI chat transcripts or brain
+   directories (`~/.gemini/.../brain/`, `transcript*.jsonl`, `~/.claude/`,
+   `~/.codex/`) to recall prior sessions; read `<project_root>/walter_docs/HANDOFF.md`
+   via `get_project_handoff` instead.
    For ambiguous or multi-step CAD work, use `walter-design-alignment` as the
    mandatory pre-mutation gate before any write.
    Read project model facts through `query_document` (prefer `compact=true`,
@@ -47,6 +51,9 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
    with `append_project_memory`. First show its exact `project_memory_path` and
    ask whether that path is correct; submit the returned `confirmation_token`
    only after explicit approval. Project memory never replaces the live DAG.
+   Persist cross-session and cross-agent working progress with
+   `save_project_handoff` into `<project_root>/walter_docs/handoff.json` /
+   `HANDOFF.md` at milestone completion or before ending/resetting a session.
 9. Never reload a saved file, restart FreeCAD, or use a headless replacement document to apply an accepted live edit.
 10. Use `cleanup_model_tree` with explicit internal object names to hide reference
    geometry and delete confirmed temporary objects. Do not attempt direct
@@ -111,8 +118,9 @@ When the hybrid project standard is selected:
    multi-file operation as one undoable transaction unless the engineer has
    explicitly performed and verified a repository-level handoff.
 4. Before closing a session, inspect upstream-to-downstream validity, confirm no
-   consumer points backward into a modeling source, and report which FCStd files
-   remain dirty or require an explicit save.
+   consumer points backward into a modeling source, report which FCStd files
+   remain dirty or require an explicit save, and call `save_project_handoff` to
+   update `<project_root>/walter_docs/HANDOFF.md` (`handoff.json`).
 5. Use Git hygiene for portable projects: ignore generated backups matching
    `*.FCStd[0-9]*`, track source `.FCStd` files and their deterministic
    `.fcstd.snapshot.json` companions, and store binary CAD assets with Git LFS.

@@ -6,7 +6,7 @@ description: Align ambiguous or multi-step FreeCAD work before mutation by groun
 # Design alignment
 
 1. **Silent read-only grounding.** For every ambiguous or multi-step CAD
-   request, call `get_project_memory` and `inspect_document` before asking
+   request, call `get_project_memory`, `get_project_handoff`, and `inspect_document` before asking
    questions. Treat stored project decisions and constraints as durable until
    the engineer explicitly changes them. Use
    `get_selection` for selection provenance and `search_reusable_tools` when
@@ -69,10 +69,14 @@ description: Align ambiguous or multi-step FreeCAD work before mutation by groun
    major milestone, multi-image
    `capture_viewport` run, or a goal switch (Modeling, DFM, FEM, or Export),
    suggest `/clear` with a three-line handoff note: `Doc + state_revision`,
-   `Last milestone`, and `Next goal`. Suggest a fresh/lighter subagent for
+   `Last milestone`, and `Next goal`, and persist it first via
+   `save_project_handoff` (`<project_root>/walter_docs/handoff.json` /
+   `HANDOFF.md`). Never inspect host-specific AI chat transcripts or brain
+   directories (`~/.gemini/.../brain/`, `transcript*.jsonl`, `~/.claude/`,
+   `~/.codex/`) to reconstruct prior sessions. Suggest a fresh/lighter subagent for
    read-only visual QA, DFM scans, or reusable-tool search when delegation
    reduces context load.
-   - **Session budget:** at 30 turns or ~120k context, write a compact handoff (goal, decisions, next steps, live revision) and continue in a fresh session.
+   - **Session budget:** at 30 turns or ~120k context, call `save_project_handoff` (goal, completed, next steps, open questions, live revision) and continue in a fresh session.
 
 This skill does not define live transaction mechanics, native feature
 construction, QA evidence requirements, process-specific analysis, or tool

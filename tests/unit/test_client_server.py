@@ -593,6 +593,8 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "get_project_memory",
         "query_project_memory",
         "append_project_memory",
+        "get_project_handoff",
+        "save_project_handoff",
         "get_verification_results",
         "query_verification_results",
         "record_verification_result",
@@ -697,6 +699,13 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert tools["query_mcp_result"].annotations.read_only_hint is True
     assert tools["query_mcp_result"].input_schema["properties"]["limit"]["maximum"] == 200
     assert tools["query_project_memory"].annotations.read_only_hint is True
+    assert tools["get_project_handoff"].annotations.read_only_hint is True
+    assert tools["get_project_handoff"].annotations.idempotent_hint is True
+    assert tools["save_project_handoff"].annotations.read_only_hint is False
+    assert tools["save_project_handoff"].annotations.open_world_hint is True
+    assert "get_project_handoff" in mcp_server.instructions
+    assert "save_project_handoff" in mcp_server.instructions
+    assert "transcript*.jsonl" in mcp_server.instructions
     assert tools["get_verification_results"].annotations.read_only_hint is True
     assert tools["query_verification_results"].annotations.read_only_hint is True
     assert tools["record_verification_result"].annotations.read_only_hint is False
@@ -1306,6 +1315,42 @@ def test_verification_tools_and_auto_recording(
     )
     assert failed_dfm["total_count"] == 1
     assert failed_dfm["entries"][0]["state_revision"] == 3
+
+
+def test_project_handoff_mcp_tools_round_trip(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from walter_mcp.server import get_project_handoff as get_project_handoff_tool
+    from walter_mcp.server import save_project_handoff as save_project_handoff_tool
+
+    doc_path = tmp_path / "project" / "01_parts" / "Bracket.FCStd"
+    doc_path.parent.mkdir(parents=True)
+    doc_path.write_bytes(b"FCStd")
+
+    class _FakeClient:
+        def call(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+            assert method == "inspect_document"
+            return {"has_active_document": True, "file_path": str(doc_path)}
+
+    monkeypatch.setattr("walter_mcp.server.client", _FakeClient())
+
+    saved = save_project_handoff_tool(
+        goal="Finish Bracket ribs before FEM",
+        completed=["Base pad extruded"],
+        next_steps=["Add gusset pad", "Run audit_geometry"],
+        state_revision=12,
+        agent="codex",
+    )
+    assert saved["status"] == "saved"
+    assert saved["entry"]["document_ref"] == "01_parts/Bracket.FCStd"
+
+    fetched = get_project_handoff_tool()
+    assert fetched["has_handoff"] is True
+    assert fetched["current"]["goal"] == "Finish Bracket ribs before FEM"
+    assert fetched["current"]["agent"] == "codex"
+    assert fetched["current"]["state_revision"] == 12
+    assert Path(fetched["markdown_path"]).is_file()
 
 
 def test_auto_record_skips_when_file_path_missing(

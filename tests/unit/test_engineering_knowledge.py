@@ -178,6 +178,15 @@ def test_project_memory_and_markdown_are_retrievable_with_provenance(
         "# Supplier note\nThe approved anodizer requires masking coupons.\n",
         encoding="utf-8",
     )
+    from walter_mcp.project_handoff import ProjectHandoffStore
+
+    handoff_store = ProjectHandoffStore(project_root)
+    handoff_saved = handoff_store.save(
+        goal="Resume bracket gusset rib optimization",
+        document_ref="01_parts/enclosure.FCStd",
+        state_revision=9,
+        agent="gemini-cli",
+    )
 
     with EngineeringKnowledgeIndex(
         project_dir=project_root,
@@ -185,6 +194,7 @@ def test_project_memory_and_markdown_are_retrievable_with_provenance(
     ) as index:
         memory = index.search("satin anodized 6061 enclosure")
         verification = index.search("BOPCheck interference")
+        handoff = index.search("gusset rib optimization")
         document = index.search("approved anodizer masking coupons")
         generated = index.search("Canonical data lives in walter_docs")
 
@@ -195,10 +205,14 @@ def test_project_memory_and_markdown_are_retrievable_with_provenance(
     assert verification[0]["kind"] == "verification_result"
     assert verification[0]["entry_id"] == verified["entry_id"]
     assert verification[0]["source_file"] == str(verification_store.path)
+    assert handoff[0]["kind"] == "project_handoff"
+    assert handoff[0]["entry_id"] == handoff_saved["entry"]["id"]
+    assert handoff[0]["source_file"] == str(handoff_store.path)
     assert document[0]["kind"] == "project_doc"
     assert document[0]["source_file"].endswith("notes.md")
     assert all(
-        Path(item["source_file"]).name not in {"MEMORY.md", "DECISIONS.md", "VERIFICATION.md"}
+        Path(item["source_file"]).name
+        not in {"MEMORY.md", "DECISIONS.md", "VERIFICATION.md", "HANDOFF.md"}
         for item in generated
     )
 
