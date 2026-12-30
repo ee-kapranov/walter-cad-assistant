@@ -22,10 +22,13 @@ from walter_bridge.inspector_metrics import (
     mesh_metrics,
     object_summary,
     parameter_sets,
+    qualified_object_name,
     relationship_names,
     resolve_document,
+    resolve_object_reference,
     sanitize_model_string,
     tree_hygiene_warnings,
+    validate_cross_document_link,
 )
 from walter_bridge.inspector_subelements import (
     _bounding_box,
@@ -59,10 +62,13 @@ __all__ = [
     "mesh_metrics",
     "object_summary",
     "parameter_sets",
+    "qualified_object_name",
     "query_document",
     "query_sub_elements",
     "relationship_names",
     "resolve_document",
+    "resolve_object_reference",
     "sanitize_model_string",
     "tree_hygiene_warnings",
+    "validate_cross_document_link",
 ]

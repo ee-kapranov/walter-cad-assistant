@@ -7,7 +7,15 @@ from dataclasses import dataclass
 from math import tau
 from typing import Any
 
-from walter_bridge.inspector import compact_value, expression_value, object_summary
+from walter_bridge.inspector import (
+    compact_value,
+    expression_value,
+    object_summary,
+    qualified_object_name,
+    resolve_object_reference,
+    sanitize_model_string,
+    validate_cross_document_link,
+)
 from walter_bridge.protocol import WalterRpcError
 
 _PROPERTY_TYPES = {
@@ -766,12 +774,45 @@ def _property_value_for_assignment(
     return value
 
 
+def _format_link_value(document: Any, value: Any) -> Any:
+    if value is None:
+        return None
+    if isinstance(value, tuple) and len(value) == 2 and hasattr(value[0], "Name"):
+        sub = value[1]
+        if isinstance(sub, (list, tuple)):
+            return [
+                qualified_object_name(value[0], document),
+                [sanitize_model_string(item) for item in sub],
+            ]
+        return [
+            qualified_object_name(value[0], document),
+            sanitize_model_string(sub),
+        ]
+    if isinstance(value, (list, tuple)):
+        return [_format_link_value(document, item) for item in value]
+    if hasattr(value, "Name"):
+        return qualified_object_name(value, document)
+    return compact_value(value)
+
+
+def _format_property_value(document: Any, obj: Any, property_name: str) -> Any:
+    if property_name not in obj.PropertiesList:
+        return None
+    value = getattr(obj, property_name)
+    get_type = getattr(obj, "getTypeIdOfProperty", None)
+    if callable(get_type) and "link" in str(get_type(property_name)).lower():
+        return _format_link_value(document, value)
+    return compact_value(value)
+
+
 def _property_reference_value(
     document: Any,
     property_name: str,
     references: Any,
     *,
     property_type: str,
+    property_type_raw: str | None = None,
+    app: Any = None,
 ) -> Any:
     if not isinstance(references, list) or not references:
         raise WalterRpcError(
@@ -784,6 +825,7 @@ def _property_reference_value(
             "INVALID_REQUEST",
             f"Property {property_name!r} accepts exactly one reference",
         )
+    raw_type = property_type_raw or property_type
     converted = []
     for index, reference in enumerate(references):
         if not isinstance(reference, dict):
@@ -792,7 +834,27 @@ def _property_reference_value(
                 f"references[{index}] must be an object",
             )
         reference_name = _name(reference, "object_name")
-        target = _object(document, reference_name)
+        source_doc_name = reference.get("source_doc_name")
+        target_document, target = resolve_object_reference(
+            document,
+            reference_name,
+            app=app,
+            source_doc_name=source_doc_name,
+        )
+        if target_document is not document:
+            if "xlink" not in property_type:
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    f"Property {property_name!r} ({raw_type}) does not support "
+                    "cross-document references",
+                    data={
+                        "property": property_name,
+                        "property_type": raw_type,
+                        "source_doc_name": target_document.Name,
+                        "object_name": target.Name,
+                    },
+                )
+            validate_cross_document_link(document, target_document)
         sub_elements = reference.get("sub_elements", [])
         if (
             not isinstance(sub_elements, list)
@@ -807,18 +869,31 @@ def _property_reference_value(
             )
         sub_elements = [item.strip() for item in sub_elements]
         if sub_elements:
-            if "linksub" not in property_type:
+            if "linksub" in property_type:
+                converted.append((target, sub_elements))
+            elif "xlink" in property_type and not is_list:
+                if len(sub_elements) != 1:
+                    raise WalterRpcError(
+                        "INVALID_REQUEST",
+                        f"Property {property_name!r} accepts at most one sub-element",
+                    )
+                converted.append((target, sub_elements[0]))
+            else:
                 raise WalterRpcError(
                     "INVALID_REQUEST",
                     f"Property {property_name!r} does not accept sub-elements",
                 )
-            converted.append((target, sub_elements))
         else:
             converted.append(target)
     return converted if is_list else converted[0]
 
 
-def set_object_property(document: Any, params: dict[str, Any]) -> dict[str, Any]:
+def set_object_property(
+    document: Any,
+    params: dict[str, Any],
+    *,
+    app: Any = None,
+) -> dict[str, Any]:
     obj = _object(document, _name(params, "object_name"))
     property_name = _name(params, "property_name")
     mode = params.get("mode")
@@ -855,11 +930,7 @@ def set_object_property(document: Any, params: dict[str, Any]) -> dict[str, Any]
                 f"Property {property_name!r} is read-only",
                 data={"object_name": obj.Name, "property": property_name},
             )
-    before = (
-        compact_value(getattr(obj, property_name))
-        if property_name in obj.PropertiesList
-        else None
-    )
+    before = _format_property_value(document, obj, property_name)
     before_expression = _property_expression(obj, property_name)
     try:
         if mode == "value":
@@ -885,7 +956,8 @@ def set_object_property(document: Any, params: dict[str, Any]) -> dict[str, Any]
         elif mode == "clear_expression":
             obj.setExpression(property_name, None)
         else:
-            property_type = str(obj.getTypeIdOfProperty(property_name)).lower()
+            property_type_raw = str(obj.getTypeIdOfProperty(property_name))
+            property_type = property_type_raw.lower()
             if "link" not in property_type:
                 raise WalterRpcError(
                     "INVALID_REQUEST",
@@ -896,6 +968,8 @@ def set_object_property(document: Any, params: dict[str, Any]) -> dict[str, Any]
                 property_name,
                 params["references"],
                 property_type=property_type,
+                property_type_raw=property_type_raw,
+                app=app,
             )
             setattr(obj, property_name, value)
     except WalterRpcError:
@@ -908,6 +982,7 @@ def set_object_property(document: Any, params: dict[str, Any]) -> dict[str, Any]
                 "object_name": obj.Name,
                 "property": property_name,
                 "mode": mode,
+                "reason": sanitize_model_string(exc),
             },
         ) from exc
     return _result(
@@ -915,11 +990,7 @@ def set_object_property(document: Any, params: dict[str, Any]) -> dict[str, Any]
         property=property_name,
         mode=mode,
         before=before,
-        after=(
-            compact_value(getattr(obj, property_name))
-            if property_name in obj.PropertiesList
-            else None
-        ),
+        after=_format_property_value(document, obj, property_name),
         expression_before=before_expression,
         expression_after=_property_expression(obj, property_name),
     )
@@ -1798,8 +1869,16 @@ _METHODS = {
 }
 
 
-def execute_modeling(method: str, params: dict[str, Any], document: Any) -> dict[str, Any]:
+def execute_modeling(
+    method: str,
+    params: dict[str, Any],
+    document: Any,
+    *,
+    app: Any = None,
+) -> dict[str, Any]:
     """Execute one registered native modeling method."""
+    if method == "set_object_property":
+        return set_object_property(document, params, app=app)
     try:
         handler = _METHODS[method]
     except KeyError as exc:

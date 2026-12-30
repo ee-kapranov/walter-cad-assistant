@@ -10,7 +10,12 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from walter_bridge.inspector import expression_value, mesh_metrics, sanitize_model_string
+from walter_bridge.inspector import (
+    expression_value,
+    mesh_metrics,
+    qualified_object_name,
+    sanitize_model_string,
+)
 from walter_bridge.protocol import WalterRpcError
 
 SNAPSHOT_SUFFIX = ".fcstd.snapshot.json"
@@ -75,24 +80,46 @@ def _compact_value(value: Any) -> Any:
     return None
 
 
-def _reference_names(value: Any) -> list[str] | str | None:
+def _reference_names(
+    value: Any,
+    *,
+    owner_document: Any = None,
+) -> list[str] | str | None:
     if isinstance(value, str):
         return sanitize_model_string(value)
+    if (
+        isinstance(value, tuple)
+        and len(value) == 2
+        and hasattr(value[0], "Name")
+        and isinstance(value[1], str)
+    ):
+        target_name = qualified_object_name(value[0], owner_document)
+        return (
+            sanitize_model_string(f"{target_name}::{value[1]}")
+            if value[1]
+            else target_name
+        )
     if not isinstance(value, (list, tuple)):
-        name = getattr(value, "Name", None)
-        return sanitize_model_string(name) if name is not None else None
+        return (
+            qualified_object_name(value, owner_document)
+            if getattr(value, "Name", None) is not None
+            else None
+        )
     references: list[str] = []
     for item in value:
         if isinstance(item, tuple) and item and hasattr(item[0], "Name"):
             references.append(
                 sanitize_model_string(
                     "::".join(
-                        [str(item[0].Name), *[str(part) for part in item[1:] if part]]
+                        [
+                            qualified_object_name(item[0], owner_document),
+                            *[str(part) for part in item[1:] if part],
+                        ]
                     )
                 )
             )
         elif hasattr(item, "Name"):
-            references.append(sanitize_model_string(item.Name))
+            references.append(qualified_object_name(item, owner_document))
         else:
             return None
     return references
@@ -106,7 +133,7 @@ def _property_value(obj: Any, property_name: str) -> Any:
     except (AttributeError, RuntimeError):
         return None
     if "link" in lowered:
-        return _reference_names(value)
+        return _reference_names(value, owner_document=getattr(obj, "Document", None))
     if "placement" in lowered:
         placement = value
         rotation = placement.Rotation
@@ -287,13 +314,16 @@ def semantic_object(
         "TypeId": sanitize_model_string(obj.TypeId),
     }
     if "identity" in selected_fields:
+        owner_document = getattr(obj, "Document", None)
         payload.update(
             {
                 "Parents": sorted(
-                    sanitize_model_string(parent.Name) for parent in obj.InList
+                    qualified_object_name(parent, owner_document)
+                    for parent in obj.InList
                 ),
                 "Children": sorted(
-                    sanitize_model_string(child.Name) for child in obj.OutList
+                    qualified_object_name(child, owner_document)
+                    for child in obj.OutList
                 ),
             }
         )

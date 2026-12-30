@@ -86,6 +86,7 @@ class AssemblyReferenceInput(_StrictModel):
 
 class ObjectPropertyReference(_StrictModel):
     object_name: str = Field(min_length=1)
+    source_doc_name: str | None = Field(default=None, min_length=1)
     sub_elements: list[str] = Field(default_factory=list)
 
 
