@@ -514,3 +514,123 @@ def test_batched_queries_sketch_dimensions_and_write_shape_summary() -> None:
         if bridge is not None:
             bridge.revisions.detach(FreeCAD)
 
+
+def test_partial_document_detection_guard_and_promotion(tmp_path: Path) -> None:
+    params_path = tmp_path / "Params.FCStd"
+    part_path = tmp_path / "ControlCap.FCStd"
+    asm_path = tmp_path / "Asm.FCStd"
+
+    for name in list(App.listDocuments()):
+        App.closeDocument(name)
+
+    bridge = None
+    try:
+        params_doc = App.newDocument("Params")
+        params_vs = params_doc.addObject("App::VarSet", "VarSet")
+        params_vs.addProperty("App::PropertyLength", "Wall", "Base", "")
+        params_vs.Wall = 2.0
+        params_doc.recompute()
+        params_doc.saveAs(str(params_path))
+
+        part_doc = App.newDocument("ControlCap")
+        part_doc.saveAs(str(part_path))
+        mount_vs = part_doc.addObject("App::VarSet", "PcbMountParams")
+        mount_vs.addProperty("App::PropertyLength", "MountZ", "Base", "")
+        mount_vs.MountZ = 5.0
+        box = part_doc.addObject("Part::Box", "Box")
+        box.setExpression("Length", "Params#VarSet.Wall * 10")
+        box.Width = 10.0
+        box.Height = 5.0
+        part_doc.recompute()
+        part_doc.save()
+
+        asm_doc = App.newDocument("Asm")
+        asm_doc.saveAs(str(asm_path))
+        link = asm_doc.addObject("App::Link", "CapLink")
+        link.LinkedObject = box
+        asm_doc.recompute()
+        asm_doc.save()
+
+        for name in list(App.listDocuments()):
+            App.closeDocument(name)
+
+        # Occupy 'ControlCap' so the external reference loads as suffixed 'ControlCap1'.
+        App.newDocument("ControlCap")
+        App.openDocument(str(asm_path))
+
+        bridge = BridgeDispatcher(App, gui=None)
+        bridge.revisions.attach(App)
+
+        hello = bridge.execute("walter.hello", {})
+        assert "ControlCap1" in hello["partial_documents"]
+
+        inspected = bridge.execute("inspect_document", {"doc_name": "ControlCap1"})
+        assert inspected["is_partial"] is True
+        assert any(w["code"] == "PARTIAL_DOCUMENT" for w in inspected["tree_hygiene_warnings"])
+        assert all(obj["Name"] != "PcbMountParams" for obj in inspected["objects"])
+
+        queried = bridge.execute("query_document", {"doc_name": "ControlCap1"})
+        assert queried["document"]["is_partial"] is True
+
+        with pytest.raises(WalterRpcError) as exc_info:
+            bridge.execute(
+                "create_varset",
+                {
+                    "doc_name": "ControlCap1",
+                    "name": "ShouldNotExist",
+                    "expected_revision": inspected["state_revision"],
+                },
+            )
+        assert exc_info.value.error_code == "PARTIAL_DOCUMENT"
+        assert App.getDocument("ControlCap1").getObject("ShouldNotExist") is None
+
+        promoted = bridge.execute("open_document", {"file_path": str(part_path)})
+        assert promoted["doc_name"] == "ControlCap1"
+        assert promoted["already_open"] is True
+        assert promoted["promoted_from_partial"] is True
+        assert promoted["is_partial"] is False
+        assert promoted["state_revision"] > inspected["state_revision"]
+
+        cap_doc = App.getDocument("ControlCap1")
+        assert cap_doc.Partial is False
+        assert cap_doc.getObject("PcbMountParams") is not None
+
+        resized = bridge.execute(
+            "set_object_property",
+            {
+                "doc_name": "ControlCap1",
+                "object_name": "Box",
+                "property_name": "Width",
+                "mode": "value",
+                "value": 15.0,
+                "expected_revision": promoted["state_revision"],
+            },
+        )
+        assert resized["state_revision"] > promoted["state_revision"]
+
+        asm_live = App.getDocument("Asm")
+        asm_live.recompute()
+        cap_link = asm_live.getObject("CapLink")
+        assert cap_link.LinkedObject.Document.Name == "ControlCap1"
+        assert cap_link.LinkedObject.Width.Value == pytest.approx(15.0)
+        assert cap_link.LinkedObject.Length.Value == pytest.approx(20.0)
+
+        # Verify activate_document also promotes a PartialDoc in place.
+        bridge.revisions.detach(App)
+        for name in list(App.listDocuments()):
+            App.closeDocument(name)
+        App.openDocument(str(asm_path))
+        bridge.revisions.attach(App)
+        assert "ControlCap" in bridge.execute("walter.hello", {})["partial_documents"]
+        activated = bridge.execute("activate_document", {"doc_name": "ControlCap"})
+        assert activated["doc_name"] == "ControlCap"
+        assert activated["promoted_from_partial"] is True
+        assert activated["is_partial"] is False
+        assert App.getDocument("ControlCap").getObject("PcbMountParams") is not None
+    finally:
+        if bridge is not None:
+            bridge.revisions.detach(App)
+        for name in list(App.listDocuments()):
+            App.closeDocument(name)
+
+

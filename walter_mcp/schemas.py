@@ -19,6 +19,7 @@ class BridgeHelloResponse(_StrictModel):
     process_id: int
     supported_methods: list[str]
     active_documents: list[str]
+    partial_documents: list[str] = Field(default_factory=list)
     active_document: str | None
     state_revision: int = Field(ge=0)
     agent_status: dict[str, Any] | None = None

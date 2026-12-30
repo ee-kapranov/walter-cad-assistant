@@ -10,9 +10,9 @@
   "counts": {
     "mcp_tools": 76,
     "reusable_tools": 10,
-    "adrs": 79,
-    "unit_tests": 545,
-    "headless_tests": 67,
+    "adrs": 80,
+    "unit_tests": 551,
+    "headless_tests": 68,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
@@ -234,7 +234,7 @@
     {
       "name": "open_document",
       "category": "Inspection & Lifecycle",
-      "description": "Open and activate an FCStd; relative paths use the active file directory.",
+      "description": "Open and activate an FCStd (relative to active doc); promotes PartialDocs in place.",
       "required_params": [
         "file_path"
       ],
@@ -243,11 +243,13 @@
     {
       "name": "activate_document",
       "category": "Inspection & Lifecycle",
-      "description": "Switch to an already open FreeCAD document without closing or reloading it.",
+      "description": "Activate an open document; promotes PartialDocs when load_partial is true.",
       "required_params": [
         "doc_name"
       ],
-      "optional_params": []
+      "optional_params": [
+        "load_partial"
+      ]
     },
     {
       "name": "get_request_status",
@@ -2478,15 +2480,29 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0080",
+      "href": "adr/0080-partial-document-promotion-and-guard.md",
+      "title": "Partial Document Detection, In-Place Promotion, and Write Guard",
+      "status": "Accepted",
+      "date": "2026-12-30",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 545,
-    "unit_test_functions": 407,
+    "unit_tests": 551,
+    "unit_test_functions": 413,
     "unit_test_files": 38,
-    "headless_tests": 67,
+    "headless_tests": 68,
     "headless_test_files": 14,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",

@@ -41,6 +41,11 @@ def execute_read(dispatcher: Any, method: str, params: dict[str, Any]) -> dict[s
                 | disp_mod._EXTERNAL_SIDE_EFFECT_METHODS
             ),
             "active_documents": sorted(dispatcher.app.listDocuments()),
+            "partial_documents": sorted(
+                name
+                for name, doc in dispatcher.app.listDocuments().items()
+                if bool(getattr(doc, "Partial", False))
+            ),
             "active_document": document.Name if document is not None else None,
             "state_revision": dispatcher.revisions.revision(document) if document else 0,
             "agent_status": dispatcher.agent_status.snapshot(),

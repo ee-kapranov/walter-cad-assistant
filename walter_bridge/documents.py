@@ -233,10 +233,66 @@ def create_document(
     }
 
 
+def is_partial_document(document: Any) -> bool:
+    """Return whether a FreeCAD document is partially loaded (PartialDoc)."""
+    return bool(getattr(document, "Partial", False))
+
+
+def _promote_partial_document(
+    app: Any,
+    document: Any,
+    *,
+    file_path: Path | None = None,
+    revisions: Any = None,
+) -> Any:
+    """Promote an already-open FreeCAD PartialDoc to a full editable document in place."""
+    target_path = file_path
+    if target_path is None:
+        raw_filename = getattr(document, "FileName", "")
+        if raw_filename:
+            target_path = Path(str(raw_filename)).expanduser().resolve()
+    promoted: Any = None
+    try:
+        if target_path is not None:
+            promoted = app.openDocument(str(target_path))
+            if promoted is None:
+                promoted = app.listDocuments().get(document.Name)
+        if promoted is None or is_partial_document(promoted):
+            candidate = promoted if promoted is not None else document
+            restore = getattr(candidate, "restore", None)
+            if callable(restore):
+                restore()
+                promoted = app.listDocuments().get(document.Name, candidate)
+    except Exception as exc:
+        raise WalterRpcError(
+            "DOCUMENT_IO_FAILED",
+            f"FreeCAD could not load partial document {document.Name!r}: {exc}",
+            data={
+                "doc_name": document.Name,
+                "file_path": str(target_path) if target_path else "",
+            },
+        ) from exc
+    if promoted is None or is_partial_document(promoted):
+        raise WalterRpcError(
+            "DOCUMENT_IO_FAILED",
+            f"FreeCAD left document {document.Name!r} partially loaded",
+            data={
+                "doc_name": document.Name,
+                "file_path": str(target_path) if target_path else "",
+            },
+        )
+    app.setActiveDocument(promoted.Name)
+    if revisions is not None and hasattr(revisions, "note_document_reloaded"):
+        revisions.note_document_reloaded(promoted)
+    return promoted
+
+
 def open_document(
     app: Any,
     params: dict[str, Any],
     state_revision: Any,
+    *,
+    revisions: Any = None,
 ) -> dict[str, Any]:
     """Open an FCStd file and make it the active live document."""
     file_path = _fcstd_input_path(app, params.get("file_path"))
@@ -250,11 +306,29 @@ def open_document(
         None,
     )
     if existing is not None:
+        if is_partial_document(existing):
+            promoted = _promote_partial_document(
+                app,
+                existing,
+                file_path=file_path,
+                revisions=revisions,
+            )
+            return {
+                "doc_name": promoted.Name,
+                "file_path": str(file_path),
+                "already_open": True,
+                "promoted_from_partial": True,
+                "is_partial": False,
+                "active_document": promoted.Name,
+                "state_revision": state_revision(promoted),
+            }
         app.setActiveDocument(existing.Name)
         return {
             "doc_name": existing.Name,
             "file_path": str(file_path),
             "already_open": True,
+            "promoted_from_partial": False,
+            "is_partial": False,
             "active_document": existing.Name,
             "state_revision": state_revision(existing),
         }
@@ -273,6 +347,8 @@ def open_document(
         "doc_name": document.Name,
         "file_path": str(file_path),
         "already_open": False,
+        "promoted_from_partial": False,
+        "is_partial": is_partial_document(document),
         "active_document": document.Name,
         "state_revision": state_revision(document),
     }
@@ -282,13 +358,21 @@ def activate_document(
     app: Any,
     params: dict[str, Any],
     state_revision: Any,
+    *,
+    revisions: Any = None,
 ) -> dict[str, Any]:
-    """Make an already open document active without reloading it."""
+    """Make an open document active; promote PartialDocs in place when load_partial is true."""
     doc_name = params.get("doc_name")
     if not isinstance(doc_name, str) or not doc_name.strip():
         raise WalterRpcError(
             "INVALID_REQUEST",
             "doc_name must be a non-empty string",
+        )
+    load_partial = params.get("load_partial", True)
+    if not isinstance(load_partial, bool):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "load_partial must be a boolean",
         )
     documents = app.listDocuments()
     if doc_name not in documents:
@@ -298,10 +382,17 @@ def activate_document(
             data={"doc_name": doc_name, "active_documents": sorted(documents)},
         )
     document = documents[doc_name]
-    app.setActiveDocument(doc_name)
+    promoted_from_partial = False
+    if load_partial and is_partial_document(document):
+        document = _promote_partial_document(app, document, revisions=revisions)
+        promoted_from_partial = True
+    else:
+        app.setActiveDocument(document.Name)
     return {
         "doc_name": document.Name,
         "file_path": str(getattr(document, "FileName", "") or ""),
         "active_document": document.Name,
+        "is_partial": is_partial_document(document),
+        "promoted_from_partial": promoted_from_partial,
         "state_revision": state_revision(document),
     }

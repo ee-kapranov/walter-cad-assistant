@@ -83,6 +83,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0077](0077-project-local-cross-agent-handoff.md) | Project-Local Cross-Agent Handoff in `walter_docs/` | Accepted | 2026-12-29 | `walter_mcp`, `knowledge`, `skills`, `tests`, `docs` |
 | [ADR-0078](0078-cross-document-links-and-references.md) | Cross-Document Links and References | Accepted | 2026-12-30 | `walter_bridge`, `walter_mcp`, `tests`, `docs` |
 | [ADR-0079](0079-batched-compact-queries-and-write-shape-summaries.md) | Batched Compact Queries, Minified Read Outputs, and Write Shape Summaries | Accepted | 2026-12-30 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
+| [ADR-0080](0080-partial-document-promotion-and-guard.md) | Partial Document Detection, In-Place Promotion, and Write Guard | Accepted | 2026-12-30 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
 
 ## Quick Rules
 
