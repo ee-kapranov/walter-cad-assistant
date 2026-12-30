@@ -184,5 +184,19 @@
     "physics_reason": "Strength and deflection depend on load magnitude, direction, constraints, material, and safety factor.",
     "recommended_default": "Define the load case, constraints, material properties, and required safety factor before accepting a structural conclusion.",
     "severity": "warning"
+  },
+  {
+    "id": "general-flat-25d-redundant-sketch-pocket",
+    "process": "general",
+    "triggers": [
+      "(?=.*\\b(?:two sketches|2 sketches|second sketch|separate sketch|два ескізи|двох ескіз\\w*|другий ескіз)\\b)(?=.*\\b(?:pad|extrude|pocket|hole|cutout|slot|видав\\w*|отвір\\w*|отвор\\w*)\\b).*",
+      "(?=.*\\b(?:disc|disk|washer|ring|gasket|brim|flat plate|flange|spacer|диск\\w*|шайб\\w*|кільц\\w*|прокладк\\w*|кайм\\w*|брім\\w*|пластин\\w*|фланц\\w*)\\b)(?=.*\\b(?:pad|extrude|видав\\w*)\\b)(?=.*\\b(?:pocket|cutout|slot|hole|datum\\s*plane|linear\\s*pattern|кишен\\w*|виріз\\w*|отвір\\w*|отвор\\w*)\\b).*",
+      "(?=.*\\b(?:flat|2\\.5d|uniform[- ]thickness|single[- ]thickness|brim|пласк\\w*)\\b)(?=.*\\b(?:datum\\s*plane|pocket|linear\\s*pattern|multi[- ]?feature|кишен\\w*)\\b).*",
+      "(?=.*\\b(?:add|cut|punch|дода\\w*|виріз\\w*|зроб\\w*)\\b)(?=.*\\b(?:through[- ]?hole|center hole|hole|slot|cutout|отвір\\w*|отвор\\w*|виріз\\w*)\\b)(?=.*\\b(?:existing|current|previous|flat|2\\.5d|існуюч\\w*|попередн\\w*|пласк\\w*)\\b)(?=.*\\b(?:pad|disc|disk|washer|plate|brim|ring|gasket|body|диск\\w*|шайб\\w*|пластин\\w*|тіл\\w*)\\b).*"
+    ],
+    "risk": "Splitting a uniform-thickness flat (2.5D) part—such as a disc/washer with a through-hole, a ring, a gasket, a mounting plate, or a flat print brim—into multiple sketches and Pad + Pocket (or floating DatumPlane + Pocket + LinearPattern) features bloats the DAG and B-Rep topology regardless of manufacturing process. Conversely, blindly editing an existing base Sketch in a later request or session when downstream Fillet/Chamfer/Draft, SubShapeBinder, Assembly, or TechDraw links already exist can trigger the Topological Naming Problem (TNP) by renumbering FaceN/EdgeN.",
+    "physics_reason": "Any constant-thickness extrusion is fully defined by a single planar cross-section with nested closed outer and inner loops; downstream subtractive pockets for through-geometry add redundant topological history and brittle references, while adding or removing loops in an already-referenced base sketch reorders generated FaceN/EdgeN indices for downstream topological consumers.",
+    "recommended_default": "For new uniform-thickness 2.5D parts, always model outer contours and inner through-holes/cutouts in 1 fully constrained Sketch (nested closed loops using geometric constraints like Concentric, Tangent, Equal, and Symmetric rather than duplicated coordinate expressions) plus 1 Pad—for example, draw both circles of a disc/washer or the full flat brim profile in one sketch and Pad once. For follow-up edits in later requests or sessions, inspect live DAG dependents (Parents, Fillet/Chamfer/Draft, SubShapeBinder, Assembly, TechDraw) first: if no topology-dependent downstream consumers exist, edit the existing base Sketch to keep 1 Sketch + 1 Pad; if downstream FaceN/EdgeN consumers already exist, flag the TNP risk and confirm with the engineer whether to edit the base Sketch and re-bind local dress-ups or use a TNP-safe Origin-plane Sketch + ThroughAll Pocket (never attach to generated FaceN or a floating DatumPlane). Reserve secondary Sketches/Pockets for non-through geometry (blind pockets, counterbores, steps), off-plane features, or large VarSet-driven variable-count patterns.",
+    "severity": "warning"
   }
 ]

@@ -258,6 +258,52 @@ def test_general_process_filter_returns_only_general_warnings() -> None:
     assert {warning["process"] for warning in warnings} == {"general"}
 
 
+@pytest.mark.parametrize("process", ["general", "fdm", "cnc", "sheetmetal"])
+def test_flat_25d_two_sketch_antipattern_matches_all_processes(process: str) -> None:
+    warnings = match_design_antipatterns(
+        "Make a washer disc using two sketches: outer circle Pad and inner circle Pocket.",
+        process=process,
+    )
+
+    matched = next(
+        warning
+        for warning in warnings
+        if warning["id"] == "general-flat-25d-redundant-sketch-pocket"
+    )
+    assert matched["process"] == "general"
+    assert "1 Sketch" in matched["recommended_default"]
+
+
+def test_flat_25d_brim_and_cross_session_tnp_guidance() -> None:
+    brim_warnings = match_design_antipatterns(
+        "Model a flat print brim with a Pad, floating DatumPlane, Pockets, and LinearPattern slots."
+    )
+    assert "general-flat-25d-redundant-sketch-pocket" in {
+        warning["id"] for warning in brim_warnings
+    }
+
+    followup_warnings = match_design_antipatterns(
+        "Add a center hole to the existing flat disc Pad from the previous session."
+    )
+    matched = next(
+        warning
+        for warning in followup_warnings
+        if warning["id"] == "general-flat-25d-redundant-sketch-pocket"
+    )
+    for required in ("1 Sketch + 1 Pad", "TNP", "Parents"):
+        assert required in matched["recommended_default"]
+
+
+def test_ukrainian_flat_25d_two_sketch_prompt_triggers_warning() -> None:
+    warnings = match_design_antipatterns(
+        "Зроби диск з отвором з двох ескізів: зовнішнє коло видавити Pad, менше коло як отвір."
+    )
+
+    assert "general-flat-25d-redundant-sketch-pocket" in {
+        warning["id"] for warning in warnings
+    }
+
+
 def test_design_alignment_skill_requires_concise_pushback_contract() -> None:
     alignment = (
         SKILLS / "walter-design-alignment" / "SKILL.md"

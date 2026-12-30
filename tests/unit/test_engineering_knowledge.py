@@ -119,6 +119,30 @@ def test_fts5_bracket_rules_return_exact_provenance(
     assert match["data"]["recommended_default"]
 
 
+def test_fts5_flat_25d_single_sketch_rule_returns_exact_provenance(
+    tmp_path: Path,
+) -> None:
+    with EngineeringKnowledgeIndex(
+        lessons_path=tmp_path / "walter-cad" / "lessons_learned.json"
+    ) as index:
+        results = index.search(
+            "flat disc washer two sketches Pad Pocket TNP",
+            process="general",
+            limit=10,
+        )
+
+    match = next(
+        item
+        for item in results
+        if item["entry_id"] == "general-flat-25d-redundant-sketch-pocket"
+    )
+    assert match["kind"] == "anti_pattern"
+    assert match["source_file"] == "knowledge/anti_patterns.json"
+    assert match["version"] == 1
+    assert match["data"]["id"] == "general-flat-25d-redundant-sketch-pocket"
+    assert "TNP" in match["data"]["recommended_default"]
+
+
 def test_lesson_persistence_is_atomic_private_and_reloadable(tmp_path: Path) -> None:
     lessons_path = tmp_path / "walter-cad" / "lessons_learned.json"
     with EngineeringKnowledgeIndex(lessons_path=lessons_path) as index:
