@@ -402,3 +402,115 @@ def test_delta_inspect_and_default_compact(bridge, document) -> None:
     assert default_sub["filters"]["compact"] is True
     assert "Children" not in default_sub["object"]
     assert rev2 > rev1 > rev0
+
+
+def test_batched_queries_sketch_dimensions_and_write_shape_summary() -> None:
+    import FreeCAD
+
+    doc_one = FreeCAD.newDocument("BatchDocOne")
+    doc_two = FreeCAD.newDocument("BatchDocTwo")
+    bridge = None
+    try:
+        FreeCAD.setActiveDocument(doc_one.Name)
+        bridge = BridgeDispatcher(FreeCAD, None)
+        bridge.revisions.attach(FreeCAD)
+
+        created = bridge.execute(
+            "create_box",
+            {
+                "doc_name": doc_one.Name,
+                "expected_revision": 0,
+                "body_name": "B1",
+                "object_name": "BoxOne",
+                "length": 20,
+                "width": 10,
+                "height": 5,
+            },
+        )
+        assert created["shape_summary"]["volume"] == pytest.approx(1000.0)
+        assert created["shape_summary"]["solid_count"] == 1
+        assert created["shape_summary"]["face_count"] == 6
+        assert created["shape_summary"]["is_valid"] is True
+        assert created["shape_summary"]["bounding_box"]["x_max"] == pytest.approx(20.0)
+
+        FreeCAD.setActiveDocument(doc_two.Name)
+        rev2 = bridge.execute(
+            "create_body",
+            {"doc_name": doc_two.Name, "expected_revision": 0, "body_name": "B2"},
+        )["state_revision"]
+        rev2 = bridge.execute(
+            "create_sketch",
+            {
+                "doc_name": doc_two.Name,
+                "expected_revision": rev2,
+                "body_name": "B2",
+                "object_name": "DimSketch",
+                "plane": "XY_Plane",
+            },
+        )["state_revision"]
+        bridge.execute(
+            "add_sketch_geometry_and_constraints",
+            {
+                "doc_name": doc_two.Name,
+                "expected_revision": rev2,
+                "object_name": "DimSketch",
+                "geometry": [
+                    {"type": "line", "start": [0, 0], "end": [15, 0]},
+                ],
+                "constraints": [
+                    {"type": "horizontal", "geometry": 0},
+                    {"type": "distance_x", "geometry": 0, "position": 1, "value": 0},
+                    {"type": "distance_y", "geometry": 0, "position": 1, "value": 0},
+                    {"type": "length", "geometry": 0, "value": 15.0, "name": "span"},
+                ],
+            },
+        )
+
+        # Compact query omits Label==Name and x_length..z_length
+        box_query = bridge.execute(
+            "query_document",
+            {
+                "doc_name": doc_one.Name,
+                "object_names": ["BoxOne"],
+                "fields": ["identity", "shape"],
+            },
+        )
+        box_item = box_query["objects"][0]
+        assert box_item["Label"] == "WALTER Box"
+        assert "x_length" not in box_item["shape"]["bounding_box"]
+
+        # Multi-doc batch with sketch_dimensions
+        batch = bridge.execute(
+            "query_document",
+            {
+                "queries": [
+                    {
+                        "doc_name": doc_one.Name,
+                        "object_names": ["BoxOne"],
+                        "fields": ["identity", "shape"],
+                        "shape_fields": ["volume"],
+                    },
+                    {
+                        "doc_name": doc_two.Name,
+                        "object_names": ["DimSketch"],
+                        "fields": ["identity", "sketch_dimensions"],
+                    },
+                ]
+            },
+        )
+        assert batch["batch"] is True
+        assert batch["query_count"] == 2
+        assert batch["results"][0]["objects"][0]["shape"] == {"volume": 1000.0}
+        sketch_item = batch["results"][1]["objects"][0]
+        assert "Label" not in sketch_item
+        dims = sketch_item["sketch_dimensions"]["dimensions"]
+        assert [d["type"] for d in dims] == ["DistanceX", "DistanceY", "Distance"]
+        assert dims[2]["value"] == pytest.approx(15.0)
+        assert dims[2]["name"] == "span"
+    finally:
+        for name in (doc_one.Name, doc_two.Name):
+            if name in FreeCAD.listDocuments():
+                FreeCAD.closeDocument(name)
+        if bridge is not None:
+            bridge.revisions.detach(FreeCAD)
+

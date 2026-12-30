@@ -258,6 +258,95 @@ def _sketch_summary(sketch: Any) -> dict[str, Any] | None:
     }
 
 
+_DIMENSIONAL_CONSTRAINT_TYPES = frozenset(
+    {
+        "Distance",
+        "DistanceX",
+        "DistanceY",
+        "Radius",
+        "Diameter",
+        "Angle",
+        "Weight",
+        "SnellsLaw",
+    }
+)
+
+
+def _constraint_name(sketch: Any, constraint: Any, index: int) -> str:
+    """Read a sketch constraint's name across FreeCAD 1.x and 26.x APIs."""
+    raw_name = getattr(constraint, "Name", None)
+    if not raw_name:
+        getter = getattr(sketch, "getConstraintName", None)
+        if callable(getter):
+            try:
+                raw_name = getter(index)
+            except (AttributeError, RuntimeError):
+                raw_name = None
+    return sanitize_model_string(raw_name) if raw_name else ""
+
+
+def _sketch_dimensions(sketch: Any) -> dict[str, Any] | None:
+    """Return summary plus only dimensional or named sketch constraints."""
+    summary = _sketch_summary(sketch)
+    if summary is None:
+        return None
+    dimensions: list[dict[str, Any]] = []
+    for index, constraint in enumerate(sketch.Constraints):
+        ctype = str(constraint.Type)
+        name = _constraint_name(sketch, constraint, index)
+        if ctype not in _DIMENSIONAL_CONSTRAINT_TYPES and not name:
+            continue
+        item: dict[str, Any] = {"index": index, "type": ctype}
+        value = getattr(constraint, "Value", None)
+        if value is not None:
+            item["value"] = _json_number(value)
+        if name:
+            item["name"] = name
+        if getattr(constraint, "isDriving", True) is False:
+            item["isDriving"] = False
+        if getattr(constraint, "isActive", True) is False:
+            item["isActive"] = False
+        if getattr(constraint, "isInVirtualSpace", False) is True:
+            item["isInVirtualSpace"] = True
+        dimensions.append(item)
+    return {
+        **summary,
+        "dimensions": dimensions,
+    }
+
+
+def compact_sketch_payload(sketch_payload: dict[str, Any]) -> dict[str, Any]:
+    """Strip default/sentinel fields from a sketch payload for compact queries."""
+    constraints = sketch_payload.get("constraints")
+    if not isinstance(constraints, list):
+        return dict(sketch_payload)
+    compacted_constraints: list[dict[str, Any]] = []
+    for raw in constraints:
+        if not isinstance(raw, dict):
+            compacted_constraints.append(raw)
+            continue
+        item = dict(raw)
+        if item.get("name") in (None, ""):
+            item.pop("name", None)
+        if item.get("isDriving") is True:
+            item.pop("isDriving", None)
+        if item.get("isInVirtualSpace") is False:
+            item.pop("isInVirtualSpace", None)
+        if item.get("isActive") is True:
+            item.pop("isActive", None)
+        if item.get("Second") == -2000:
+            item.pop("Second", None)
+            item.pop("SecondPos", None)
+        if item.get("Third") == -2000:
+            item.pop("Third", None)
+            item.pop("ThirdPos", None)
+        compacted_constraints.append(item)
+    return {
+        **sketch_payload,
+        "constraints": compacted_constraints,
+    }
+
+
 def _sketch_metrics(sketch: Any) -> dict[str, Any] | None:
     summary = _sketch_summary(sketch)
     if summary is None:
@@ -265,11 +354,7 @@ def _sketch_metrics(sketch: Any) -> dict[str, Any] | None:
     constraints = []
     for index, constraint in enumerate(sketch.Constraints):
         item = _constraint_value(constraint)
-        try:
-            raw_name = sketch.getConstraintName(index)
-            item["name"] = sanitize_model_string(raw_name) if raw_name else None
-        except (AttributeError, RuntimeError):
-            item["name"] = None
+        item["name"] = _constraint_name(sketch, constraint, index) or None
         item["index"] = index
         constraints.append(item)
     return {
@@ -346,6 +431,10 @@ def semantic_object(
         summary = _sketch_summary(obj)
         if summary is not None:
             payload["sketch_summary"] = summary
+    if "sketch_dimensions" in selected_fields:
+        dimensions = _sketch_dimensions(obj)
+        if dimensions is not None:
+            payload["sketch_dimensions"] = dimensions
     return payload
 
 

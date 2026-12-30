@@ -58,6 +58,7 @@ from walter_bridge.handlers.write import (
 )
 from walter_bridge.inspector import (
     build_revision_snapshot,
+    compact_shape_summary,
     is_edit_mode_active,
     resolve_document,
 )
@@ -612,11 +613,23 @@ class BridgeDispatcher:
             post_revision,
             build_revision_snapshot(document),
         )
-        return {
+        response = {
             **result,
             "doc_name": document.Name,
             "state_revision": post_revision,
         }
+        if isinstance(result, dict) and "shape_summary" not in result:
+            summary: dict[str, Any] | None = None
+            obj_entry = result.get("object")
+            if isinstance(obj_entry, dict) and isinstance(obj_entry.get("Name"), str):
+                summary = compact_shape_summary(document.getObject(obj_entry["Name"]))
+            if summary is None:
+                body_entry = result.get("body")
+                if isinstance(body_entry, dict) and isinstance(body_entry.get("Name"), str):
+                    summary = compact_shape_summary(document.getObject(body_entry["Name"]))
+            if summary is not None:
+                response["shape_summary"] = summary
+        return response
 
     def _execute_lifecycle(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         return execute_lifecycle(self, method, params)

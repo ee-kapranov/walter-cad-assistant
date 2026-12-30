@@ -171,17 +171,25 @@ def resolve_document(app: Any, doc_name: Any = None) -> Any:
     """Resolve an explicit document or the active one."""
     if doc_name is not None and (not isinstance(doc_name, str) or not doc_name):
         raise WalterRpcError("INVALID_REQUEST", "doc_name must be a non-empty string")
+    list_docs = getattr(app, "listDocuments", None)
+    open_documents = (
+        sorted(str(name) for name in list_docs()) if callable(list_docs) else []
+    )
     if doc_name is not None:
-        if doc_name not in app.listDocuments():
+        if doc_name not in open_documents:
             raise WalterRpcError(
                 "NO_ACTIVE_DOCUMENT",
                 f"Document {doc_name!r} is not open",
-                data={"doc_name": doc_name},
+                data={"doc_name": doc_name, "open_documents": open_documents},
             )
         return app.getDocument(doc_name)
     document = app.ActiveDocument
     if document is None:
-        raise WalterRpcError("NO_ACTIVE_DOCUMENT", "FreeCAD has no active document")
+        raise WalterRpcError(
+            "NO_ACTIVE_DOCUMENT",
+            "FreeCAD has no active document",
+            data={"open_documents": open_documents},
+        )
     return document
 
 
@@ -768,3 +776,51 @@ def _round_numbers(value: Any, *, digits: int = 4) -> Any:
     if isinstance(value, dict):
         return {key: _round_numbers(item, digits=digits) for key, item in value.items()}
     return value
+
+
+def compact_shape_summary(obj: Any) -> dict[str, Any] | None:
+    """Extract compact rounded shape metrics for a mutated FreeCAD object."""
+    if obj is None:
+        return None
+    try:
+        shape = getattr(obj, "Shape", None)
+        if (
+            shape is None
+            or getattr(shape, "isNull", lambda: True)()
+            or not hasattr(shape, "BoundBox")
+        ):
+            return None
+        summary: dict[str, Any] = {}
+        box = shape.BoundBox
+        bounds = {
+            "x_min": float(box.XMin),
+            "y_min": float(box.YMin),
+            "z_min": float(box.ZMin),
+            "x_max": float(box.XMax),
+            "y_max": float(box.YMax),
+            "z_max": float(box.ZMax),
+        }
+        if all(math.isfinite(val) for val in bounds.values()):
+            summary["bounding_box"] = {
+                key: 0.0 if val == 0 else val for key, val in bounds.items()
+            }
+        if hasattr(shape, "Volume"):
+            volume = float(shape.Volume)
+            if math.isfinite(volume):
+                summary["volume"] = 0.0 if volume == 0 else volume
+        if hasattr(shape, "Solids"):
+            summary["solid_count"] = len(shape.Solids)
+        face_count: int | None = None
+        if hasattr(shape, "Faces"):
+            face_count = len(shape.Faces)
+            summary["face_count"] = face_count
+        if face_count is not None and face_count > 1500:
+            summary["is_valid"] = None
+            summary["validity_check_skipped"] = True
+        elif hasattr(shape, "isValid"):
+            summary["is_valid"] = bool(shape.isValid())
+        if not summary:
+            return None
+        return _round_numbers(summary)
+    except (AttributeError, RuntimeError, TypeError, ValueError):
+        return None

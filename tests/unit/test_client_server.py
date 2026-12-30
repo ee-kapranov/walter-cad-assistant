@@ -685,10 +685,11 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
                 "shape",
                 "sketch",
                 "sketch_summary",
+                "sketch_dimensions",
             ],
             "type": "string",
         },
-        "maxItems": 6,
+        "maxItems": 7,
         "minItems": 1,
         "type": "array",
     }
@@ -2505,3 +2506,102 @@ def test_mcp_audit_dfm_compact_groups_and_preserves_full_result(
     assert full_res["compact"] is False
     assert len(full_res["violations"]) == 6
     assert full_res["violations"][0]["sub_elements"] == ["Face1"]
+
+
+def test_call_tool_minifies_small_read_only_payload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = _make_compact_faces_payload(3)
+    assert len(json.dumps(payload, indent=2).encode("utf-8")) < 8500
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda *_args, **_kwargs: payload,
+    )
+    monkeypatch.delenv("WALTER_MAX_INLINE_BYTES", raising=False)
+
+    result = asyncio.run(
+        mcp_server.call_tool(
+            "query_sub_elements",
+            {"object_name": "Body005", "sub_element_types": ["face"], "compact": True},
+        )
+    )
+
+    assert result.is_error is False
+    raw = result.content[0].text
+    assert "\n  " not in raw
+    assert json.loads(raw)["sub_elements"][0]["sub_element"] == "Face1"
+
+
+def test_query_document_batch_schema_and_inline_results_trimming(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: list[tuple[str, dict[str, Any]]] = []
+    temp_audit = McpAuditLog(tmp_path / "audit.jsonl")
+    oversized_batch = {
+        "schema_version": 1,
+        "batch": True,
+        "untrusted_model_metadata": True,
+        "query_count": 10,
+        "results": [
+            {
+                "schema_version": 1,
+                "document": {
+                    "Name": f"Doc{i}",
+                    "Label": f"Doc{i}",
+                    "FileName": "",
+                    "saved": True,
+                    "state_revision": 1,
+                },
+                "untrusted_model_metadata": True,
+                "objects": [
+                    {
+                        "Name": f"Obj{i}_{j}",
+                        "TypeId": "PartDesign::Pad",
+                        "untrusted_model_metadata": True,
+                        "shape": {"volume": 100.0 + j, "face_count": 6},
+                    }
+                    for j in range(15)
+                ],
+            }
+            for i in range(10)
+        ],
+    }
+
+    def fake_call(method: str, params: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
+        captured.append((method, params))
+        temp_audit.store_result(method=method, bridge_request_id=202, result=oversized_batch)
+        return oversized_batch
+
+    monkeypatch.setattr("walter_mcp.server.audit_log", temp_audit)
+    monkeypatch.setattr("walter_mcp.server.client.call", fake_call)
+    monkeypatch.delenv("WALTER_MAX_INLINE_BYTES", raising=False)
+
+    result = asyncio.run(
+        mcp_server.call_tool(
+            "query_document",
+            {
+                "queries": [
+                    {
+                        "doc_name": "EndCap",
+                        "fields": ["identity", "expressions"],
+                        "only_with_expressions": True,
+                    },
+                    {"doc_name": "ControlCap", "fields": ["identity", "sketch_dimensions"]},
+                ]
+            },
+        )
+    )
+
+    assert result.is_error is False
+    assert captured[0][0] == "query_document"
+    assert "only_with_expressions" not in captured[0][1]
+    assert "offset" not in captured[0][1]
+    assert len(captured[0][1]["queries"]) == 2
+    raw = result.content[0].text
+    assert len(raw.encode("utf-8")) <= 8500
+    parsed = json.loads(raw)
+    assert parsed["truncated_for_inline"] is True
+    assert 0 < parsed["inline_returned_count"] < 10
+    assert "result_id" in parsed
+

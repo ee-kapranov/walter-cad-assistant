@@ -59,8 +59,8 @@ highlight_dfm:1792, compact_dfm_violations:1916, audit_dfm:1947
 ### walter_bridge/dfm_profiles/__init__.py (1.4 KB, 45 lines)
 vendor_profile:14
 
-### walter_bridge/dispatcher.py (24.2 KB, 658 lines)
-QueuedCall:98, PendingCreateDialog:107, BridgeDispatcher:114(start:144, stop:156, submit:174, drain:219, execute:308, get_background_job_status:412, cancel_background_job:426, recent_transactions:478, active_requests:482, bridge_instance_id:501, get_request_status:504)
+### walter_bridge/dispatcher.py (24.9 KB, 671 lines)
+QueuedCall:99, PendingCreateDialog:108, BridgeDispatcher:115(start:145, stop:157, submit:175, drain:220, execute:309, get_background_job_status:413, cancel_background_job:427, recent_transactions:479, active_requests:483, bridge_instance_id:502, get_request_status:505)
 
 ### walter_bridge/documents.py (10.6 KB, 307 lines)
 save_document_as:109, create_document:143, open_document:236, activate_document:281
@@ -89,20 +89,20 @@ start_background_fem:30, poll_background_calls:80, complete_background_fem:157, 
 ### walter_bridge/handlers/lifecycle.py (6.8 KB, 201 lines)
 execute_lifecycle:24, begin_create_document_dialog:68, complete_create_document_dialog:102, cancel_create_document_dialog:131, poll_create_document_dialogs:152, finish_create_dialog:178, gui_document:188
 
-### walter_bridge/handlers/read.py (7.1 KB, 176 lines)
-execute_read:24
+### walter_bridge/handlers/read.py (7.5 KB, 186 lines)
+execute_read:25
 
 ### walter_bridge/handlers/write.py (10.9 KB, 288 lines)
 capture_rollback_state:50, restore_rollback_state:122, mutate_document:168, create_box:229, resize_box:258
 
-### walter_bridge/inspector.py (1.8 KB, 74 lines)
+### walter_bridge/inspector.py (1.9 KB, 81 lines)
 _no public symbols_
 
-### walter_bridge/inspector_dag.py (17.9 KB, 463 lines)
-inspect_document:30, query_document:251
+### walter_bridge/inspector_dag.py (23.4 KB, 627 lines)
+inspect_document:30, query_document:251, query_document_batch:526
 
-### walter_bridge/inspector_metrics.py (28.6 KB, 770 lines)
-sanitize_model_string:28, qualified_object_name:38, resolve_object_reference:57, validate_cross_document_link:143, resolve_document:170, compact_value:188, expression_value:206, mesh_metrics:222, object_summary:318, relationship_names:348, parameter_sets:372, tree_hygiene_warnings:477, is_edit_mode_active:593, build_revision_snapshot:729
+### walter_bridge/inspector_metrics.py (30.6 KB, 826 lines)
+sanitize_model_string:28, qualified_object_name:38, resolve_object_reference:57, validate_cross_document_link:143, resolve_document:170, compact_value:196, expression_value:214, mesh_metrics:230, object_summary:326, relationship_names:356, parameter_sets:380, tree_hygiene_warnings:485, is_edit_mode_active:601, build_revision_snapshot:737, compact_shape_summary:781
 
 ### walter_bridge/inspector_subelements.py (19.5 KB, 531 lines)
 query_sub_elements:19, get_selection:499
@@ -137,8 +137,8 @@ WalterRequestHandler:36(handle:41), WalterTCPServer:170, WalterBridgeServer:187(
 ### walter_bridge/slicer.py (39.5 KB, 1072 lines)
 slice_for_3d_printing:786
 
-### walter_bridge/snapshot.py (14.5 KB, 463 lines)
-semantic_object:297, semantic_snapshot:352, export_semantic_snapshot:419
+### walter_bridge/snapshot.py (17.6 KB, 552 lines)
+compact_sketch_payload:318, semantic_object:382, semantic_snapshot:441, export_semantic_snapshot:508
 
 ### walter_bridge/startup.py (1.3 KB, 39 lines)
 start_bridge_from_ui:8, auto_start_bridge:34
@@ -185,11 +185,11 @@ ProjectHandoffError:59, render_project_handoff:192, ProjectHandoffStore:276(for_
 ### walter_mcp/project_memory.py (27.0 KB, 694 lines)
 ProjectMemoryError:62, default_project_root:70, normalize_part_ref:91, render_project_memory:118, ProjectMemoryStore:201(from_environment:228, for_document:232, read:241, query:279, append:371, ensure_scaffold:455)
 
-### walter_mcp/schemas.py (7.5 KB, 259 lines)
-BridgeHelloResponse:14, RequestStatusResponse:28, ParameterInput:38, LineGeometry:45, CircleGeometry:52, ArcGeometry:59(validate_angle_span:68), PointGeometry:75, AssemblyReferenceInput:81, ObjectPropertyReference:87, ClipPlaneInput:98, SliceZBandInput:103, ResultFilterCondition:109, FemForceLoad:115, FemPressureLoad:126, CoincidentConstraint:153, HorizontalConstraint:161, VerticalConstraint:166, DistanceXConstraint:171, DistanceYConstraint:178, LengthConstraint:185, RadiusConstraint:191, DiameterConstraint:197, AngleConstraint:203, TangentConstraint:209(validate_endpoint_positions:217), FixConstraint:223
+### walter_mcp/schemas.py (9.6 KB, 339 lines)
+BridgeHelloResponse:14, RequestStatusResponse:28, ParameterInput:38, LineGeometry:45, CircleGeometry:52, ArcGeometry:59(validate_angle_span:68), PointGeometry:75, AssemblyReferenceInput:81, ObjectPropertyReference:87, ClipPlaneInput:98, SliceZBandInput:103, ResultFilterCondition:109, FemForceLoad:115, FemPressureLoad:126, CoincidentConstraint:153, HorizontalConstraint:161, VerticalConstraint:166, DistanceXConstraint:171, DistanceYConstraint:178, LengthConstraint:185, RadiusConstraint:191, DiameterConstraint:197, AngleConstraint:203, TangentConstraint:209(validate_endpoint_positions:217), FixConstraint:223, QueryDocumentItem:244
 
-### walter_mcp/server.py (21.3 KB, 625 lines)
-RoleMcpStartupRefused:42(as_dict:51), RoleWriteForbidden:63(as_dict:74), WalterMCPServer:247(call_tool:248), configure_toolsets:598, main:618
+### walter_mcp/server.py (21.5 KB, 628 lines)
+RoleMcpStartupRefused:42(as_dict:51), RoleWriteForbidden:63(as_dict:74), WalterMCPServer:247(call_tool:248), configure_toolsets:601, main:621
 
 ### walter_mcp/tools/__init__.py (0.4 KB, 23 lines)
 _no public symbols_
@@ -218,8 +218,8 @@ create_box:22, resize_box:50, create_body:74, attach_reference_image:94, create_
 ### walter_mcp/tools/modeling_workbenches.py (7.5 KB, 248 lines)
 create_assembly:18, add_assembly_component:40, add_assembly_joint:66, add_sheetmetal_base_wall:97, add_sheetmetal_bend:133, unfold_sheetmetal:169, add_fastener:193, add_fastener_to_holes:219
 
-### walter_mcp/tools/query.py (6.1 KB, 216 lines)
-inspect_document:19, query_document:50, query_sub_elements:142
+### walter_mcp/tools/query.py (7.4 KB, 250 lines)
+inspect_document:20, query_document:51, query_sub_elements:176
 
 ### walter_mcp/toolsets.py (8.0 KB, 310 lines)
 RoleProfile:223, get_role_profile:251, parse_toolsets:278, resolve_toolsets:298, toolset_membership:309
