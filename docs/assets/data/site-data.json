@@ -10,9 +10,9 @@
   "counts": {
     "mcp_tools": 76,
     "reusable_tools": 10,
-    "adrs": 78,
-    "unit_tests": 538,
-    "headless_tests": 66,
+    "adrs": 79,
+    "unit_tests": 545,
+    "headless_tests": 67,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
@@ -1162,7 +1162,7 @@
     {
       "name": "query_document",
       "category": "Inspection & Lifecycle",
-      "description": "Query bounded live DAG data and semantic engineering fields read-only.",
+      "description": "Query live DAG data read-only.",
       "required_params": [],
       "optional_params": [
         "object_names",
@@ -1173,10 +1173,12 @@
         "fields",
         "property_names",
         "shape_fields",
+        "only_with_expressions",
         "compact",
         "offset",
         "limit",
-        "doc_name"
+        "doc_name",
+        "queries"
       ]
     },
     {
@@ -2462,15 +2464,29 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0079",
+      "href": "adr/0079-batched-compact-queries-and-write-shape-summaries.md",
+      "title": "Batched Compact Queries, Minified Read Outputs, and Write Shape Summaries",
+      "status": "Accepted",
+      "date": "2026-12-30",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 538,
-    "unit_test_functions": 400,
+    "unit_tests": 545,
+    "unit_test_functions": 407,
     "unit_test_files": 38,
-    "headless_tests": 66,
+    "headless_tests": 67,
     "headless_test_files": 14,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",

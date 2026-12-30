@@ -16,8 +16,11 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
    For ambiguous or multi-step CAD work, use `walter-design-alignment` as the
    mandatory pre-mutation gate before any write.
    Read project model facts through `query_document` (prefer `compact=true`,
-   `type_id_contains`, `name_patterns`, `shape_fields`, or `sketch_summary` to
-   keep payloads inline), topology through `query_sub_elements` (use `x_range`/
+   `type_id_contains`, `name_patterns`, `shape_fields`, `sketch_summary`,
+   `sketch_dimensions`, `only_with_expressions`, or `queries=[...]` to batch
+   multiple documents or field sets in one call; mutating write tools return
+   `shape_summary` directly so avoid redundant post-write `query_document`
+   checks), topology through `query_sub_elements` (use `x_range`/
    `y_range`/`z_range`, `sort_by`, and `compact=true`), durable decisions through
    `query_project_memory`, verification history through
    `get_verification_results` / `query_verification_results`, and historical

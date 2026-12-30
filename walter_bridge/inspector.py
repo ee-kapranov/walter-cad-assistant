@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from knowledge.index import ensure_project_memory_scaffold
-from walter_bridge.inspector_dag import inspect_document, query_document
+from walter_bridge.inspector_dag import (
+    inspect_document,
+    query_document,
+    query_document_batch,
+)
 from walter_bridge.inspector_metrics import (
     _COMMON_PROPERTIES,
     MAX_METADATA_LENGTH,
@@ -16,6 +20,7 @@ from walter_bridge.inspector_metrics import (
     _varset_signature,
     _world_bound_box,
     build_revision_snapshot,
+    compact_shape_summary,
     compact_value,
     expression_value,
     is_edit_mode_active,
@@ -53,6 +58,7 @@ __all__ = [
     "_varset_signature",
     "_world_bound_box",
     "build_revision_snapshot",
+    "compact_shape_summary",
     "compact_value",
     "ensure_project_memory_scaffold",
     "expression_value",
@@ -64,6 +70,7 @@ __all__ = [
     "parameter_sets",
     "qualified_object_name",
     "query_document",
+    "query_document_batch",
     "query_sub_elements",
     "relationship_names",
     "resolve_document",

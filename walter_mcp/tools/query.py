@@ -9,6 +9,7 @@ from pydantic import Field
 
 from walter_mcp import server as _srv
 from walter_mcp.schemas import (
+    QueryDocumentItem,
     Vector3Input,
     _params,
 )
@@ -78,9 +79,10 @@ def query_document(
                 "shape",
                 "sketch",
                 "sketch_summary",
+                "sketch_dimensions",
             ]
         ],
-        Field(min_length=1, max_length=6),
+        Field(min_length=1, max_length=7),
     ]
     | None = None,
     property_names: Annotated[
@@ -105,12 +107,43 @@ def query_document(
         Field(min_length=1, max_length=9),
     ]
     | None = None,
+    only_with_expressions: bool = False,
     compact: bool = True,
     offset: Annotated[int, Field(ge=0)] = 0,
     limit: Annotated[int, Field(ge=1, le=200)] = 50,
     doc_name: str | None = None,
+    queries: Annotated[
+        list[QueryDocumentItem],
+        Field(min_length=1, max_length=10),
+    ]
+    | None = None,
 ) -> dict[str, Any]:
-    """Query bounded live DAG data and semantic engineering fields read-only."""
+    """Query live DAG data read-only.
+
+    Pass shape_fields whenever requesting shape, prefer sketch_summary or
+    sketch_dimensions before full sketch, use only_with_expressions=True for
+    formula audits, and use queries=[...] to batch multiple documents or field
+    sets in one call (do not mix queries with top-level filters).
+    """
+    if queries is not None:
+        return _srv.client.call(
+            "query_document",
+            _params(
+                compact=compact,
+                queries=queries,
+                doc_name=doc_name,
+                object_names=object_names,
+                type_ids=type_ids,
+                type_id_contains=type_id_contains,
+                name_contains=name_contains,
+                name_patterns=name_patterns,
+                fields=fields,
+                property_names=property_names,
+                shape_fields=shape_fields,
+                only_with_expressions=True if only_with_expressions else None,
+                offset=offset if offset != 0 else None,
+            ),
+        )
     return _srv.client.call(
         "query_document",
         _params(
@@ -123,6 +156,7 @@ def query_document(
             fields=fields,
             property_names=property_names,
             shape_fields=shape_fields,
+            only_with_expressions=True if only_with_expressions else None,
             compact=compact,
             offset=offset,
             limit=limit,

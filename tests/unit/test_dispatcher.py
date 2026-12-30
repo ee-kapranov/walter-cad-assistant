@@ -1347,3 +1347,289 @@ def test_inspect_document_delta_tracks_unchanged_added_modified_removed() -> Non
     # Invalid since_revision rejected
     with pytest.raises(WalterRpcError, match="since_revision"):
         bridge.execute("inspect_document", {"since_revision": -1})
+
+
+def test_query_document_compact_trimming_and_sketch_dimensions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bridge, document, _gui = dispatcher()
+    sketch_obj = document.addObject("PartDesign::Body", "Sketch001")
+    sketch_obj.Label = "Sketch001"
+    sketch_obj.TypeId = "Sketcher::SketchObject"
+    sketch_obj.PropertiesList = []
+    sketch_obj.ExpressionEngine = []
+    sketch_obj.GeometryCount = 4
+    sketch_obj.ConstraintCount = 3
+    sketch_obj.FullyConstrained = True
+    sketch_obj.DoF = 0
+    sketch_obj.Constraints = [
+        SimpleNamespace(
+            Type="Coincident",
+            First=0,
+            FirstPos=2,
+            Second=1,
+            SecondPos=1,
+            Third=-2000,
+            ThirdPos=0,
+            isDriving=True,
+            isInVirtualSpace=False,
+            isActive=True,
+        ),
+        SimpleNamespace(
+            Type="DistanceX",
+            First=0,
+            FirstPos=0,
+            Second=-2000,
+            SecondPos=0,
+            Value=42.123456,
+            isDriving=True,
+            isInVirtualSpace=False,
+            isActive=True,
+        ),
+        SimpleNamespace(
+            Type="Horizontal",
+            First=0,
+            FirstPos=0,
+            Second=-2000,
+            SecondPos=0,
+            isDriving=False,
+            isInVirtualSpace=False,
+            isActive=True,
+        ),
+    ]
+    sketch_obj.getConstraintName = lambda idx: (
+        "width_x" if idx == 1 else ("ref_horiz" if idx == 2 else "")
+    )
+    sketch_obj.Shape = SimpleNamespace(
+        isNull=lambda: False,
+        BoundBox=SimpleNamespace(
+            XMin=0.0,
+            YMin=0.0,
+            ZMin=0.0,
+            XMax=42.123456,
+            YMax=10.0,
+            ZMax=0.0,
+            XLength=42.123456,
+            YLength=10.0,
+            ZLength=0.0,
+        ),
+        Area=0.0,
+        Volume=0.0,
+        isValid=lambda: True,
+        isClosed=lambda: False,
+        Solids=[],
+        Faces=[],
+        Edges=[],
+        Vertexes=[],
+    )
+
+    compact_res = bridge.execute(
+        "query_document",
+        {
+            "object_names": ["Sketch001"],
+            "fields": [
+                "identity",
+                "properties",
+                "expressions",
+                "shape",
+                "sketch",
+                "sketch_dimensions",
+            ],
+            "compact": True,
+        },
+    )
+    obj = compact_res["objects"][0]
+    assert compact_res["untrusted_model_metadata"] is True
+    assert obj["untrusted_model_metadata"] is True
+    assert "Label" not in obj
+    assert "properties" not in obj
+    assert "expressions" not in obj
+    assert "Parents" not in obj
+    assert "x_length" not in obj["shape"]["bounding_box"]
+    assert obj["shape"]["bounding_box"]["x_max"] == 42.1235
+
+    c0, c1, c2 = obj["sketch"]["constraints"]
+    assert "name" not in c0
+    assert "isDriving" not in c0
+    assert "isActive" not in c0
+    assert "isInVirtualSpace" not in c0
+    assert "Third" not in c0
+    assert "Second" not in c1
+    assert c1["name"] == "width_x"
+    assert c2["isDriving"] is False
+
+    assert obj["sketch_dimensions"] == {
+        "geometry_count": 4,
+        "constraint_count": 3,
+        "fully_constrained": True,
+        "solver_dof": 0,
+        "dimensions": [
+            {"index": 1, "type": "DistanceX", "value": 42.1235, "name": "width_x"},
+            {"index": 2, "type": "Horizontal", "name": "ref_horiz", "isDriving": False},
+        ],
+    }
+
+    full_res = bridge.execute(
+        "query_document",
+        {
+            "object_names": ["Sketch001"],
+            "fields": ["identity", "properties", "expressions", "shape", "sketch"],
+            "compact": False,
+        },
+    )
+    full_obj = full_res["objects"][0]
+    assert full_obj["Label"] == "Sketch001"
+    assert full_obj["properties"] == {}
+    assert full_obj["expressions"] == []
+    assert "x_length" in full_obj["shape"]["bounding_box"]
+    assert full_obj["sketch"]["constraints"][0]["isDriving"] is True
+    assert full_obj["sketch"]["constraints"][0]["name"] is None
+
+
+def test_query_document_only_with_expressions_filter() -> None:
+    bridge, document, _gui = dispatcher()
+    plain = document.addObject("PartDesign::Body", "PlainPad")
+    plain.TypeId = "PartDesign::Pad"
+    plain.ExpressionEngine = []
+    driven = document.addObject("PartDesign::Body", "DrivenPad")
+    driven.TypeId = "PartDesign::Pad"
+    driven.ExpressionEngine = [("Length", "Params.len")]
+    other = document.addObject("PartDesign::Body", "OtherExpr")
+    other.TypeId = "PartDesign::Pad"
+    other.ExpressionEngine = [("Offset", "2 mm")]
+
+    all_expr = bridge.execute(
+        "query_document",
+        {
+            "fields": ["identity", "expressions"],
+            "only_with_expressions": True,
+        },
+    )
+    assert all_expr["filters"]["only_with_expressions"] is True
+    assert {obj["Name"] for obj in all_expr["objects"]} == {"DrivenPad", "OtherExpr"}
+
+    scoped = bridge.execute(
+        "query_document",
+        {
+            "fields": ["identity", "expressions"],
+            "property_names": ["Length"],
+            "only_with_expressions": True,
+        },
+    )
+    assert [obj["Name"] for obj in scoped["objects"]] == ["DrivenPad"]
+
+
+def test_query_document_batch_multi_doc_and_partial_missing() -> None:
+    doc_a = FakeDocument("EndCap")
+    pad_a = doc_a.addObject("PartDesign::Body", "PadA")
+    pad_a.TypeId = "PartDesign::Pad"
+    pad_a.ExpressionEngine = [("Length", "3 mm")]
+    doc_b = FakeDocument("Tube")
+    chamfer_b = doc_b.addObject("PartDesign::Body", "ChamferB")
+    chamfer_b.TypeId = "PartDesign::Chamfer"
+
+    class MultiDocApp(FakeApp):
+        def __init__(self) -> None:
+            super().__init__(doc_a)
+            self._docs = {"EndCap": doc_a, "Tube": doc_b}
+
+        def listDocuments(self) -> dict[str, FakeDocument]:
+            return dict(self._docs)
+
+        def getDocument(self, name: str) -> FakeDocument:
+            return self._docs[name]
+
+    app = MultiDocApp()
+    bridge = BridgeDispatcher(app, FakeGui())
+    bridge.revisions.attach(app)
+
+    batch = bridge.execute(
+        "query_document",
+        {
+            "queries": [
+                {
+                    "doc_name": "EndCap",
+                    "fields": ["identity", "expressions"],
+                    "only_with_expressions": True,
+                },
+                {"doc_name": "Tube", "fields": ["identity"], "object_names": ["ChamferB"]},
+                {"doc_name": "ControlCap", "fields": ["identity"]},
+            ]
+        },
+    )
+    assert batch["batch"] is True
+    assert batch["untrusted_model_metadata"] is True
+    assert batch["query_count"] == 3
+    assert batch["results"][0]["document"]["Name"] == "EndCap"
+    assert [o["Name"] for o in batch["results"][0]["objects"]] == ["PadA"]
+    assert batch["results"][1]["document"]["Name"] == "Tube"
+    assert [o["Name"] for o in batch["results"][1]["objects"]] == ["ChamferB"]
+    err = batch["results"][2]["error"]
+    assert err["error_code"] == "NO_ACTIVE_DOCUMENT"
+    assert err["data"]["open_documents"] == ["EndCap", "Tube"]
+
+    with pytest.raises(WalterRpcError, match="cannot be combined"):
+        bridge.execute(
+            "query_document",
+            {"doc_name": "EndCap", "queries": [{"doc_name": "Tube"}]},
+        )
+
+
+def test_resolve_document_no_active_document_includes_open_documents() -> None:
+    doc_a = FakeDocument("ControlCap1")
+    doc_b = FakeDocument("EndCap")
+
+    class MultiDocApp(FakeApp):
+        def listDocuments(self) -> dict[str, FakeDocument]:
+            return {"ControlCap1": doc_a, "EndCap": doc_b}
+
+    bridge = BridgeDispatcher(MultiDocApp(doc_a), FakeGui())
+    with pytest.raises(WalterRpcError) as exc_info:
+        bridge.execute("query_document", {"doc_name": "ControlCap"})
+    assert exc_info.value.error_code == "NO_ACTIVE_DOCUMENT"
+    assert exc_info.value.data["open_documents"] == ["ControlCap1", "EndCap"]
+
+
+def test_execute_write_attaches_shape_summary_when_available() -> None:
+    bridge, document, _gui = dispatcher()
+    created = bridge.execute(
+        "create_box",
+        {"expected_revision": 0, "body_name": "Body", "object_name": "Box"},
+    )
+    assert "shape_summary" not in created
+
+    box = document.getObject("Box")
+    box.Shape = SimpleNamespace(
+        isNull=lambda: False,
+        BoundBox=SimpleNamespace(
+            XMin=0.0,
+            YMin=0.0,
+            ZMin=0.0,
+            XMax=20.123456,
+            YMax=10.0,
+            ZMax=5.0,
+        ),
+        Volume=1006.17281,
+        Solids=[object()],
+        Faces=[object()] * 6,
+        isValid=lambda: True,
+    )
+    resized = bridge.execute(
+        "resize_box",
+        {"expected_revision": created["state_revision"], "object_name": "Box", "length": 20.123456},
+    )
+    assert resized["shape_summary"] == {
+        "bounding_box": {
+            "x_min": 0.0,
+            "y_min": 0.0,
+            "z_min": 0.0,
+            "x_max": 20.1235,
+            "y_max": 10.0,
+            "z_max": 5.0,
+        },
+        "volume": 1006.1728,
+        "solid_count": 1,
+        "face_count": 6,
+        "is_valid": True,
+    }
+

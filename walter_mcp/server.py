@@ -148,8 +148,6 @@ def _apply_inline_budget(
     if len(result.content) != 1 or not isinstance(result.content[0], TextContent):
         return result
     text_block = result.content[0]
-    if len(text_block.text.encode("utf-8")) <= limit_bytes:
-        return result
 
     payload: Any = result.structured_content
     if not isinstance(payload, dict):
@@ -162,6 +160,8 @@ def _apply_inline_budget(
 
     minified = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
     if len(minified.encode("utf-8")) <= limit_bytes or tool_name == "get_mcp_result":
+        if minified == text_block.text:
+            return result
         return result.model_copy(
             update={"content": [TextContent(type="text", text=minified)]}
         )
@@ -292,8 +292,11 @@ server = WalterMCPServer(
         "query_document, query_sub_elements, query_mcp_audit, and audit_dfm "
         "(pass compact=false for full verbose payloads). Use inspect_document"
         "(since_revision=...) for delta inspection between revisions. Use "
-        "query_document (type_id_contains, name_patterns, shape_fields, or "
-        "sketch_summary), query_sub_elements (with x_range/y_range/z_range and "
+        "query_document (type_id_contains, name_patterns, shape_fields, "
+        "sketch_summary, sketch_dimensions, only_with_expressions, or queries=[...] "
+        "to batch multiple documents or field sets in one call; mutating write tools "
+        "return shape_summary directly so avoid redundant post-write query_document "
+        "calls), query_sub_elements (with x_range/y_range/z_range and "
         "sort_by) for FaceN/EdgeN/VertexN, and get_mcp_result or query_mcp_result "
         "(item_path, where, select, sort_by) for bounded prior structured results; "
         "use query_project_memory for prior "

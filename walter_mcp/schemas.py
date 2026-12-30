@@ -241,6 +241,86 @@ ConstraintInput = Annotated[
 ]
 
 
+class QueryDocumentItem(_StrictModel):
+    doc_name: Annotated[str, Field(min_length=1)] | None = None
+    object_names: (
+        Annotated[
+            list[Annotated[str, Field(min_length=1)]],
+            Field(min_length=1, max_length=200),
+        ]
+        | None
+    ) = None
+    type_ids: (
+        Annotated[
+            list[Annotated[str, Field(min_length=1)]],
+            Field(min_length=1, max_length=50),
+        ]
+        | None
+    ) = None
+    type_id_contains: (
+        Annotated[
+            list[Annotated[str, Field(min_length=1)]],
+            Field(min_length=1, max_length=50),
+        ]
+        | None
+    ) = None
+    name_contains: Annotated[str | None, Field(min_length=1)] = None
+    name_patterns: (
+        Annotated[
+            list[Annotated[str, Field(min_length=1)]],
+            Field(min_length=1, max_length=50),
+        ]
+        | None
+    ) = None
+    fields: (
+        Annotated[
+            list[
+                Literal[
+                    "identity",
+                    "properties",
+                    "expressions",
+                    "shape",
+                    "sketch",
+                    "sketch_summary",
+                    "sketch_dimensions",
+                ]
+            ],
+            Field(min_length=1, max_length=7),
+        ]
+        | None
+    ) = None
+    property_names: (
+        Annotated[
+            list[Annotated[str, Field(min_length=1)]],
+            Field(min_length=1, max_length=100),
+        ]
+        | None
+    ) = None
+    shape_fields: (
+        Annotated[
+            list[
+                Literal[
+                    "bounding_box",
+                    "area",
+                    "volume",
+                    "is_valid",
+                    "is_closed",
+                    "solid_count",
+                    "face_count",
+                    "edge_count",
+                    "vertex_count",
+                ]
+            ],
+            Field(min_length=1, max_length=9),
+        ]
+        | None
+    ) = None
+    only_with_expressions: bool = False
+    compact: bool | None = None
+    offset: Annotated[int, Field(ge=0)] = 0
+    limit: Annotated[int, Field(ge=1, le=200)] = 50
+
+
 def _params(**kwargs: Any) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in kwargs.items():

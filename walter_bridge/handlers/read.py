@@ -13,6 +13,7 @@ from walter_bridge.inspector import (
     get_selection,
     inspect_document,
     query_document,
+    query_document_batch,
     query_sub_elements,
     resolve_document,
 )
@@ -88,6 +89,32 @@ def execute_read(dispatcher: Any, method: str, params: dict[str, Any]) -> dict[s
             since_revision=params.get("since_revision"),
             revision_observer=dispatcher.revisions,
         )
+    if method == "query_document":
+        if params.get("queries") is not None:
+            return query_document_batch(
+                dispatcher.app,
+                dispatcher.revisions,
+                queries=params.get("queries"),
+                top_level_params=params,
+            )
+        document = resolve_document(dispatcher.app, params.get("doc_name"))
+        return query_document(
+            dispatcher.app,
+            dispatcher.revisions.revision(document),
+            doc_name=params.get("doc_name"),
+            object_names=params.get("object_names"),
+            type_ids=params.get("type_ids"),
+            type_id_contains=params.get("type_id_contains"),
+            name_contains=params.get("name_contains"),
+            name_patterns=params.get("name_patterns"),
+            fields=params.get("fields"),
+            property_names=params.get("property_names"),
+            shape_fields=params.get("shape_fields"),
+            only_with_expressions=params.get("only_with_expressions", False),
+            compact=params.get("compact", True),
+            offset=params.get("offset", 0),
+            limit=params.get("limit", 50),
+        )
     document = resolve_document(dispatcher.app, params.get("doc_name"))
     if method == "audit_geometry":
         return audit_geometry(
@@ -101,23 +128,6 @@ def execute_read(dispatcher: Any, method: str, params: dict[str, Any]) -> dict[s
             document,
             dispatcher.revisions.revision(document),
             params,
-        )
-    if method == "query_document":
-        return query_document(
-            dispatcher.app,
-            dispatcher.revisions.revision(document),
-            doc_name=params.get("doc_name"),
-            object_names=params.get("object_names"),
-            type_ids=params.get("type_ids"),
-            type_id_contains=params.get("type_id_contains"),
-            name_contains=params.get("name_contains"),
-            name_patterns=params.get("name_patterns"),
-            fields=params.get("fields"),
-            property_names=params.get("property_names"),
-            shape_fields=params.get("shape_fields"),
-            compact=params.get("compact", True),
-            offset=params.get("offset", 0),
-            limit=params.get("limit", 50),
         )
     if method == "query_sub_elements":
         return query_sub_elements(
