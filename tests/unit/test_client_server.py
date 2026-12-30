@@ -665,6 +665,11 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     }
     assert tools["open_document"].input_schema["required"] == ["file_path"]
     assert tools["activate_document"].input_schema["required"] == ["doc_name"]
+    assert tools["activate_document"].input_schema["properties"]["load_partial"] == {
+        "default": True,
+        "title": "Load Partial",
+        "type": "boolean",
+    }
     assert tools["create_document"].input_schema.get("required", []) == []
     assert tools["create_document"].input_schema["properties"][
         "use_file_dialog"
@@ -1152,7 +1157,7 @@ def test_mcp_document_tools_forward_controlled_paths(
             },
         ),
         ("open_document", {"file_path": "/tmp/bracket-copy.FCStd"}),
-        ("activate_document", {"doc_name": "BracketCopy"}),
+        ("activate_document", {"doc_name": "BracketCopy", "load_partial": True}),
     ]
 
 
@@ -2604,4 +2609,27 @@ def test_query_document_batch_schema_and_inline_results_trimming(
     assert parsed["truncated_for_inline"] is True
     assert 0 < parsed["inline_returned_count"] < 10
     assert "result_id" in parsed
+
+
+def test_bridge_hello_response_partial_documents_default_and_explicit() -> None:
+    from walter_mcp.schemas import BridgeHelloResponse
+
+    base = {
+        "protocol_version": "2",
+        "bridge_version": "0.4.0",
+        "freecad_version": ["26", "3"],
+        "process_id": 1234,
+        "supported_methods": [],
+        "active_documents": ["Asm", "ControlCap1"],
+        "active_document": "Asm",
+        "state_revision": 0,
+    }
+    defaulted = BridgeHelloResponse.model_validate(base)
+    assert defaulted.partial_documents == []
+
+    with_partial = BridgeHelloResponse.model_validate(
+        {**base, "partial_documents": ["ControlCap1"]}
+    )
+    assert with_partial.partial_documents == ["ControlCap1"]
+
 

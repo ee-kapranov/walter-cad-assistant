@@ -37,11 +37,17 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
    an explicit `file_path` and call `create_document` with that path.
 2. When the requested `.FCStd` is not active, call `open_document`. A relative
    filename is resolved next to the active document; `open_document` also
-   activates the opened file. Never ask the engineer to use File → Open merely
-   because W.A.L.T.E.R. is expected to manage the document lifecycle.
+   activates the opened file and promotes an already-open FreeCAD `PartialDoc`
+   in place (preserving assembly links) while never reloading fully loaded
+   documents. Never ask the engineer to use File → Open merely because
+   W.A.L.T.E.R. is expected to manage the document lifecycle.
 3. When the requested document is already listed by `bridge_hello`, call
-   `activate_document` with its internal `Name`; do not close or reload the
-   current document. Confirm the active document with a fresh `bridge_hello`.
+   `activate_document` with its internal `Name`. If `bridge_hello` lists it in
+   `partial_documents` or `inspect_document` reports `is_partial: true`,
+   `activate_document` (with default `load_partial=true`) or `open_document`
+   promotes the `PartialDoc` in place before editing; fully loaded documents are
+   never closed or reloaded. Confirm the active document with a fresh
+   `bridge_hello`.
 4. Use `Name` for every mutation and preserve the latest `state_revision` as `expected_revision`.
 5. Treat `BUSY_IN_EDIT_MODE` as a stop condition. Ask the engineer to finish or close the task panel; never force-close it.
 6. Treat `REVISION_MISMATCH` as a required re-inspection, not permission to retry the stale operation.

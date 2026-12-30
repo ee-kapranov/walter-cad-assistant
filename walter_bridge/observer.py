@@ -40,6 +40,15 @@ class RevisionObserver:
     def revision(self, document: Any) -> int:
         return self._revisions[document.Name]
 
+    def note_document_reloaded(self, document: Any) -> int:
+        """Advance revision and drop stale snapshots after promoting a PartialDoc."""
+        doc_name = document.Name
+        new_rev = self._revisions[doc_name] + 1
+        self._revisions[doc_name] = new_rev
+        self._snapshots.pop(doc_name, None)
+        self._dirty_by_revision.pop(doc_name, None)
+        return new_rev
+
     def check(self, document: Any, expected_revision: Any) -> None:
         if isinstance(expected_revision, bool) or not isinstance(expected_revision, int):
             raise WalterRpcError(

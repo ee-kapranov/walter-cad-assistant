@@ -485,6 +485,21 @@ def _varset_signature(obj: Any) -> str:
 def tree_hygiene_warnings(document: Any) -> list[dict[str, Any]]:
     """Return deterministic warnings for duplicate and orphaned model-tree nodes."""
     warnings: list[dict[str, Any]] = []
+    if bool(getattr(document, "Partial", False)):
+        warnings.append(
+            {
+                "code": "PARTIAL_DOCUMENT",
+                "object_name": sanitize_model_string(document.Name),
+                "label": sanitize_model_string(getattr(document, "Label", document.Name)),
+                "message": (
+                    "Document is partially loaded (FreeCAD PartialDoc); unreferenced "
+                    "objects may be omitted and recomputes are blocked. Call "
+                    "open_document or activate_document to load it fully."
+                ),
+                "recommended_rpc": "open_document",
+                "file_path": sanitize_model_string(getattr(document, "FileName", "") or ""),
+            }
+        )
     bodies = [
         obj for obj in document.Objects if obj.TypeId == "PartDesign::Body"
     ]

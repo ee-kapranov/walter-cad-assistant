@@ -91,7 +91,19 @@ class FakeDocument:
     commit_count: int = 0
     abort_count: int = 0
     force_recompute_error: bool = False
+    Partial: bool = False
+    restore_count: int = 0
+    restored_objects: list[str] = field(default_factory=list)
     observer: Any = None
+
+    def restore(self) -> None:
+        self.restore_count += 1
+        self.Partial = False
+        for name in self.restored_objects:
+            if name not in self.objects:
+                obj = FakeBox(self, name)
+                self.objects[name] = obj
+                self.Objects.append(obj)
 
     def isSaved(self) -> bool:
         return False
@@ -163,6 +175,7 @@ class FakeApp:
         self.Console = FakeConsole()
         self._documents = {document.Name: document} if document is not None else {}
         self._observer: Any = None
+        self.open_calls: list[str] = []
 
     def listDocuments(self) -> dict[str, FakeDocument]:
         return dict(self._documents)
@@ -174,7 +187,17 @@ class FakeApp:
         self.ActiveDocument = self._documents[name]
 
     def openDocument(self, file_path: str) -> FakeDocument:
-        path = Path(file_path)
+        self.open_calls.append(file_path)
+        path = Path(file_path).expanduser().resolve()
+        for existing in self._documents.values():
+            if (
+                existing.FileName
+                and Path(existing.FileName).expanduser().resolve() == path
+                and existing.Partial
+            ):
+                existing.restore()
+                self.ActiveDocument = existing
+                return existing
         name = path.stem
         if name in self._documents:
             name = f"{name}1"
@@ -382,6 +405,8 @@ def test_open_document_activates_fcstd_without_transaction(tmp_path: Path) -> No
         "doc_name": "opened",
         "file_path": str(file_path),
         "already_open": False,
+        "promoted_from_partial": False,
+        "is_partial": False,
         "active_document": "opened",
         "state_revision": 0,
         "console": [],
@@ -678,6 +703,8 @@ def test_activate_document_switches_without_reopening_or_reloading() -> None:
         "doc_name": "Improved",
         "file_path": "/tmp/improved.FCStd",
         "active_document": "Improved",
+        "is_partial": False,
+        "promoted_from_partial": False,
         "state_revision": 0,
         "console": [],
     }
@@ -1632,4 +1659,129 @@ def test_execute_write_attaches_shape_summary_when_available() -> None:
         "face_count": 6,
         "is_valid": True,
     }
+
+
+def test_open_document_promotes_already_open_partial_document(tmp_path: Path) -> None:
+    bridge, document, gui = dispatcher()
+    file_path = tmp_path / "ControlCap.FCStd"
+    file_path.write_bytes(b"FCStd test")
+    document.Name = "ControlCap1"
+    document.Label = "ControlCap"
+    document.FileName = str(file_path)
+    document.Partial = True
+    document.restored_objects = ["PcbMountParams"]
+    bridge.app._documents = {"ControlCap1": document}
+    bridge.revisions.record_snapshot("ControlCap1", 0, {"Box": {"summary": {}, "fingerprint": "p"}})
+
+    result = bridge.execute("open_document", {"file_path": str(file_path)})
+
+    assert result["doc_name"] == "ControlCap1"
+    assert result["already_open"] is True
+    assert result["promoted_from_partial"] is True
+    assert result["is_partial"] is False
+    assert result["active_document"] == "ControlCap1"
+    assert result["state_revision"] == 1
+    assert document.Partial is False
+    assert document.getObject("PcbMountParams") is not None
+    assert bridge.revisions.get_snapshot("ControlCap1", 0) is None
+    assert bridge.app.open_calls == [str(file_path.resolve())]
+    assert gui.update_count == 1
+
+
+def test_open_document_still_does_not_reload_full_document(tmp_path: Path) -> None:
+    bridge, document, gui = dispatcher()
+    file_path = tmp_path / "already-open-full.FCStd"
+    file_path.write_bytes(b"FCStd test")
+    document.FileName = str(file_path)
+    document.Partial = False
+
+    result = bridge.execute("open_document", {"file_path": str(file_path)})
+
+    assert result["already_open"] is True
+    assert result["promoted_from_partial"] is False
+    assert result["is_partial"] is False
+    assert bridge.app.open_calls == []
+    assert document.restore_count == 0
+    assert gui.update_count == 1
+
+
+def test_activate_document_promotes_partial_document_and_respects_load_partial_false(
+    tmp_path: Path,
+) -> None:
+    bridge, _original, gui = dispatcher()
+    part_path = tmp_path / "ControlCap.FCStd"
+    part_path.write_bytes(b"FCStd test")
+    partial_doc = FakeDocument(
+        Name="ControlCap1",
+        Label="ControlCap",
+        FileName=str(part_path),
+        Partial=True,
+        restored_objects=["PcbMountParams"],
+    )
+    bridge.app._documents[partial_doc.Name] = partial_doc
+
+    kept_partial = bridge.execute(
+        "activate_document",
+        {"doc_name": "ControlCap1", "load_partial": False},
+    )
+    assert kept_partial["doc_name"] == "ControlCap1"
+    assert kept_partial["is_partial"] is True
+    assert kept_partial["promoted_from_partial"] is False
+    assert partial_doc.Partial is True
+    assert bridge.app.open_calls == []
+
+    promoted = bridge.execute("activate_document", {"doc_name": "ControlCap1"})
+    assert promoted["doc_name"] == "ControlCap1"
+    assert promoted["is_partial"] is False
+    assert promoted["promoted_from_partial"] is True
+    assert promoted["state_revision"] == 1
+    assert partial_doc.Partial is False
+    assert partial_doc.getObject("PcbMountParams") is not None
+    assert bridge.app.open_calls == [str(part_path.resolve())]
+    assert gui.update_count == 2
+
+    with pytest.raises(WalterRpcError, match="load_partial") as exc_info:
+        bridge.execute(
+            "activate_document",
+            {"doc_name": "ControlCap1", "load_partial": "yes"},
+        )
+    assert exc_info.value.error_code == "INVALID_REQUEST"
+
+
+def test_write_rejects_partial_document_before_transaction(tmp_path: Path) -> None:
+    bridge, document, _gui = dispatcher()
+    part_path = tmp_path / "ControlCap.FCStd"
+    part_path.write_bytes(b"FCStd test")
+    document.FileName = str(part_path)
+    document.Partial = True
+
+    with pytest.raises(WalterRpcError, match="partially loaded") as exc_info:
+        bridge.execute("create_box", {"expected_revision": 0})
+
+    assert exc_info.value.error_code == "PARTIAL_DOCUMENT"
+    assert exc_info.value.data["doc_name"] == document.Name
+    assert exc_info.value.data["file_path"] == str(part_path)
+    assert exc_info.value.data["recommended_rpc"] == "open_document"
+    assert document.open_count == 0
+
+
+def test_hello_inspect_and_query_expose_partial_document_state(tmp_path: Path) -> None:
+    bridge, document, _gui = dispatcher()
+    part_path = tmp_path / "ControlCap.FCStd"
+    part_path.write_bytes(b"FCStd test")
+    document.Name = "ControlCap1"
+    document.FileName = str(part_path)
+    document.Partial = True
+    bridge.app._documents = {"ControlCap1": document}
+
+    hello = bridge.execute("walter.hello", {})
+    assert hello["partial_documents"] == ["ControlCap1"]
+
+    inspected = bridge.execute("inspect_document", {"doc_name": "ControlCap1"})
+    assert inspected["is_partial"] is True
+    assert any(w["code"] == "PARTIAL_DOCUMENT" for w in inspected["tree_hygiene_warnings"])
+
+    queried = bridge.execute("query_document", {"doc_name": "ControlCap1"})
+    assert queried["document"]["is_partial"] is True
+
 

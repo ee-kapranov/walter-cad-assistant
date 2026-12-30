@@ -537,6 +537,21 @@ class BridgeDispatcher:
                 "FreeCAD has an active Task Panel or Sketch edit mode",
                 data={"state_revision": self.revisions.revision(document)},
             )
+        if bool(getattr(document, "Partial", False)):
+            raise WalterRpcError(
+                "PARTIAL_DOCUMENT",
+                (
+                    f"Document {document.Name!r} is partially loaded (PartialDoc) "
+                    "and cannot be edited or recomputed; call open_document or "
+                    "activate_document to load it fully first"
+                ),
+                data={
+                    "doc_name": document.Name,
+                    "file_path": str(getattr(document, "FileName", "") or ""),
+                    "state_revision": self.revisions.revision(document),
+                    "recommended_rpc": "open_document",
+                },
+            )
         self.revisions.check(document, params.get("expected_revision"))
         action = WRITE_ACTION_LABELS[method]
         rollback = capture_rollback_state(self.gui, method, params, document)

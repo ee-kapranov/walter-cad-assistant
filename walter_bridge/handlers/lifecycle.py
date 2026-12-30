@@ -56,9 +56,19 @@ def execute_lifecycle(
                 dispatcher.revisions.revision,
             )
         elif method == "open_document":
-            result = open_document(dispatcher.app, params, dispatcher.revisions.revision)
+            result = open_document(
+                dispatcher.app,
+                params,
+                dispatcher.revisions.revision,
+                revisions=dispatcher.revisions,
+            )
         else:
-            result = activate_document(dispatcher.app, params, dispatcher.revisions.revision)
+            result = activate_document(
+                dispatcher.app,
+                params,
+                dispatcher.revisions.revision,
+                revisions=dispatcher.revisions,
+            )
         result["console"] = console.entries
     if dispatcher.gui is not None:
         dispatcher.gui.updateGui()

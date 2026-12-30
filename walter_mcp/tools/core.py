@@ -65,7 +65,7 @@ def save_document_as(
 def open_document(
     file_path: Annotated[str, Field(min_length=1)],
 ) -> dict[str, Any]:
-    """Open and activate an FCStd; relative paths use the active file directory."""
+    """Open and activate an FCStd (relative to active doc); promotes PartialDocs in place."""
     return _srv.client.call("open_document", _params(file_path=file_path))
 
 
@@ -73,9 +73,13 @@ def open_document(
 @server.tool()
 def activate_document(
     doc_name: Annotated[str, Field(min_length=1)],
+    load_partial: bool = True,
 ) -> dict[str, Any]:
-    """Switch to an already open FreeCAD document without closing or reloading it."""
-    return _srv.client.call("activate_document", _params(doc_name=doc_name))
+    """Activate an open document; promotes PartialDocs when load_partial is true."""
+    return _srv.client.call(
+        "activate_document",
+        _params(doc_name=doc_name, load_partial=load_partial),
+    )
 
 
 
