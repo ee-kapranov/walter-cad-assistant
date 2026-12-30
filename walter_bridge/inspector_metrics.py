@@ -35,6 +35,138 @@ def sanitize_model_string(value: Any, *, limit: int = MAX_METADATA_LENGTH) -> st
     )[:limit]
 
 
+def qualified_object_name(obj: Any, owner_document: Any = None) -> str:
+    """Return 'DocName#ObjectName' for cross-document objects, else 'ObjectName'."""
+    name = sanitize_model_string(getattr(obj, "Name", obj))
+    if owner_document is None:
+        return name
+    owner_name = getattr(owner_document, "Name", None)
+    obj_document = getattr(obj, "Document", None)
+    obj_doc_name = getattr(obj_document, "Name", None)
+    if (
+        isinstance(owner_name, str)
+        and owner_name
+        and isinstance(obj_doc_name, str)
+        and obj_doc_name
+        and obj_doc_name != owner_name
+    ):
+        return sanitize_model_string(f"{obj_doc_name}#{getattr(obj, 'Name', obj)}")
+    return name
+
+
+def resolve_object_reference(
+    document: Any,
+    object_name: Any,
+    *,
+    app: Any = None,
+    source_doc_name: Any = None,
+    expected_types: set[str] | None = None,
+) -> tuple[Any, Any]:
+    """Resolve an object in document or another open document via source_doc_name or 'Doc#Obj'."""
+    if not isinstance(object_name, str) or not object_name.strip():
+        raise WalterRpcError("INVALID_REQUEST", "object_name must be a non-empty string")
+    raw_name = object_name.strip()
+    parsed_source_doc: str | None = None
+    if source_doc_name is not None:
+        if not isinstance(source_doc_name, str) or not source_doc_name.strip():
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "source_doc_name must be a non-empty string",
+            )
+        parsed_source_doc = source_doc_name.strip()
+    if "#" in raw_name:
+        parts = raw_name.split("#")
+        if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Invalid cross-document object reference {raw_name!r}; "
+                "expected 'DocName#ObjectName'",
+            )
+        parsed_doc, parsed_obj = parts[0].strip(), parts[1].strip()
+        if parsed_source_doc is not None and parsed_doc != parsed_source_doc:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Conflicting source document names {parsed_source_doc!r} and {parsed_doc!r}",
+                data={
+                    "source_doc_name": parsed_source_doc,
+                    "reference_doc_name": parsed_doc,
+                    "object_name": raw_name,
+                },
+            )
+        effective_doc_name, effective_obj_name = parsed_doc, parsed_obj
+    else:
+        effective_doc_name, effective_obj_name = parsed_source_doc, raw_name
+
+    if effective_doc_name is None or effective_doc_name == getattr(document, "Name", None):
+        target_document = document
+    else:
+        if app is None:
+            try:
+                import FreeCAD as app  # type: ignore[no-redef]
+            except ImportError as exc:
+                raise WalterRpcError(
+                    "NO_ACTIVE_DOCUMENT",
+                    f"Document {effective_doc_name!r} is not open",
+                    data={"doc_name": effective_doc_name},
+                ) from exc
+        target_document = resolve_document(app, effective_doc_name)
+
+    obj = target_document.getObject(effective_obj_name)
+    if obj is None:
+        if target_document is not document:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Object {effective_obj_name!r} was not found in document "
+                f"{target_document.Name!r}",
+                data={
+                    "doc_name": target_document.Name,
+                    "object_name": effective_obj_name,
+                },
+            )
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Object {effective_obj_name!r} was not found",
+        )
+    if expected_types is not None and obj.TypeId not in expected_types:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Object {effective_obj_name!r} has type {obj.TypeId!r}",
+            data={
+                "object_name": effective_obj_name,
+                "expected_types": sorted(expected_types),
+                "actual_type": obj.TypeId,
+            },
+        )
+    return target_document, obj
+
+
+def validate_cross_document_link(owner_document: Any, source_document: Any) -> None:
+    """Validate that both documents are saved to disk before creating an App::PropertyXLink."""
+    if source_document is owner_document:
+        return
+    if hasattr(owner_document, "FileName") and not str(
+        getattr(owner_document, "FileName", "") or ""
+    ).strip():
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Target document {owner_document.Name!r} must be saved to disk "
+            "before creating cross-document links",
+            data={"doc_name": owner_document.Name, "unsaved_document": "target"},
+        )
+    if hasattr(source_document, "FileName") and not str(
+        getattr(source_document, "FileName", "") or ""
+    ).strip():
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Source document {source_document.Name!r} must be saved to disk "
+            "before creating cross-document links",
+            data={
+                "source_doc_name": source_document.Name,
+                "unsaved_document": "source",
+            },
+        )
+
+
 def resolve_document(app: Any, doc_name: Any = None) -> Any:
     """Resolve an explicit document or the active one."""
     if doc_name is not None and (not isinstance(doc_name, str) or not doc_name):
@@ -192,16 +324,21 @@ def object_summary(obj: Any, *, include_visibility: bool = True) -> dict[str, An
     status = obj.getStatusString() if hasattr(obj, "getStatusString") else []
     if isinstance(status, str):
         status = [status] if status else []
+    owner_document = getattr(obj, "Document", None)
     return {
         "Name": sanitize_model_string(obj.Name),
         "Label": sanitize_model_string(obj.Label),
         "TypeId": sanitize_model_string(obj.TypeId),
         "State": [sanitize_model_string(state) for state in obj.State],
         "Parents": list(
-            dict.fromkeys(sanitize_model_string(parent.Name) for parent in obj.InList)
+            dict.fromkeys(
+                qualified_object_name(parent, owner_document) for parent in obj.InList
+            )
         ),
         "Children": list(
-            dict.fromkeys(sanitize_model_string(child.Name) for child in obj.OutList)
+            dict.fromkeys(
+                qualified_object_name(child, owner_document) for child in obj.OutList
+            )
         ),
         "Visibility": visibility,
         "Status": [sanitize_model_string(item) for item in status],
@@ -210,15 +347,20 @@ def object_summary(obj: Any, *, include_visibility: bool = True) -> dict[str, An
 
 def relationship_names(obj: Any, attribute: str, depth: int) -> list[str]:
     """Return relationship names in deterministic breadth-first order."""
+    owner_document = getattr(obj, "Document", None)
     names: list[str] = []
-    seen = {obj.Name}
+    seen = {(getattr(owner_document, "Name", None), obj.Name)}
     pending = [(related, 1) for related in getattr(obj, attribute, [])]
     while pending:
         related, level = pending.pop(0)
-        if related.Name in seen:
+        related_key = (
+            getattr(getattr(related, "Document", None), "Name", None),
+            related.Name,
+        )
+        if related_key in seen:
             continue
-        seen.add(related.Name)
-        names.append(sanitize_model_string(related.Name))
+        seen.add(related_key)
+        names.append(qualified_object_name(related, owner_document))
         if level < depth:
             pending.extend(
                 (child, level + 1)
@@ -495,6 +637,29 @@ def _object_fingerprint(obj: Any) -> tuple[Any, ...]:
         summary["Visibility"],
         tuple(summary["Status"]),
     ]
+    if hasattr(obj, "LinkedObject"):
+        with contextlib.suppress(AttributeError, RuntimeError):
+            owner_doc = getattr(obj, "Document", None)
+            linked = getattr(obj, "LinkedObject", None)
+            if linked is None:
+                linked_repr: Any = None
+            elif (
+                isinstance(linked, tuple)
+                and len(linked) == 2
+                and hasattr(linked[0], "Name")
+            ):
+                sub = linked[1]
+                sub_repr: Any = (
+                    tuple(str(item) for item in sub)
+                    if isinstance(sub, (list, tuple))
+                    else str(sub)
+                )
+                linked_repr = (qualified_object_name(linked[0], owner_doc), sub_repr)
+            elif hasattr(linked, "Name"):
+                linked_repr = qualified_object_name(linked, owner_doc)
+            else:
+                linked_repr = sanitize_model_string(linked)
+            parts.append(("linked_object", linked_repr))
     type_id = getattr(obj, "TypeId", "")
     if type_id == "App::VarSet":
         var_entries = []

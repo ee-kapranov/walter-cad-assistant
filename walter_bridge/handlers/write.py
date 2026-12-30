@@ -174,7 +174,7 @@ def mutate_document(
     if method in _MODELING_WRITE_METHODS:
         if method == "attach_reference_image":
             return attach_reference_image(document, dispatcher.app, params)
-        return execute_modeling(method, params, document)
+        return execute_modeling(method, params, document, app=dispatcher.app)
     if method == "create_cam_job":
         return create_cam_job(document, params)
     if method == "add_cam_toolbit":
@@ -182,7 +182,7 @@ def mutate_document(
     if method == "add_cam_operation":
         return add_cam_operation(document, params)
     if method in WORKBENCH_WRITE_METHODS:
-        return execute_workbench(method, params, document)
+        return execute_workbench(method, params, document, app=dispatcher.app)
     if method == "execute_freecad_python":
         return execute_python(
             document=document,

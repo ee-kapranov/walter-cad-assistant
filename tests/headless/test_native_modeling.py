@@ -1577,3 +1577,214 @@ def test_native_sheetmetal_base_bend_unfold_and_verified_export(
     assert {obj.Name for obj in document.Objects} == names_before
     assert document.SheetBody.Tip is tip_before
     assert bridge.revisions.revision(document) == revision_before
+
+
+def test_set_object_property_repoints_cross_document_link_and_tracks_delta(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    left_doc_name = "WalterCrossDocLeft"
+    right_doc_name = "WalterCrossDocRight"
+    unsaved_doc_name = "WalterCrossDocUnsaved"
+    for name in (left_doc_name, right_doc_name, unsaved_doc_name):
+        if name in App.listDocuments():
+            App.closeDocument(name)
+    left_doc = App.newDocument(left_doc_name)
+    right_doc = App.newDocument(right_doc_name)
+    unsaved_doc = App.newDocument(unsaved_doc_name)
+    try:
+        left_body = left_doc.addObject("PartDesign::Body", "Body")
+        left_box = left_body.newObject("PartDesign::AdditiveBox", "Box")
+        left_box.Length = 10.0
+        left_box.Width = 10.0
+        left_box.Height = 10.0
+        left_doc.recompute()
+
+        right_body = right_doc.addObject("PartDesign::Body", "Body")
+        right_box = right_body.newObject("PartDesign::AdditiveBox", "Box")
+        right_box.Length = 10.0
+        right_box.Width = 10.0
+        right_box.Height = 10.0
+        right_doc.recompute()
+
+        unsaved_body = unsaved_doc.addObject("PartDesign::Body", "Body")
+        unsaved_body.newObject("PartDesign::AdditiveBox", "Box")
+        unsaved_doc.recompute()
+
+        local_body = document.addObject("PartDesign::Body", "LocalBody")
+        local_box = local_body.newObject("PartDesign::AdditiveBox", "LocalBox")
+        local_box.Length = 10.0
+        local_box.Width = 10.0
+        local_box.Height = 10.0
+        link = document.addObject("App::Link", "StopperLink")
+        link.LinkedObject = local_body
+        document.recompute()
+
+        pad_body = document.addObject("PartDesign::Body", "PadBody")
+        pad_body.newObject("PartDesign::Pad", "Pad")
+        document.recompute()
+
+        with tempfile.TemporaryDirectory(prefix="walter-cross-doc-link-") as directory:
+            # Unsaved target document must fail cleanly before mutating
+            rev_unsaved_target = bridge.revisions.revision(document)
+            left_doc.saveAs(f"{directory}/left.FCStd")
+            right_doc.saveAs(f"{directory}/right.FCStd")
+            with pytest.raises(WalterRpcError) as unsaved_target_err:
+                bridge.execute(
+                    "set_object_property",
+                    {
+                        "expected_revision": rev_unsaved_target,
+                        "doc_name": document.Name,
+                        "object_name": "StopperLink",
+                        "property_name": "LinkedObject",
+                        "mode": "reference",
+                        "references": [{"object_name": f"{left_doc_name}#Body"}],
+                    },
+                )
+            assert unsaved_target_err.value.error_code == "INVALID_REQUEST"
+            assert "must be saved" in unsaved_target_err.value.message
+            assert link.LinkedObject is local_body
+            assert bridge.revisions.revision(document) == rev_unsaved_target
+
+            # Save target document now
+            document.saveAs(f"{directory}/assembly.FCStd")
+            rev_before_unsaved_src = bridge.revisions.revision(document)
+
+            # Unsaved source document must fail cleanly
+            with pytest.raises(WalterRpcError) as unsaved_src_err:
+                bridge.execute(
+                    "set_object_property",
+                    {
+                        "expected_revision": rev_before_unsaved_src,
+                        "doc_name": document.Name,
+                        "object_name": "StopperLink",
+                        "property_name": "LinkedObject",
+                        "mode": "reference",
+                        "references": [
+                            {
+                                "object_name": "Body",
+                                "source_doc_name": unsaved_doc_name,
+                            }
+                        ],
+                    },
+                )
+            assert unsaved_src_err.value.error_code == "INVALID_REQUEST"
+            assert "must be saved" in unsaved_src_err.value.message
+            assert link.LinkedObject is local_body
+            assert bridge.revisions.revision(document) == rev_before_unsaved_src
+
+            # Non-XLink property must reject cross-document reference cleanly
+            with pytest.raises(WalterRpcError) as non_xlink_err:
+                bridge.execute(
+                    "set_object_property",
+                    {
+                        "expected_revision": rev_before_unsaved_src,
+                        "doc_name": document.Name,
+                        "object_name": "Pad",
+                        "property_name": "Profile",
+                        "mode": "reference",
+                        "references": [{"object_name": f"{left_doc_name}#Body"}],
+                    },
+                )
+            assert non_xlink_err.value.error_code == "INVALID_REQUEST"
+            assert "does not support cross-document" in non_xlink_err.value.message
+            assert bridge.revisions.revision(document) == rev_before_unsaved_src
+
+            # Record baseline inspect snapshot before repointing to identical external geometry
+            baseline = bridge.execute(
+                "inspect_document",
+                {"doc_name": document.Name},
+            )
+            baseline_rev = baseline["state_revision"]
+
+            # 1) Repoint local -> external via DocName#ObjectName syntax
+            repointed = bridge.execute(
+                "set_object_property",
+                {
+                    "expected_revision": baseline_rev,
+                    "doc_name": document.Name,
+                    "object_name": "StopperLink",
+                    "property_name": "LinkedObject",
+                    "mode": "reference",
+                    "references": [{"object_name": f"{left_doc_name}#Body"}],
+                },
+            )
+            assert repointed["before"] == "LocalBody"
+            assert repointed["after"] == f"{left_doc_name}#Body"
+            assert link.LinkedObject is left_body
+            assert link.LinkedObject.Document.Name == left_doc_name
+            assert float(link.Shape.Volume) == pytest.approx(1000.0)
+
+            # query_document qualifies cross-doc LinkedObject and Children
+            queried = bridge.execute(
+                "query_document",
+                {
+                    "doc_name": document.Name,
+                    "object_names": ["StopperLink"],
+                    "fields": ["identity", "properties"],
+                    "property_names": ["LinkedObject"],
+                    "compact": False,
+                },
+            )
+            obj_payload = queried["objects"][0]
+            assert obj_payload["properties"]["LinkedObject"] == f"{left_doc_name}#Body"
+            assert f"{left_doc_name}#Body" in obj_payload["Children"]
+
+            # Delta inspect detects repointing despite identical geometry
+            delta = bridge.execute(
+                "inspect_document",
+                {"doc_name": document.Name, "since_revision": baseline_rev},
+            )
+            assert delta["delta"] is True
+            assert "StopperLink" in {item["Name"] for item in delta["modified"]}
+
+            # audit_geometry succeeds on external link
+            audit = bridge.execute(
+                "audit_geometry",
+                {"doc_name": document.Name, "object_names": ["StopperLink"]},
+            )
+            assert audit["valid_geometry"] is True
+
+            # 2) Repoint to another external doc via explicit source_doc_name
+            repointed_right = bridge.execute(
+                "set_object_property",
+                {
+                    "expected_revision": repointed["state_revision"],
+                    "doc_name": document.Name,
+                    "object_name": "StopperLink",
+                    "property_name": "LinkedObject",
+                    "mode": "reference",
+                    "references": [
+                        {
+                            "object_name": "Body",
+                            "source_doc_name": right_doc_name,
+                        }
+                    ],
+                },
+            )
+            assert repointed_right["before"] == f"{left_doc_name}#Body"
+            assert repointed_right["after"] == f"{right_doc_name}#Body"
+            assert link.LinkedObject is right_body
+
+            # Native undo restores left external target cleanly
+            document.undo()
+            document.recompute()
+            assert link.LinkedObject is left_body
+
+            # Remove now-unused local body via cleanup_model_tree
+            rev_after_undo = bridge.revisions.revision(document)
+            cleaned = bridge.execute(
+                "cleanup_model_tree",
+                {
+                    "expected_revision": rev_after_undo,
+                    "doc_name": document.Name,
+                    "delete_object_names": ["LocalBody"],
+                },
+            )
+            assert [item["Name"] for item in cleaned["deleted_objects"]] == ["LocalBody"]
+            assert document.getObject("LocalBody") is None
+            assert link.LinkedObject is left_body
+    finally:
+        for name in (left_doc_name, right_doc_name, unsaved_doc_name):
+            if name in App.listDocuments():
+                App.closeDocument(name)

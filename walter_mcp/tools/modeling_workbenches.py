@@ -43,9 +43,10 @@ def add_assembly_component(
     assembly_name: str = "Assembly",
     object_name: str = "ComponentLink",
     label: str | None = None,
+    source_doc_name: str | None = None,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
-    """Link one existing native component into a FreeCAD Assembly."""
+    """Link a component into an Assembly (same-doc or via source_doc_name / DocName#ObjectName)."""
     return _srv.client.call(
         "add_assembly_component",
         _params(
@@ -54,6 +55,7 @@ def add_assembly_component(
             component_name=component_name,
             object_name=object_name,
             label=label,
+            source_doc_name=source_doc_name,
             doc_name=doc_name,
         ),
     )

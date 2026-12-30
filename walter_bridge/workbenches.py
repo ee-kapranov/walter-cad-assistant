@@ -11,7 +11,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from walter_bridge.inspector import object_summary
+from walter_bridge.inspector import (
+    object_summary,
+    resolve_object_reference,
+    sanitize_model_string,
+    validate_cross_document_link,
+)
 from walter_bridge.modeling import _hide_consumed_sketch
 from walter_bridge.protocol import WalterRpcError
 
@@ -399,7 +404,12 @@ def _connector(document: Any, value: Any, index: int) -> Any:
     return obj, [sub_element, vertex]
 
 
-def add_assembly_component(document: Any, params: dict[str, Any]) -> dict[str, Any]:
+def add_assembly_component(
+    document: Any,
+    params: dict[str, Any],
+    *,
+    app: Any = None,
+) -> dict[str, Any]:
     _require_assembly()
     assembly = _object(document, _name(params, "assembly_name", "Assembly"))
     if not assembly.isDerivedFrom("Assembly::AssemblyObject"):
@@ -408,17 +418,39 @@ def add_assembly_component(document: Any, params: dict[str, Any]) -> dict[str, A
             f"Object {assembly.Name!r} is not an Assembly",
             data={"object_type": assembly.TypeId},
         )
-    component = _object(document, _name(params, "component_name"))
+    source_document, component = resolve_object_reference(
+        document,
+        _name(params, "component_name"),
+        app=app,
+        source_doc_name=params.get("source_doc_name"),
+    )
+    if source_document is not document:
+        validate_cross_document_link(document, source_document)
     object_name = _name(params, "object_name", f"{component.Name}Link")
     if document.getObject(object_name) is not None:
         raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} already exists")
     link = assembly.newObject("App::Link", object_name)
     link.Label = _name(params, "label", component.Label)
-    link.LinkedObject = component
+    try:
+        link.LinkedObject = component
+    except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Could not link component {component.Name!r} from document "
+            f"{source_document.Name!r}: {sanitize_model_string(exc)}",
+            data={
+                "assembly_name": assembly.Name,
+                "component_name": component.Name,
+                "source_doc_name": source_document.Name,
+                "reason": sanitize_model_string(exc),
+            },
+        ) from exc
     return {
         "assembly": object_summary(assembly, include_visibility=False),
         "component": object_summary(component, include_visibility=False),
         "link": object_summary(link, include_visibility=False),
+        "source_doc_name": sanitize_model_string(source_document.Name),
+        "external_link": source_document is not document,
     }
 
 
@@ -949,7 +981,15 @@ WORKBENCH_WRITE_METHODS: dict[str, Any] = {
 WorkbenchStatus = Literal["available", "unavailable", "unverified"]
 
 
-def execute_workbench(method: str, params: dict[str, Any], document: Any) -> dict[str, Any]:
+def execute_workbench(
+    method: str,
+    params: dict[str, Any],
+    document: Any,
+    *,
+    app: Any = None,
+) -> dict[str, Any]:
+    if method == "add_assembly_component":
+        return add_assembly_component(document, params, app=app)
     try:
         handler = WORKBENCH_WRITE_METHODS[method]
     except KeyError as exc:

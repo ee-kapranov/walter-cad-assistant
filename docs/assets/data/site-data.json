@@ -10,9 +10,9 @@
   "counts": {
     "mcp_tools": 76,
     "reusable_tools": 10,
-    "adrs": 77,
-    "unit_tests": 535,
-    "headless_tests": 64,
+    "adrs": 78,
+    "unit_tests": 538,
+    "headless_tests": 66,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
@@ -792,7 +792,7 @@
     {
       "name": "set_object_property",
       "category": "Modeling",
-      "description": "Set one existing FreeCAD property by value, expression, or object reference.",
+      "description": "Set an existing property by value, expression, or reference (XLink cross-doc supported).",
       "required_params": [
         "object_name",
         "property_name",
@@ -1024,7 +1024,7 @@
     {
       "name": "add_assembly_component",
       "category": "Assembly & SheetMetal",
-      "description": "Link one existing native component into a FreeCAD Assembly.",
+      "description": "Link a component into an Assembly (same-doc or via source_doc_name / DocName#ObjectName).",
       "required_params": [
         "component_name",
         "expected_revision"
@@ -1033,6 +1033,7 @@
         "assembly_name",
         "object_name",
         "label",
+        "source_doc_name",
         "doc_name"
       ]
     },
@@ -2448,15 +2449,28 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0078",
+      "href": "adr/0078-cross-document-links-and-references.md",
+      "title": "Cross-Document Links and References",
+      "status": "Accepted",
+      "date": "2026-12-30",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 535,
-    "unit_test_functions": 397,
+    "unit_tests": 538,
+    "unit_test_functions": 400,
     "unit_test_files": 38,
-    "headless_tests": 64,
+    "headless_tests": 66,
     "headless_test_files": 14,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",

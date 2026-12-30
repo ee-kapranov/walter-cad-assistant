@@ -257,3 +257,218 @@ def test_assembly_joint_can_skip_solver(monkeypatch: pytest.MonkeyPatch) -> None
     )
     assert result["solver_invoked"] is False
     assert result["solver"]["requested"] is False
+
+
+def test_resolve_object_reference_and_cross_doc_helpers() -> None:
+    from walter_bridge.inspector_metrics import (
+        _object_fingerprint,
+        qualified_object_name,
+        relationship_names,
+        resolve_object_reference,
+        validate_cross_document_link,
+    )
+
+    asm_doc = SimpleNamespace(Name="AssemblyDoc", FileName="/tmp/asm.FCStd")
+    src_doc = SimpleNamespace(Name="PartDoc", FileName="/tmp/part.FCStd")
+    unsaved_doc = SimpleNamespace(Name="UnsavedDoc", FileName="")
+
+    local_body = SimpleNamespace(
+        Name="Body",
+        Label="Local Body",
+        TypeId="PartDesign::Body",
+        Document=asm_doc,
+        State=[],
+        InList=[],
+        OutList=[],
+    )
+    ext_body = SimpleNamespace(
+        Name="Body",
+        Label="External Body",
+        TypeId="PartDesign::Body",
+        Document=src_doc,
+        State=[],
+        InList=[],
+        OutList=[],
+    )
+    asm_doc.getObject = lambda name: {"Body": local_body}.get(name)
+    src_doc.getObject = lambda name: {"Body": ext_body}.get(name)
+    unsaved_doc.getObject = lambda _name: None
+
+    app = SimpleNamespace(
+        listDocuments=lambda: ["AssemblyDoc", "PartDoc", "UnsavedDoc"],
+        getDocument=lambda name: {
+            "AssemblyDoc": asm_doc,
+            "PartDoc": src_doc,
+            "UnsavedDoc": unsaved_doc,
+        }[name],
+    )
+
+    assert qualified_object_name(local_body, asm_doc) == "Body"
+    assert qualified_object_name(ext_body, asm_doc) == "PartDoc#Body"
+
+    assert resolve_object_reference(asm_doc, "Body", app=app) == (asm_doc, local_body)
+    assert resolve_object_reference(
+        asm_doc,
+        "Body",
+        app=app,
+        source_doc_name="PartDoc",
+    ) == (src_doc, ext_body)
+    assert resolve_object_reference(
+        asm_doc,
+        "PartDoc#Body",
+        app=app,
+    ) == (src_doc, ext_body)
+    assert resolve_object_reference(
+        asm_doc,
+        "PartDoc#Body",
+        app=app,
+        source_doc_name="PartDoc",
+    ) == (src_doc, ext_body)
+
+    with pytest.raises(WalterRpcError) as conflict:
+        resolve_object_reference(
+            asm_doc,
+            "PartDoc#Body",
+            app=app,
+            source_doc_name="OtherDoc",
+        )
+    assert conflict.value.error_code == "INVALID_REQUEST"
+
+    for bad_ref in ("#Body", "PartDoc#", "A#B#C", " "):
+        with pytest.raises(WalterRpcError) as malformed:
+            resolve_object_reference(asm_doc, bad_ref, app=app)
+        assert malformed.value.error_code == "INVALID_REQUEST"
+
+    with pytest.raises(WalterRpcError) as not_open:
+        resolve_object_reference(asm_doc, "MissingDoc#Body", app=app)
+    assert not_open.value.error_code == "NO_ACTIVE_DOCUMENT"
+
+    with pytest.raises(WalterRpcError) as missing_obj:
+        resolve_object_reference(asm_doc, "PartDoc#Missing", app=app)
+    assert missing_obj.value.error_code == "INVALID_REQUEST"
+
+    with pytest.raises(WalterRpcError) as unsaved_target:
+        validate_cross_document_link(unsaved_doc, src_doc)
+    assert unsaved_target.value.error_code == "INVALID_REQUEST"
+    assert unsaved_target.value.data["unsaved_document"] == "target"
+
+    with pytest.raises(WalterRpcError) as unsaved_source:
+        validate_cross_document_link(asm_doc, unsaved_doc)
+    assert unsaved_source.value.error_code == "INVALID_REQUEST"
+    assert unsaved_source.value.data["unsaved_document"] == "source"
+
+    link_node = SimpleNamespace(
+        Name="CompLink",
+        Label="Comp",
+        TypeId="App::Link",
+        Document=asm_doc,
+        State=[],
+        InList=[],
+        OutList=[local_body, ext_body],
+        LinkedObject=local_body,
+    )
+    assert relationship_names(link_node, "OutList", 1) == ["Body", "PartDoc#Body"]
+    fp_local = _object_fingerprint(link_node)
+    link_node.LinkedObject = ext_body
+    fp_external = _object_fingerprint(link_node)
+    assert fp_local != fp_external
+
+
+def test_add_assembly_component_and_property_reject_invalid_cross_doc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from walter_bridge import modeling
+
+    asm_doc = SimpleNamespace(Name="AssemblyDoc", FileName="/tmp/asm.FCStd")
+    src_doc = SimpleNamespace(Name="PartDoc", FileName="/tmp/part.FCStd")
+    ext_body = SimpleNamespace(
+        Name="Body",
+        Label="Ext Body",
+        TypeId="PartDesign::Body",
+        Document=src_doc,
+        State=[],
+        InList=[],
+        OutList=[],
+    )
+    src_doc.getObject = lambda name: {"Body": ext_body}.get(name)
+
+    created_links: dict[str, Any] = {}
+
+    class AssemblyObj:
+        Name = "Assembly"
+        Label = "Assembly"
+        TypeId = "Assembly::AssemblyObject"
+        State: list[str] = []
+        InList: list[Any] = []
+        OutList: list[Any] = []
+
+        def isDerivedFrom(self, type_id: str) -> bool:
+            return type_id == "Assembly::AssemblyObject"
+
+        def newObject(self, _type_id: str, name: str) -> Any:
+            link = SimpleNamespace(
+                Name=name,
+                Label="",
+                TypeId="App::Link",
+                Document=asm_doc,
+                State=[],
+                InList=[],
+                OutList=[],
+                LinkedObject=None,
+            )
+            created_links[name] = link
+            return link
+
+    assembly = AssemblyObj()
+    pad = SimpleNamespace(
+        Name="Pad",
+        Label="Pad",
+        TypeId="PartDesign::Pad",
+        Document=asm_doc,
+        PropertiesList=["Profile"],
+        Profile=None,
+        State=[],
+        InList=[],
+        OutList=[],
+        getPropertyStatus=lambda _name: [],
+        getTypeIdOfProperty=lambda _name: "App::PropertyLinkSub",
+        ExpressionEngine=[],
+    )
+    asm_doc.getObject = lambda name: {
+        "Assembly": assembly,
+        "Pad": pad,
+        **created_links,
+    }.get(name)
+    app = SimpleNamespace(
+        listDocuments=lambda: ["AssemblyDoc", "PartDoc"],
+        getDocument=lambda name: {"AssemblyDoc": asm_doc, "PartDoc": src_doc}[name],
+    )
+    monkeypatch.setattr(workbenches, "_require_assembly", lambda: SimpleNamespace())
+
+    result = workbenches.add_assembly_component(
+        asm_doc,
+        {
+            "assembly_name": "Assembly",
+            "component_name": "Body",
+            "source_doc_name": "PartDoc",
+            "object_name": "ExtLink",
+        },
+        app=app,
+    )
+    assert result["external_link"] is True
+    assert result["source_doc_name"] == "PartDoc"
+    assert created_links["ExtLink"].LinkedObject is ext_body
+
+    with pytest.raises(WalterRpcError) as non_xlink:
+        modeling.set_object_property(
+            asm_doc,
+            {
+                "object_name": "Pad",
+                "property_name": "Profile",
+                "mode": "reference",
+                "references": [{"object_name": "PartDoc#Body"}],
+            },
+            app=app,
+        )
+    assert non_xlink.value.error_code == "INVALID_REQUEST"
+    assert "does not support cross-document" in non_xlink.value.message

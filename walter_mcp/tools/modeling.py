@@ -182,7 +182,7 @@ def set_object_property(
     references: list[ObjectPropertyReference] | None = None,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
-    """Set one existing FreeCAD property by value, expression, or object reference."""
+    """Set an existing property by value, expression, or reference (XLink cross-doc supported)."""
     params = _params(
         expected_revision=expected_revision,
         object_name=object_name,

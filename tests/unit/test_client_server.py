@@ -19,6 +19,7 @@ from walter_mcp.client import WalterClient, WalterClientError
 from walter_mcp.project_memory import ProjectMemoryError
 from walter_mcp.server import ClipPlaneInput
 from walter_mcp.server import activate_document as activate_document_tool
+from walter_mcp.server import add_assembly_component as add_assembly_component_tool
 from walter_mcp.server import append_project_memory as append_project_memory_tool
 from walter_mcp.server import attach_reference_image as attach_reference_image_tool
 from walter_mcp.server import audit_dfm as audit_dfm_tool
@@ -837,6 +838,11 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "component_name",
         "expected_revision",
     ]
+    assert "source_doc_name" in tools["add_assembly_component"].input_schema["properties"]
+    assert (
+        "source_doc_name"
+        not in tools["add_assembly_component"].input_schema["required"]
+    )
     countersunk = tools["add_countersunk_hole_pattern"].input_schema
     assert countersunk["properties"]["centers"]["minItems"] == 1
     assert countersunk["properties"]["allow_generated_face"]["default"] is False
@@ -933,6 +939,9 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "clear_expression",
         "reference",
     ]
+    ref_schema = property_tool.input_schema["$defs"]["ObjectPropertyReference"]
+    assert "source_doc_name" in ref_schema["properties"]
+    assert "source_doc_name" not in ref_schema.get("required", [])
 
 
 def test_mcp_set_object_property_forwards_each_mode(
@@ -1018,6 +1027,96 @@ def test_mcp_set_object_property_forwards_each_mode(
                 "mode": "value",
                 "value": False,
                 "doc_name": "Model",
+            },
+        ),
+    ]
+
+
+def test_mcp_cross_document_link_tools_forward_source_doc_and_hash_syntax(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda method, params: calls.append((method, params)) or {"ok": True},
+    )
+
+    assert add_assembly_component_tool(
+        "Body",
+        10,
+        assembly_name="Assembly",
+        object_name="StopperLink",
+        source_doc_name="PcbStopperLeft",
+        doc_name="Assembly_v2",
+    ) == {"ok": True}
+    assert add_assembly_component_tool(
+        "PcbStopperRight#Body",
+        11,
+        assembly_name="Assembly",
+        object_name="StopperRightLink",
+        doc_name="Assembly_v2",
+    ) == {"ok": True}
+    assert set_object_property_tool(
+        "StopperLink",
+        "LinkedObject",
+        "reference",
+        12,
+        references=[{"object_name": "Body", "source_doc_name": "PcbStopperLeft"}],
+        doc_name="Assembly_v2",
+    ) == {"ok": True}
+    assert set_object_property_tool(
+        "StopperRightLink",
+        "LinkedObject",
+        "reference",
+        13,
+        references=[{"object_name": "PcbStopperRight#Body"}],
+        doc_name="Assembly_v2",
+    ) == {"ok": True}
+
+    assert calls == [
+        (
+            "add_assembly_component",
+            {
+                "expected_revision": 10,
+                "assembly_name": "Assembly",
+                "component_name": "Body",
+                "object_name": "StopperLink",
+                "source_doc_name": "PcbStopperLeft",
+                "doc_name": "Assembly_v2",
+            },
+        ),
+        (
+            "add_assembly_component",
+            {
+                "expected_revision": 11,
+                "assembly_name": "Assembly",
+                "component_name": "PcbStopperRight#Body",
+                "object_name": "StopperRightLink",
+                "doc_name": "Assembly_v2",
+            },
+        ),
+        (
+            "set_object_property",
+            {
+                "expected_revision": 12,
+                "object_name": "StopperLink",
+                "property_name": "LinkedObject",
+                "mode": "reference",
+                "references": [
+                    {"object_name": "Body", "source_doc_name": "PcbStopperLeft"}
+                ],
+                "doc_name": "Assembly_v2",
+            },
+        ),
+        (
+            "set_object_property",
+            {
+                "expected_revision": 13,
+                "object_name": "StopperRightLink",
+                "property_name": "LinkedObject",
+                "mode": "reference",
+                "references": [{"object_name": "PcbStopperRight#Body"}],
+                "doc_name": "Assembly_v2",
             },
         ),
     ]
