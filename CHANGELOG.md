@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.0] - 2026-12-30
+
+### Added
+- feat(bridge,mcp): detect, guard, and promote FreeCAD PartialDocs in place (ADR-0080) (3df71e5)
+- feat(bridge,mcp): batch compact queries, minify read outputs, and attach write shape summaries (ADR-0079) (2a976fd)
+- feat(bridge,mcp): support cross-document links and references (ADR-0078) (4dd5c33)
+- feat(mcp,skills): add project-local cross-agent handoff in walter_docs and forbid host transcript reads (ADR-0077) (bcb7cb1)
+
+### Fixed
+- fix(scripts): support antigravity-cli brain dir and transcript fallback in token_report (a6453e2)
+
 ## [0.4.0] - 2026-12-29
 
 ### Added
