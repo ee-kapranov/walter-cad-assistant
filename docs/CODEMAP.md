@@ -110,8 +110,8 @@ query_sub_elements:19, get_selection:499
 ### walter_bridge/mesh_slices.py (58.3 KB, 1629 lines)
 inspect_stl_slices:1303, build_slice_verification_payload:1524
 
-### walter_bridge/modeling.py (70.2 KB, 1886 lines)
-create_body:266, create_varset:282, set_parameter:348, set_object_property:891, create_sketch:999, add_sketch_geometry_and_constraints:1178, add_datum_plane:1257, add_pad:1337, add_pocket:1341, add_revolution:1357, add_loft:1413, add_pattern:1503, add_dressup:1571, add_countersunk_hole_pattern:1755, execute_modeling:1872
+### walter_bridge/modeling.py (78.2 KB, 2094 lines)
+create_body:266, create_varset:282, set_parameter:348, set_object_property:1079, create_sketch:1187, add_sketch_geometry_and_constraints:1366, add_datum_plane:1445, add_pad:1525, add_pocket:1529, add_revolution:1545, add_loft:1601, add_pattern:1691, add_dressup:1779, add_countersunk_hole_pattern:1963, execute_modeling:2080
 
 ### walter_bridge/observer.py (7.9 KB, 222 lines)
 RevisionObserver:13(attach:26, detach:34, revision:40, note_document_reloaded:43, check:52, record_snapshot:70, get_snapshot:90, dirty_objects_since:101, managed_write:117, slotCreatedObject:165, slotDeletedObject:168, slotChangedObject:171, slotRecomputedObject:174), ConsoleObserver:178(sendLog:187, sendMessage:190, sendWarning:193, sendError:196), capture_console:201
@@ -215,8 +215,8 @@ export_robotics_model:27, export_manufacturing:55, export_semantic_snapshot:124,
 ### walter_mcp/tools/memory_audit.py (18.9 KB, 574 lines)
 get_mcp_audit_summary:34, query_mcp_audit:50, get_mcp_result:111, query_mcp_result:133, get_project_memory:170, query_project_memory:190, append_project_memory:226, get_project_handoff:318, save_project_handoff:330, get_verification_results:379, query_verification_results:399, record_verification_result:452, search_engineering_knowledge:495, record_engineering_lesson:535
 
-### walter_mcp/tools/modeling.py (16.4 KB, 545 lines)
-create_box:22, resize_box:50, create_body:74, attach_reference_image:94, create_varset:129, set_parameter:151, set_object_property:175, create_sketch:202, add_sketch_geometry_and_constraints:230, add_datum_plane:252, add_pad:284, add_pocket:312, add_revolution:340, add_loft:370, add_pattern:404, add_dressup:442, add_countersunk_hole_pattern:474, cleanup_model_tree:521
+### walter_mcp/tools/modeling.py (17.8 KB, 580 lines)
+create_box:22, resize_box:50, create_body:74, attach_reference_image:94, create_varset:129, set_parameter:151, set_object_property:175, create_sketch:202, add_sketch_geometry_and_constraints:230, add_datum_plane:252, add_pad:284, add_pocket:312, add_revolution:340, add_loft:370, SecondaryPatternSpec:403, add_pattern:421, add_dressup:477, add_countersunk_hole_pattern:509, cleanup_model_tree:556
 
 ### walter_mcp/tools/modeling_workbenches.py (7.5 KB, 248 lines)
 create_assembly:18, add_assembly_component:40, add_assembly_joint:66, add_sheetmetal_base_wall:97, add_sheetmetal_bend:133, unfold_sheetmetal:169, add_fastener:193, add_fastener_to_holes:219

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from walter_mcp import server as _srv
 from walter_mcp.schemas import (
@@ -400,38 +400,73 @@ def add_loft(
 
 
 
+class SecondaryPatternSpec(BaseModel):
+    """Specification for the second transform inside a PartDesign MultiTransform."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    pattern_type: Literal["linear", "polar", "mirrored"]
+    occurrences: Annotated[int, Field(ge=2)] = 2
+    occurrences_expression: str | None = None
+    axis_name: Literal["X_Axis", "Y_Axis", "Z_Axis"] = "X_Axis"
+    mirror_plane_name: str | None = None
+    length: Annotated[float | None, Field(gt=0)] = None
+    length_expression: str | None = None
+    angle: Annotated[float | None, Field(gt=0, le=360)] = None
+    angle_expression: str | None = None
+    reversed: bool = False
+
+
 @server.tool()
 def add_pattern(
     body_name: str,
-    original_name: str,
     expected_revision: Annotated[int, Field(ge=0)],
-    pattern_type: Literal["linear", "polar"] = "linear",
+    original_name: str | None = None,
+    original_names: Annotated[
+        list[Annotated[str, Field(min_length=1)]],
+        Field(min_length=1),
+    ]
+    | None = None,
+    pattern_type: Literal["linear", "polar", "mirrored"] = "linear",
     object_name: str = "Pattern",
     label: str = "WALTER Pattern",
     occurrences: Annotated[int, Field(ge=2)] = 2,
+    occurrences_expression: str | None = None,
     axis_name: Literal["X_Axis", "Y_Axis", "Z_Axis"] = "X_Axis",
+    mirror_plane_name: str | None = None,
     length: Annotated[float | None, Field(gt=0)] = None,
     length_expression: str | None = None,
     angle: Annotated[float | None, Field(gt=0, le=360)] = None,
     angle_expression: str | None = None,
+    reversed: bool = False,
+    secondary_pattern: SecondaryPatternSpec | None = None,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
-    """Create one native linear or polar PartDesign pattern from an existing feature."""
+    """Create a native linear, polar, mirrored, or 2D MultiTransform PartDesign pattern."""
     return _srv.client.call(
         "add_pattern",
         _params(
             expected_revision=expected_revision,
             body_name=body_name,
             original_name=original_name,
+            original_names=original_names,
             pattern_type=pattern_type,
             object_name=object_name,
             label=label,
             occurrences=occurrences,
+            occurrences_expression=occurrences_expression,
             axis_name=axis_name,
+            mirror_plane_name=mirror_plane_name,
             length=length,
             length_expression=length_expression,
             angle=angle,
             angle_expression=angle_expression,
+            reversed=True if reversed else None,
+            secondary_pattern=(
+                secondary_pattern.model_dump(exclude_none=True, exclude_unset=True)
+                if secondary_pattern is not None
+                else None
+            ),
             doc_name=doc_name,
         ),
     )
