@@ -157,6 +157,39 @@ def test_stl_slice_inspector_headless_files_live_object_and_export(
     assert exp_res["source"]["exported_path"] == str(auto_export_path)
     assert len(document.Objects) == object_count_before
 
+    # 5. Saved document propagates file_path and accepts record_verification flag
+    saved_fcstd = work_dir / "saved_enclosure.FCStd"
+    document.saveAs(str(saved_fcstd))
+    rec_res = bridge.execute(
+        "run_reusable_tool",
+        {
+            "expected_revision": bridge.revisions.revision(document),
+            "tool_id": "stl_slice_inspector",
+            "params": {
+                "object_name": "EnclosureBody",
+                "axis": "Z",
+                "offsets_mm": [5.0],
+                "record_verification": True,
+            },
+        },
+    )
+    assert Path(rec_res["file_path"]).resolve() == saved_fcstd.resolve()
+    assert "record_verification" not in rec_res
+    no_rec_res = bridge.execute(
+        "run_reusable_tool",
+        {
+            "expected_revision": bridge.revisions.revision(document),
+            "tool_id": "stl_slice_inspector",
+            "params": {
+                "object_name": "EnclosureBody",
+                "axis": "Z",
+                "offsets_mm": [5.0],
+                "record_verification": False,
+            },
+        },
+    )
+    assert Path(no_rec_res["file_path"]).resolve() == saved_fcstd.resolve()
+
 
 def test_stl_slice_inspector_respects_revision_and_edit_mode_guards(
     slice_session: tuple[BridgeDispatcher, Any, Path, Path],

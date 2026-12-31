@@ -92,8 +92,8 @@ execute_lifecycle:24, begin_create_document_dialog:78, complete_create_document_
 ### walter_bridge/handlers/read.py (7.7 KB, 191 lines)
 execute_read:25
 
-### walter_bridge/handlers/write.py (10.9 KB, 288 lines)
-capture_rollback_state:50, restore_rollback_state:122, mutate_document:168, create_box:229, resize_box:258
+### walter_bridge/handlers/write.py (11.1 KB, 292 lines)
+capture_rollback_state:50, restore_rollback_state:122, mutate_document:168, create_box:233, resize_box:262
 
 ### walter_bridge/inspector.py (1.9 KB, 81 lines)
 _no public symbols_
@@ -107,8 +107,8 @@ sanitize_model_string:28, qualified_object_name:38, resolve_object_reference:57,
 ### walter_bridge/inspector_subelements.py (19.5 KB, 531 lines)
 query_sub_elements:19, get_selection:499
 
-### walter_bridge/mesh_slices.py (49.5 KB, 1400 lines)
-inspect_stl_slices:1187
+### walter_bridge/mesh_slices.py (58.3 KB, 1629 lines)
+inspect_stl_slices:1303, build_slice_verification_payload:1524
 
 ### walter_bridge/modeling.py (70.2 KB, 1886 lines)
 create_body:266, create_varset:282, set_parameter:348, set_object_property:891, create_sketch:999, add_sketch_geometry_and_constraints:1178, add_datum_plane:1257, add_pad:1337, add_pocket:1341, add_revolution:1357, add_loft:1413, add_pattern:1503, add_dressup:1571, add_countersunk_hole_pattern:1755, execute_modeling:1872
@@ -197,7 +197,7 @@ RoleMcpStartupRefused:42(as_dict:51), RoleWriteForbidden:63(as_dict:74), WalterM
 ### walter_mcp/tools/__init__.py (0.4 KB, 23 lines)
 _no public symbols_
 
-### walter_mcp/tools/_helpers.py (7.2 KB, 216 lines)
+### walter_mcp/tools/_helpers.py (8.1 KB, 245 lines)
 _no public symbols_
 
 ### walter_mcp/tools/analysis.py (12.3 KB, 332 lines)
@@ -206,8 +206,8 @@ audit_geometry:21, audit_dfm:138
 ### walter_mcp/tools/cam_fem.py (8.6 KB, 264 lines)
 get_fem_capabilities:21, get_cam_capabilities:28, create_cam_job:35, add_cam_toolbit:63, add_cam_operation:93, inspect_cam_job:119, export_gcode:129, run_fem_analysis:166
 
-### walter_mcp/tools/core.py (6.6 KB, 236 lines)
-bridge_hello:20, create_document:27, save_document_as:45, open_document:65, activate_document:74, get_request_status:87, set_agent_status:96, get_agent_status:124, get_background_job_status:131, cancel_background_job:147, list_toolsets:156, get_workbench_capabilities:165, get_selection:172, search_reusable_tools:179, run_reusable_tool:195, execute_freecad_python:220
+### walter_mcp/tools/core.py (6.9 KB, 246 lines)
+bridge_hello:23, create_document:30, save_document_as:48, open_document:68, activate_document:77, get_request_status:90, set_agent_status:99, get_agent_status:127, get_background_job_status:134, cancel_background_job:150, list_toolsets:159, get_workbench_capabilities:168, get_selection:175, search_reusable_tools:182, run_reusable_tool:198, execute_freecad_python:230
 
 ### walter_mcp/tools/export.py (11.6 KB, 326 lines)
 export_robotics_model:27, export_manufacturing:55, export_semantic_snapshot:124, create_techdraw_page:142, export_techdraw_pdf:178, slice_for_3d_printing:203, capture_viewport:280

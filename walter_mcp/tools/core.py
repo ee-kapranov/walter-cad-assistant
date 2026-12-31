@@ -13,7 +13,10 @@ from walter_mcp.schemas import (
     _params,
 )
 from walter_mcp.server import server
-from walter_mcp.tools._helpers import _auto_record_fem_result
+from walter_mcp.tools._helpers import (
+    _auto_record_fem_result,
+    _auto_record_stl_slice_verification,
+)
 
 
 @server.tool()
@@ -203,7 +206,7 @@ def run_reusable_tool(
     doc_name: str | None = None,
 ) -> dict[str, Any]:
     """Run one stable native tool inside the standard atomic FreeCAD transaction."""
-    return _srv.client.call(
+    result = _srv.client.call(
         "run_reusable_tool",
         _params(
             expected_revision=expected_revision,
@@ -213,6 +216,13 @@ def run_reusable_tool(
         ),
         timeout=min(240.0, timeout_seconds + 5.0),
     )
+    if (
+        tool_id == "stl_slice_inspector"
+        and params.get("record_verification") is True
+        and isinstance(result, dict)
+    ):
+        _auto_record_stl_slice_verification(result, tool_params=params)
+    return result
 
 
 

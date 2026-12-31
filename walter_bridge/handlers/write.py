@@ -218,7 +218,11 @@ def mutate_document(
             params=tool_params,
             freecad_version=freecad_version,
         )
-        return {**result, "_walter_usage_token": usage_token}
+        payload = {**result, "_walter_usage_token": usage_token}
+        doc_file_path = str(getattr(document, "FileName", "") or "")
+        if doc_file_path and "file_path" not in payload:
+            payload["file_path"] = doc_file_path
+        return payload
     if method == "create_box":
         return create_box(params, document)
     if method == "resize_box":

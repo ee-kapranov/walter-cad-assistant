@@ -1126,6 +1126,9 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 20
+          },
+          "record_verification": {
+            "type": "boolean"
           }
         }
       },

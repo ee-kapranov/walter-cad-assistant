@@ -84,6 +84,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0078](0078-cross-document-links-and-references.md) | Cross-Document Links and References | Accepted | 2026-12-30 | `walter_bridge`, `walter_mcp`, `tests`, `docs` |
 | [ADR-0079](0079-batched-compact-queries-and-write-shape-summaries.md) | Batched Compact Queries, Minified Read Outputs, and Write Shape Summaries | Accepted | 2026-12-30 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
 | [ADR-0080](0080-partial-document-promotion-and-guard.md) | Partial Document Detection, In-Place Promotion, and Write Guard | Accepted | 2026-12-30 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
+| [ADR-0081](0081-stl-3mf-slice-inspection-contract.md) | STL/3MF Slice Inspection Contract and Verification Mapping | Accepted | 2026-12-31 | `walter_bridge`, `walter_mcp`, `walter_tools`, `knowledge`, `tests`, `docs` |
 
 ## Quick Rules
 

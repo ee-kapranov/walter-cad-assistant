@@ -10,8 +10,8 @@
   "counts": {
     "mcp_tools": 76,
     "reusable_tools": 11,
-    "adrs": 80,
-    "unit_tests": 565,
+    "adrs": 81,
+    "unit_tests": 568,
     "headless_tests": 70,
     "gui_scripts": 13,
     "e2e_scripts": 4
@@ -2513,13 +2513,28 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0081",
+      "href": "adr/0081-stl-3mf-slice-inspection-contract.md",
+      "title": "STL/3MF Slice Inspection Contract and Verification Mapping",
+      "status": "Accepted",
+      "date": "2026-12-31",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "walter_tools",
+        "knowledge",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 565,
-    "unit_test_functions": 424,
+    "unit_tests": 568,
+    "unit_test_functions": 427,
     "unit_test_files": 39,
     "headless_tests": 70,
     "headless_test_files": 15,
