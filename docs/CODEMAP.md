@@ -41,8 +41,8 @@ _no public symbols_
 ### walter_bridge/__init__.py (0.1 KB, 3 lines)
 _no public symbols_
 
-### walter_bridge/analysis.py (12.1 KB, 361 lines)
-SimpleVector:104, world_shape_copy:111, audit_geometry:257
+### walter_bridge/analysis.py (12.1 KB, 362 lines)
+SimpleVector:105, world_shape_copy:112, audit_geometry:258
 
 ### walter_bridge/banner.py (2.6 KB, 92 lines)
 strip_ansi:39, render_banner:44, write_banner:68
@@ -106,6 +106,9 @@ sanitize_model_string:28, qualified_object_name:38, resolve_object_reference:57,
 
 ### walter_bridge/inspector_subelements.py (19.5 KB, 531 lines)
 query_sub_elements:19, get_selection:499
+
+### walter_bridge/mesh_slices.py (49.5 KB, 1400 lines)
+inspect_stl_slices:1187
 
 ### walter_bridge/modeling.py (70.2 KB, 1886 lines)
 create_body:266, create_varset:282, set_parameter:348, set_object_property:891, create_sketch:999, add_sketch_geometry_and_constraints:1178, add_datum_plane:1257, add_pad:1337, add_pocket:1341, add_revolution:1357, add_loft:1413, add_pattern:1503, add_dressup:1571, add_countersunk_hole_pattern:1755, execute_modeling:1872
@@ -250,6 +253,9 @@ run:141
 
 ### walter_tools/tools/analysis/mesh_to_brep_deviation.py (5.5 KB, 155 lines)
 run:74
+
+### walter_tools/tools/analysis/stl_slice_inspector.py (0.3 KB, 11 lines)
+run:8
 
 ### walter_tools/tools/analysis/wall_thickness_analyzer.py (1.1 KB, 36 lines)
 run:8

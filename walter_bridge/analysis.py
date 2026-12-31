@@ -11,6 +11,7 @@ from walter_bridge.inspector import (
     sanitize_model_string,
     tree_hygiene_warnings,
 )
+from walter_bridge.mesh_slices import inspect_stl_slices as inspect_stl_slices
 from walter_bridge.protocol import WalterRpcError
 
 DEFAULT_INTERFERENCE_THRESHOLD = 0.05

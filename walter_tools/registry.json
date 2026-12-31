@@ -1004,6 +1004,206 @@
       "verified_freecad_version": "26.3.0",
       "module": "walter_tools.tools.analysis.mesh_to_brep_deviation",
       "entrypoint": "run"
+    },
+    {
+      "id": "stl_slice_inspector",
+      "version": "1.0.0",
+      "category": "analysis",
+      "description": "Token-first STL/3MF and live-model cross-section slice inspector reporting contour counts, open/non-manifold breaks, self-intersections, bounds, estimated min wall/bridge thickness, top-N anomaly coordinates, and optional PNG output for anomalous slices only.",
+      "tags": [
+        "stl",
+        "3mf",
+        "mesh",
+        "slice",
+        "section",
+        "fdm",
+        "wall",
+        "qa"
+      ],
+      "min_freecad_version": "1.0",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "file_path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "object_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "export_mesh_path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "overwrite": {
+            "type": "boolean"
+          },
+          "mesh_deviation_mm": {
+            "type": "number",
+            "minimum": 0.005,
+            "maximum": 5.0
+          },
+          "axis": {
+            "type": "string",
+            "enum": [
+              "X",
+              "Y",
+              "Z"
+            ]
+          },
+          "plane": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "point",
+              "normal"
+            ],
+            "properties": {
+              "point": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "number"
+                }
+              },
+              "normal": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "offsets_mm": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 200,
+            "items": {
+              "type": "number"
+            }
+          },
+          "step_mm": {
+            "type": "number",
+            "minimum": 0.01
+          },
+          "slice_count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "min_wall_thickness_mm": {
+            "type": "number",
+            "minimum": 0.05
+          },
+          "top_anomalies": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "max_reported_slices": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "render_anomalous_png": {
+            "type": "boolean"
+          },
+          "png_output_dir": {
+            "type": "string",
+            "minLength": 1
+          },
+          "png_resolution": {
+            "type": "integer",
+            "minimum": 128,
+            "maximum": 2048
+          },
+          "max_png_slices": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          }
+        }
+      },
+      "returns": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source",
+          "plane",
+          "thresholds",
+          "slice_count",
+          "anomalous_slice_count",
+          "truncated_slice_count",
+          "summary",
+          "top_anomalies",
+          "slices",
+          "rendered_pngs",
+          "limitations"
+        ],
+        "properties": {
+          "source": {
+            "type": "object"
+          },
+          "plane": {
+            "type": "object"
+          },
+          "thresholds": {
+            "type": "object"
+          },
+          "slice_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "anomalous_slice_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "truncated_slice_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "summary": {
+            "type": "object"
+          },
+          "top_anomalies": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "slices": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "rendered_pngs": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "limitations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "native_objects_created": [],
+      "usage_count": 0,
+      "test_status": "passing",
+      "source_sha256": "fb651126b7f427a45d4aa9f69f4c72f4a045c741858ad2cbc758df2874381ff9",
+      "verified_at": "2026-12-31T00:00:00+00:00",
+      "verified_freecad_version": "26.3.0",
+      "module": "walter_tools.tools.analysis.stl_slice_inspector",
+      "entrypoint": "run"
     }
   ]
 }

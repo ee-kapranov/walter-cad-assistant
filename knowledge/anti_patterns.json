@@ -198,5 +198,17 @@
     "physics_reason": "Any constant-thickness extrusion is fully defined by a single planar cross-section with nested closed outer and inner loops; downstream subtractive pockets for through-geometry add redundant topological history and brittle references, while adding or removing loops in an already-referenced base sketch reorders generated FaceN/EdgeN indices for downstream topological consumers.",
     "recommended_default": "For new uniform-thickness 2.5D parts, always model outer contours and inner through-holes/cutouts in 1 fully constrained Sketch (nested closed loops using geometric constraints like Concentric, Tangent, Equal, and Symmetric rather than duplicated coordinate expressions) plus 1 Pad—for example, draw both circles of a disc/washer or the full flat brim profile in one sketch and Pad once. For follow-up edits in later requests or sessions, inspect live DAG dependents (Parents, Fillet/Chamfer/Draft, SubShapeBinder, Assembly, TechDraw) first: if no topology-dependent downstream consumers exist, edit the existing base Sketch to keep 1 Sketch + 1 Pad; if downstream FaceN/EdgeN consumers already exist, flag the TNP risk and confirm with the engineer whether to edit the base Sketch and re-bind local dress-ups or use a TNP-safe Origin-plane Sketch + ThroughAll Pocket (never attach to generated FaceN or a floating DatumPlane). Reserve secondary Sketches/Pockets for non-through geometry (blind pockets, counterbores, steps), off-plane features, or large VarSet-driven variable-count patterns.",
     "severity": "warning"
+  },
+  {
+    "id": "fdm-mass-slice-screenshots-instead-of-metrics",
+    "process": "fdm",
+    "triggers": [
+      "(?=.*\\b(?:stl|3mf|mesh|сітк\\w*)\\b)(?=.*\\b(?:slice|slices|section|cross[- ]?section|зріз\\w*|переріз\\w*)\\b)(?=.*\\b(?:screenshot|screenshots|viewport|png|image|скріншот\\w*|знімк\\w*)\\b).*",
+      "(?=.*\\b(?:capture_viewport|many screenshots|mass screenshots|багато скріншотів)\\b)(?=.*\\b(?:slice|slices|section|layer|зріз\\w*|шар\\w*)\\b).*"
+    ],
+    "risk": "Taking many viewport cross-section screenshots to inspect STL/3MF slices burns context tokens while missing exact open/non-manifold breaks, self-intersections, and numeric wall/bridge thickness measurements.",
+    "physics_reason": "Raster images hide sub-millimeter mesh defects and non-manifold vertices behind pixel resolution and inflate prompt size; deterministic 2D contour metrics report exact coordinates and clearances directly.",
+    "recommended_default": "Use run_reusable_tool(tool_id='stl_slice_inspector', ...) with render_anomalous_png=false first to check contour counts, open/non-manifold breaks, self-intersections, section bounds, and estimated min wall/bridge thickness across X/Y/Z or custom planes. Enable render_anomalous_png=true only to save PNG paths for flagged anomalous slices. Keep capture_viewport mandatory for 3D design intent, overhang/support orientation review, and final visual QA, and keep audit_geometry (BOPCheck), audit_dfm, and slice_for_3d_printing (OrcaSlicer) as separate required gates (see knowledge/fdm_stl_slice_qa.md).",
+    "severity": "warning"
   }
 ]
