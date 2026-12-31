@@ -1932,8 +1932,10 @@ def _countersink_pocket(
     *,
     sketch: Any,
     object_name: str,
-    length: float,
+    length: float | None,
     length_expression: str | None,
+    through_all: bool = False,
+    reversed_dir: bool = False,
     insertion: _DressupInsertion | None = None,
 ) -> Any:
     if document.getObject(object_name) is not None:
@@ -1947,17 +1949,107 @@ def _countersink_pocket(
     )
     pocket.Label = object_name
     pocket.Profile = sketch
-    pocket.Length = length
-    if length_expression is not None:
-        _set_expression(pocket, "Length", length_expression)
+    if through_all:
+        pocket.Type = "ThroughAll"
+    else:
+        pocket.Length = length if length is not None else 1.0
+        if length_expression is not None:
+            _set_expression(pocket, "Length", length_expression)
+    if reversed_dir:
+        pocket.Reversed = True
     if insertion is None:
         body.Tip = pocket
         document.recompute()
+        if "Error" in getattr(pocket, "State", []):
+            raise WalterRpcError(
+                "RECOMPUTE_FAILED",
+                f"Pocket {pocket.Name!r} failed to recompute",
+                data={"object_name": pocket.Name, "state": list(pocket.State)},
+            )
         _assert_single_solid(document, body)
     else:
+        pocket.recompute()
+        if "Error" in getattr(pocket, "State", []):
+            raise WalterRpcError(
+                "RECOMPUTE_FAILED",
+                f"Pocket {pocket.Name!r} failed to recompute",
+                data={"object_name": pocket.Name, "state": list(pocket.State)},
+            )
         _assert_feature_single_solid(pocket)
     _hide_consumed_sketch(sketch)
     return pocket
+
+
+def _countersink_hole(
+    document: Any,
+    body: Any,
+    *,
+    sketch: Any,
+    object_name: str,
+    hole_diameter: float,
+    hole_diameter_expression: str | None,
+    countersink_diameter: float,
+    countersink_diameter_expression: str | None,
+    countersink_angle_deg: float,
+    countersink_angle_expression: str | None,
+    hole_depth: float | None,
+    hole_depth_expression: str | None,
+    through_all: bool,
+    reversed_dir: bool,
+    insertion: _DressupInsertion | None = None,
+) -> Any:
+    if document.getObject(object_name) is not None:
+        raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} already exists")
+    hole = _new_body_object(
+        document,
+        body,
+        "PartDesign::Hole",
+        object_name,
+        insertion,
+    )
+    hole.Label = object_name
+    hole.Profile = sketch
+    hole.Diameter = hole_diameter
+    if hole_diameter_expression is not None:
+        _set_expression(hole, "Diameter", hole_diameter_expression)
+    hole.DrillPoint = "Flat"
+    hole.HoleCutType = "Countersink"
+    hole.HoleCutCustomValues = True
+    hole.HoleCutDiameter = countersink_diameter
+    if countersink_diameter_expression is not None:
+        _set_expression(hole, "HoleCutDiameter", countersink_diameter_expression)
+    hole.HoleCutCountersinkAngle = countersink_angle_deg
+    if countersink_angle_expression is not None:
+        _set_expression(hole, "HoleCutCountersinkAngle", countersink_angle_expression)
+    if through_all:
+        hole.DepthType = "ThroughAll"
+    else:
+        hole.DepthType = "Dimension"
+        hole.Depth = hole_depth if hole_depth is not None else 1.0
+        if hole_depth_expression is not None:
+            _set_expression(hole, "Depth", hole_depth_expression)
+    hole.Reversed = reversed_dir
+    if insertion is None:
+        body.Tip = hole
+        document.recompute()
+        if "Error" in getattr(hole, "State", []):
+            raise WalterRpcError(
+                "RECOMPUTE_FAILED",
+                f"Hole {hole.Name!r} failed to recompute",
+                data={"object_name": hole.Name, "state": list(hole.State)},
+            )
+        _assert_single_solid(document, body)
+    else:
+        hole.recompute()
+        if "Error" in getattr(hole, "State", []):
+            raise WalterRpcError(
+                "RECOMPUTE_FAILED",
+                f"Hole {hole.Name!r} failed to recompute",
+                data={"object_name": hole.Name, "state": list(hole.State)},
+            )
+        _assert_feature_single_solid(hole)
+    _hide_consumed_sketch(sketch)
+    return hole
 
 
 def add_countersunk_hole_pattern(
@@ -1965,20 +2057,110 @@ def add_countersunk_hole_pattern(
 ) -> dict[str, Any]:
     body = _body(document, params)
     centers = _circle_centers(params)
+    hole_cut_type = params.get("hole_cut_type", "counterbore")
+    if hole_cut_type not in {"counterbore", "countersink"}:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "hole_cut_type must be 'counterbore' or 'countersink'",
+        )
+    through_all = params.get("through_all", False)
+    if not isinstance(through_all, bool):
+        raise WalterRpcError("INVALID_REQUEST", "through_all must be a boolean")
+    reversed_dir = params.get("reversed", False)
+    if not isinstance(reversed_dir, bool):
+        raise WalterRpcError("INVALID_REQUEST", "reversed must be a boolean")
+
     hole_diameter = _number(params, "hole_diameter", positive=True)
     countersink_diameter = _number(params, "countersink_diameter", positive=True)
-    hole_depth = _number(params, "hole_depth", positive=True)
-    countersink_depth = _number(params, "countersink_depth", positive=True)
     if countersink_diameter <= hole_diameter:
         raise WalterRpcError(
             "INVALID_REQUEST",
             "countersink_diameter must be greater than hole_diameter",
         )
-    if countersink_depth > hole_depth:
-        raise WalterRpcError(
-            "INVALID_REQUEST",
-            "countersink_depth must not exceed hole_depth",
+
+    raw_hole_depth = params.get("hole_depth")
+    hole_depth_expression = params.get("hole_depth_expression")
+    if through_all:
+        if hole_depth_expression is not None:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "hole_depth_expression cannot be used when through_all is True",
+            )
+        hole_depth = (
+            _number(params, "hole_depth", positive=True)
+            if raw_hole_depth is not None
+            else None
         )
+    else:
+        if raw_hole_depth is None and hole_depth_expression is None:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "hole_depth or hole_depth_expression is required when through_all is False",
+            )
+        hole_depth = (
+            _number(params, "hole_depth", positive=True)
+            if raw_hole_depth is not None
+            else 1.0
+        )
+
+    raw_cs_depth = params.get("countersink_depth")
+    cs_depth_expression = params.get("countersink_depth_expression")
+    raw_angle = params.get("countersink_angle_deg")
+    angle_expression = params.get("countersink_angle_expression")
+
+    if hole_cut_type == "counterbore":
+        if raw_angle is not None or angle_expression is not None:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                (
+                    "countersink_angle_deg and countersink_angle_expression "
+                    "are only valid for hole_cut_type='countersink'"
+                ),
+            )
+        if raw_cs_depth is None and cs_depth_expression is None:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                (
+                    "countersink_depth or countersink_depth_expression "
+                    "is required for hole_cut_type='counterbore'"
+                ),
+            )
+        countersink_depth = (
+            _number(params, "countersink_depth", positive=True)
+            if raw_cs_depth is not None
+            else 1.0
+        )
+        if (
+            not through_all
+            and raw_hole_depth is not None
+            and raw_cs_depth is not None
+            and hole_depth is not None
+            and countersink_depth > hole_depth
+        ):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "countersink_depth must not exceed hole_depth",
+            )
+    else:
+        if raw_cs_depth is not None or cs_depth_expression is not None:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                (
+                    "countersink_depth and countersink_depth_expression "
+                    "are not supported for hole_cut_type='countersink'"
+                ),
+            )
+        countersink_angle_deg = (
+            _number(params, "countersink_angle_deg", positive=True)
+            if raw_angle is not None
+            else 90.0
+        )
+        if countersink_angle_deg >= 180.0:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "countersink_angle_deg must be between 0 and 180 degrees",
+            )
+
     support_sub_element = params.get("support_sub_element")
     if support_sub_element is not None and (
         not isinstance(support_sub_element, str) or not support_sub_element.strip()
@@ -2008,13 +2190,56 @@ def add_countersunk_hole_pattern(
         diameter_expression=params.get("hole_diameter_expression"),
         insertion=insertion,
     )
+
+    if hole_cut_type == "countersink":
+        hole_feature = _countersink_hole(
+            document,
+            body,
+            sketch=through_sketch,
+            object_name=f"{prefix}Holes",
+            hole_diameter=hole_diameter,
+            hole_diameter_expression=params.get("hole_diameter_expression"),
+            countersink_diameter=countersink_diameter,
+            countersink_diameter_expression=params.get(
+                "countersink_diameter_expression"
+            ),
+            countersink_angle_deg=countersink_angle_deg,
+            countersink_angle_expression=angle_expression,
+            hole_depth=hole_depth,
+            hole_depth_expression=hole_depth_expression,
+            through_all=through_all,
+            reversed_dir=reversed_dir,
+            insertion=insertion,
+        )
+        dressup_insertion = _finish_dressup_insertion(
+            document,
+            body,
+            hole_feature,
+            insertion,
+        )
+        return {
+            "body": object_summary(body, include_visibility=False),
+            "hole_cut_type": "countersink",
+            "countersink_angle_deg": countersink_angle_deg,
+            "through_all": through_all,
+            "reversed": reversed_dir,
+            "through_sketch": object_summary(through_sketch, include_visibility=False),
+            "hole_feature": object_summary(hole_feature, include_visibility=False),
+            "center_count": len(centers),
+            "support": _support_result(support, support_sub_element, generated_face),
+            "sketches": [_sketch_diagnostics(through_sketch)],
+            "dressup_insertion": dressup_insertion,
+        }
+
     through_pocket = _countersink_pocket(
         document,
         body,
         sketch=through_sketch,
         object_name=f"{prefix}Holes",
         length=hole_depth,
-        length_expression=params.get("hole_depth_expression"),
+        length_expression=hole_depth_expression,
+        through_all=through_all,
+        reversed_dir=reversed_dir,
         insertion=insertion,
     )
     countersink_sketch = _create_circle_sketch(
@@ -2034,7 +2259,9 @@ def add_countersunk_hole_pattern(
         sketch=countersink_sketch,
         object_name=f"{prefix}Countersinks",
         length=countersink_depth,
-        length_expression=params.get("countersink_depth_expression"),
+        length_expression=cs_depth_expression,
+        through_all=False,
+        reversed_dir=reversed_dir,
         insertion=insertion,
     )
     dressup_insertion = _finish_dressup_insertion(
@@ -2045,10 +2272,17 @@ def add_countersunk_hole_pattern(
     )
     return {
         "body": object_summary(body, include_visibility=False),
+        "hole_cut_type": "counterbore",
+        "through_all": through_all,
+        "reversed": reversed_dir,
         "through_sketch": object_summary(through_sketch, include_visibility=False),
         "through_pocket": object_summary(through_pocket, include_visibility=False),
-        "countersink_sketch": object_summary(countersink_sketch, include_visibility=False),
-        "countersink_pocket": object_summary(countersink_pocket, include_visibility=False),
+        "countersink_sketch": object_summary(
+            countersink_sketch, include_visibility=False
+        ),
+        "countersink_pocket": object_summary(
+            countersink_pocket, include_visibility=False
+        ),
         "center_count": len(centers),
         "support": _support_result(support, support_sub_element, generated_face),
         "sketches": [

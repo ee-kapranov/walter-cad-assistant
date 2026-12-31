@@ -2211,6 +2211,8 @@ def test_add_pattern_multitransform_grid_and_linear_mirrored_before_dressup(
     finally:
         if name2 in App.listDocuments():
             App.closeDocument(name2)
+        if document.Name in App.listDocuments():
+            App.setActiveDocument(document.Name)
 
 
 def test_add_pattern_multitransform_atomic_rollback_and_revision_mismatch(
@@ -2270,6 +2272,335 @@ def test_add_pattern_multitransform_atomic_rollback_and_revision_mismatch(
                 "pattern_type": "mirrored",
                 "mirror_plane_name": "YZ_Plane",
                 "object_name": "StaleMirror",
+                "expected_revision": rev_before + 99,
+            },
+        )
+    assert rev_exc.value.error_code == "REVISION_MISMATCH"
+    assert {obj.Name for obj in document.Objects} == objs_before
+
+
+def _cone_faces(shape: Any) -> list[Any]:
+    import Part
+
+    return [face for face in shape.Faces if isinstance(face.Surface, Part.Cone)]
+
+
+def test_countersunk_hole_pattern_conical_countersink_and_varset_sweep(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    import math
+
+    bridge, document = modeling_session
+    model = Model(bridge)
+    _build_centered_plate(model, half_x=30.0, half_y=20.0)
+    model.call(
+        "create_varset",
+        {
+            "varset_name": "Fasteners",
+            "parameters": [
+                {"name": "HoleDiameter", "value": 4.3, "type": "length"},
+                {
+                    "name": "CountersinkDiameter",
+                    "value": 8.4,
+                    "type": "length",
+                },
+                {"name": "HoleDepth", "value": 8.0, "type": "length"},
+                {
+                    "name": "CountersinkAngle",
+                    "value": 90.0,
+                    "type": "angle",
+                },
+            ],
+        },
+    )
+    model.call(
+        "add_datum_plane",
+        {
+            "body_name": "Body",
+            "object_name": "TopPlane",
+            "support_name": "XY_Plane",
+            "offset_z": 10.0,
+        },
+    )
+    before_volume = float(document.Body.Shape.Volume)
+    result = model.call(
+        "add_countersunk_hole_pattern",
+        {
+            "body_name": "Body",
+            "support_name": "TopPlane",
+            "object_name": "CSMount",
+            "hole_cut_type": "countersink",
+            "centers": [[-15.0, -8.0], [15.0, -8.0], [-15.0, 8.0], [15.0, 8.0]],
+            "hole_diameter": 4.3,
+            "hole_diameter_expression": "Fasteners.HoleDiameter",
+            "countersink_diameter": 8.4,
+            "countersink_diameter_expression": "Fasteners.CountersinkDiameter",
+            "hole_depth": 8.0,
+            "hole_depth_expression": "Fasteners.HoleDepth",
+            "countersink_angle_deg": 90.0,
+            "countersink_angle_expression": "Fasteners.CountersinkAngle",
+        },
+    )
+
+    assert result["hole_cut_type"] == "countersink"
+    assert result["center_count"] == 4
+    assert result["hole_feature"]["TypeId"] == "PartDesign::Hole"
+    assert len(result["sketches"]) == 1
+    assert result["sketches"][0]["fully_constrained"] is True
+    assert result["sketches"][0]["dof"] == 0
+    assert document.CSMountHoles.TypeId == "PartDesign::Hole"
+    assert document.CSMountHoles.HoleCutType == "Countersink"
+    assert document.CSMountHoles.DrillPoint == "Flat"
+    assert document.CSMountHoles.DepthType == "Dimension"
+    assert ("Diameter", "Fasteners.HoleDiameter") in document.CSMountHoles.ExpressionEngine
+    assert (
+        "HoleCutDiameter",
+        "Fasteners.CountersinkDiameter",
+    ) in document.CSMountHoles.ExpressionEngine
+    assert (
+        "HoleCutCountersinkAngle",
+        "Fasteners.CountersinkAngle",
+    ) in document.CSMountHoles.ExpressionEngine
+    assert ("Depth", "Fasteners.HoleDepth") in document.CSMountHoles.ExpressionEngine
+    assert document.Body.Shape.isValid()
+    assert len(document.Body.Shape.Solids) == 1
+    assert float(document.Body.Shape.Volume) < before_volume
+
+    cones = _cone_faces(document.Body.Shape)
+    assert len(cones) == 4
+    for cone in cones:
+        half_angle_deg = math.degrees(abs(float(cone.Surface.SemiAngle)))
+        assert half_angle_deg == pytest.approx(45.0, abs=0.5)
+
+    audit = bridge.execute(
+        "audit_geometry",
+        {
+            "doc_name": document.Name,
+            "object_names": ["Body"],
+            "force_bop_check": True,
+        },
+    )
+    assert audit["valid_geometry"] is True
+    assert audit["objects"][0]["bop_check"]["valid"] is True
+
+    # VarSet sweep: verify zero recompute errors and updated cone angle (82 -> 41 deg half-angle)
+    model.call(
+        "set_parameter",
+        {"container_name": "Fasteners", "parameter_name": "HoleDiameter", "value": 4.5},
+    )
+    model.call(
+        "set_parameter",
+        {
+            "container_name": "Fasteners",
+            "parameter_name": "CountersinkDiameter",
+            "value": 9.0,
+        },
+    )
+    model.call(
+        "set_parameter",
+        {
+            "container_name": "Fasteners",
+            "parameter_name": "CountersinkAngle",
+            "value": 82.0,
+        },
+    )
+    assert "Error" not in getattr(document.CSMountHoles, "State", [])
+    assert document.Body.Shape.isValid()
+    assert len(document.Body.Shape.Solids) == 1
+    cones_after = _cone_faces(document.Body.Shape)
+    assert len(cones_after) == 4
+    for cone in cones_after:
+        half_angle_deg = math.degrees(abs(float(cone.Surface.SemiAngle)))
+        assert half_angle_deg == pytest.approx(41.0, abs=0.5)
+
+
+def test_countersunk_hole_pattern_through_all_reversed_dressup_and_rollback(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    import math
+
+    import FreeCAD as App
+
+    bridge, document = modeling_session
+    model = Model(bridge)
+    _build_centered_plate(model, half_x=30.0, half_y=20.0)
+    # Attach to XY_Plane (z=0, normal +Z): reversed=True cuts +Z into the plate.
+    before_volume = float(document.Body.Shape.Volume)
+    cs_result = model.call(
+        "add_countersunk_hole_pattern",
+        {
+            "body_name": "Body",
+            "support_name": "XY_Plane",
+            "object_name": "BottomCS",
+            "hole_cut_type": "countersink",
+            "centers": [[-15.0, 0.0], [15.0, 0.0]],
+            "hole_diameter": 4.0,
+            "countersink_diameter": 8.0,
+            "through_all": True,
+            "reversed": True,
+        },
+    )
+    assert cs_result["through_all"] is True
+    assert cs_result["reversed"] is True
+    assert document.BottomCSHoles.DepthType == "ThroughAll"
+    assert document.BottomCSHoles.Reversed is True
+    assert len(document.Body.Shape.Solids) == 1
+    assert document.Body.Shape.isValid()
+    assert float(document.Body.Shape.Volume) < before_volume
+    cones = _cone_faces(document.Body.Shape)
+    assert len(cones) == 2
+    for cone in cones:
+        assert math.degrees(abs(float(cone.Surface.SemiAngle))) == pytest.approx(
+            45.0, abs=0.5
+        )
+
+    # Test counterbore with through_all=True and reversed=True
+    volume_after_cs = float(document.Body.Shape.Volume)
+    cb_result = model.call(
+        "add_countersunk_hole_pattern",
+        {
+            "body_name": "Body",
+            "support_name": "XY_Plane",
+            "object_name": "BottomCB",
+            "hole_cut_type": "counterbore",
+            "centers": [[0.0, -10.0]],
+            "hole_diameter": 3.4,
+            "countersink_diameter": 6.2,
+            "countersink_depth": 3.0,
+            "through_all": True,
+            "reversed": True,
+        },
+    )
+    assert cb_result["hole_cut_type"] == "counterbore"
+    assert cb_result["through_all"] is True
+    assert cb_result["reversed"] is True
+    assert document.BottomCBHoles.Type == "ThroughAll"
+    assert document.BottomCBHoles.Reversed is True
+    assert document.BottomCBCountersinks.Reversed is True
+    assert len(document.Body.Shape.Solids) == 1
+    assert document.Body.Shape.isValid()
+    assert float(document.Body.Shape.Volume) < volume_after_cs
+
+    # Test dress-up rebase (ADR-0019) with hole_cut_type="countersink"
+    name2 = "CountersinkDressupDoc"
+    if name2 in App.listDocuments():
+        App.closeDocument(name2)
+    doc2 = App.newDocument(name2)
+    try:
+        App.setActiveDocument(name2)
+        m2 = Model(bridge)
+        _build_centered_plate(m2, half_x=30.0, half_y=20.0)
+        edge_name = next(
+            f"Edge{i}"
+            for i, edge in enumerate(doc2.BasePad.Shape.Edges, start=1)
+            if abs(float(edge.BoundBox.ZLength) - 10.0) < 1e-6
+            and float(edge.CenterOfMass.x) > 29.0
+            and float(edge.CenterOfMass.y) > 19.0
+        )
+        m2.call(
+            "add_dressup",
+            {
+                "body_name": "Body",
+                "base_name": "BasePad",
+                "dressup_type": "fillet",
+                "object_name": "CornerFillet",
+                "sub_elements": [edge_name],
+                "size": 2.0,
+            },
+        )
+        m2.call(
+            "add_datum_plane",
+            {
+                "body_name": "Body",
+                "object_name": "TopPlane",
+                "support_name": "XY_Plane",
+                "offset_z": 10.0,
+            },
+        )
+        inserted = m2.call(
+            "add_countersunk_hole_pattern",
+            {
+                "body_name": "Body",
+                "support_name": "TopPlane",
+                "object_name": "RebasedCS",
+                "hole_cut_type": "countersink",
+                "centers": [[-10.0, 0.0], [10.0, 0.0]],
+                "hole_diameter": 4.0,
+                "countersink_diameter": 8.0,
+                "hole_depth": 6.0,
+            },
+        )
+        assert inserted["dressup_insertion"] is not None
+        assert "CornerFillet" in inserted["dressup_insertion"]["inserted_before"]
+        assert inserted["dressup_insertion"]["restored_tip"] == "CornerFillet"
+        assert doc2.Body.Tip is doc2.CornerFillet
+        assert doc2.Body.Shape.isValid()
+        assert len(doc2.Body.Shape.Solids) == 1
+        assert len(_cone_faces(doc2.Body.Shape)) == 2
+    finally:
+        if name2 in App.listDocuments():
+            App.closeDocument(name2)
+        if document.Name in App.listDocuments():
+            App.setActiveDocument(document.Name)
+
+    # Validation errors, atomic rollback, and REVISION_MISMATCH
+    objs_before = {obj.Name for obj in document.Objects}
+    group_before = {obj.Name for obj in document.Body.Group}
+    tip_before = document.Body.Tip.Name
+    rev_before = model.revision
+
+    with pytest.raises(WalterRpcError) as bad_depth:
+        bridge.execute(
+            "add_countersunk_hole_pattern",
+            {
+                "body_name": "Body",
+                "support_name": "XY_Plane",
+                "object_name": "BadCSDepth",
+                "hole_cut_type": "countersink",
+                "centers": [[0.0, 10.0]],
+                "hole_diameter": 4.0,
+                "countersink_diameter": 8.0,
+                "hole_depth": 5.0,
+                "countersink_depth": 2.0,
+                "expected_revision": rev_before,
+            },
+        )
+    assert bad_depth.value.error_code == "INVALID_REQUEST"
+    assert {obj.Name for obj in document.Objects} == objs_before
+    assert {obj.Name for obj in document.Body.Group} == group_before
+    assert document.Body.Tip.Name == tip_before
+
+    with pytest.raises(WalterRpcError) as bad_through_expr:
+        bridge.execute(
+            "add_countersunk_hole_pattern",
+            {
+                "body_name": "Body",
+                "support_name": "XY_Plane",
+                "object_name": "BadThroughExpr",
+                "hole_cut_type": "countersink",
+                "centers": [[0.0, 10.0]],
+                "hole_diameter": 4.0,
+                "countersink_diameter": 8.0,
+                "through_all": True,
+                "hole_depth_expression": "Fasteners.HoleDepth",
+                "expected_revision": rev_before,
+            },
+        )
+    assert bad_through_expr.value.error_code == "INVALID_REQUEST"
+    assert {obj.Name for obj in document.Objects} == objs_before
+
+    with pytest.raises(WalterRpcError) as rev_exc:
+        bridge.execute(
+            "add_countersunk_hole_pattern",
+            {
+                "body_name": "Body",
+                "support_name": "XY_Plane",
+                "object_name": "StaleCS",
+                "hole_cut_type": "countersink",
+                "centers": [[0.0, 10.0]],
+                "hole_diameter": 4.0,
+                "countersink_diameter": 8.0,
+                "through_all": True,
                 "expected_revision": rev_before + 99,
             },
         )

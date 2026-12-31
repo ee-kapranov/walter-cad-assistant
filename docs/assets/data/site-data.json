@@ -11,8 +11,8 @@
     "mcp_tools": 76,
     "reusable_tools": 11,
     "adrs": 82,
-    "unit_tests": 571,
-    "headless_tests": 75,
+    "unit_tests": 574,
+    "headless_tests": 77,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
@@ -979,18 +979,22 @@
     {
       "name": "add_countersunk_hole_pattern",
       "category": "Modeling",
-      "description": "Create native fully constrained hole and countersink Pocket pairs as one transaction.",
+      "description": "Create native counterbore Pocket pairs or conical countersink PartDesign::Hole patterns.",
       "required_params": [
         "body_name",
         "support_name",
         "centers",
         "hole_diameter",
         "countersink_diameter",
-        "hole_depth",
-        "countersink_depth",
         "expected_revision"
       ],
       "optional_params": [
+        "hole_depth",
+        "countersink_depth",
+        "hole_cut_type",
+        "countersink_angle_deg",
+        "through_all",
+        "reversed",
         "object_name",
         "support_sub_element",
         "allow_generated_face",
@@ -998,6 +1002,7 @@
         "countersink_diameter_expression",
         "hole_depth_expression",
         "countersink_depth_expression",
+        "countersink_angle_expression",
         "doc_name"
       ]
     },
@@ -2551,10 +2556,10 @@
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 571,
-    "unit_test_functions": 430,
-    "unit_test_files": 40,
-    "headless_tests": 75,
+    "unit_tests": 574,
+    "unit_test_functions": 433,
+    "unit_test_files": 41,
+    "headless_tests": 77,
     "headless_test_files": 15,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",
