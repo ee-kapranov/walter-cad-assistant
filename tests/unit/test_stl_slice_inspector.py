@@ -12,7 +12,15 @@ import pytest
 
 from knowledge.index import EngineeringKnowledgeIndex
 from walter_bridge.analysis import inspect_stl_slices
+from walter_bridge.mesh_slices import (
+    _load_mesh_file,
+    _parse_3mf_file,
+    _parse_stl_bytes,
+    build_slice_verification_payload,
+)
 from walter_bridge.protocol import WalterRpcError
+from walter_mcp.server import run_reusable_tool as run_reusable_tool_tool
+from walter_mcp.verification_log import VerificationLogStore
 from walter_tools.loader import ToolLoader
 from walter_tools.sdk import validate_tool_source
 
@@ -407,3 +415,214 @@ def test_knowledge_card_and_fts5_fdm_rule(tmp_path: Path) -> None:
     )
     assert match["kind"] == "anti_pattern"
     assert "stl_slice_inspector" in match["data"]["recommended_default"]
+
+
+def _write_large_grid_box_3mf(path: Path, *, per_side: int = 10, z_rows: int = 1300) -> int:
+    """Create a watertight >100k-triangle 3MF box with subdivided vertical walls."""
+    ring_xy: list[tuple[float, float]] = []
+    size = 20.0
+    height = 10.0
+    for i in range(per_side):
+        ring_xy.append((size * i / per_side, 0.0))
+    for i in range(per_side):
+        ring_xy.append((size, size * i / per_side))
+    for i in range(per_side):
+        ring_xy.append((size * (1.0 - i / per_side), size))
+    for i in range(per_side):
+        ring_xy.append((0.0, size * (1.0 - i / per_side)))
+    ring_n = len(ring_xy)
+
+    verts: list[str] = []
+    for r in range(z_rows + 1):
+        z = height * r / z_rows
+        for x, y in ring_xy:
+            verts.append(f'<vertex x="{x:.4f}" y="{y:.4f}" z="{z:.4f}"/>')
+    bottom_center = (z_rows + 1) * ring_n
+    top_center = bottom_center + 1
+    verts.append('<vertex x="10.0000" y="10.0000" z="0.0000"/>')
+    verts.append(f'<vertex x="10.0000" y="10.0000" z="{height:.4f}"/>')
+
+    tris: list[str] = []
+    for r in range(z_rows):
+        row0 = r * ring_n
+        row1 = (r + 1) * ring_n
+        for i in range(ring_n):
+            j = (i + 1) % ring_n
+            a = row0 + i
+            b = row0 + j
+            c = row1 + j
+            d = row1 + i
+            tris.append(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>')
+            tris.append(f'<triangle v1="{a}" v2="{c}" v3="{d}"/>')
+    top_row = z_rows * ring_n
+    for i in range(ring_n):
+        j = (i + 1) % ring_n
+        tris.append(f'<triangle v1="{bottom_center}" v2="{j}" v3="{i}"/>')
+        tris.append(f'<triangle v1="{top_center}" v2="{top_row + i}" v3="{top_row + j}"/>')
+
+    xml_payload = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+        '<resources><object id="1" type="model"><mesh>'
+        f'<vertices>{"".join(verts)}</vertices>'
+        f'<triangles>{"".join(tris)}</triangles>'
+        '</mesh></object></resources>'
+        '<build><item objectid="1"/></build>'
+        '</model>'
+    )
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("3D/3dmodel.model", xml_payload)
+    return len(tris)
+
+
+def test_build_slice_verification_payload_statuses_and_defects(tmp_path: Path) -> None:
+    # 1. Passing solid cube
+    ok_stl = tmp_path / "ok.stl"
+    _write_binary_stl(ok_stl, _box_triangles(0.0, 0.0, 0.0, 20.0, 20.0, 10.0))
+    ok_res = inspect_stl_slices(
+        None,
+        {"file_path": str(ok_stl), "axis": "Z", "offsets_mm": [5.0], "min_wall_thickness_mm": 1.2},
+    )
+    ok_payload = build_slice_verification_payload(ok_res)
+    assert ok_payload["check_type"] == "dfm"
+    assert ok_payload["status"] == "pass"
+    assert ok_payload["part_ref"] == "ok.stl"
+    assert ok_payload["defects"] == []
+    assert ok_payload["metrics"]["pass_checks"] is True
+
+    # 2. Thin-wall-only watertight mesh -> warning
+    outer = _box_triangles(0.0, 0.0, 0.0, 20.0, 20.0, 10.0)
+    inner_raw = _box_triangles(0.4, 0.4, 0.4, 19.6, 19.6, 9.6)
+    inner_flipped = [(a, c, b) for (a, b, c) in inner_raw]
+    thin_stl = tmp_path / "thin.stl"
+    _write_binary_stl(thin_stl, outer + inner_flipped)
+    thin_res = inspect_stl_slices(
+        None,
+        {
+            "file_path": str(thin_stl),
+            "axis": "Z",
+            "offsets_mm": [5.0],
+            "min_wall_thickness_mm": 1.2,
+        },
+    )
+    thin_payload = build_slice_verification_payload(thin_res, part_ref="EnclosureBody")
+    assert thin_payload["status"] == "warning"
+    assert thin_payload["part_ref"] == "EnclosureBody"
+    assert thin_payload["defects"]
+    assert all(d["severity"] == "warning" for d in thin_payload["defects"])
+    assert thin_payload["defects"][0]["measured"] < 1.2
+    assert thin_payload["defects"][0]["expected"] == 1.2
+
+    # 3. Open mesh / non-manifold -> fail with major/critical severity
+    broken_stl = tmp_path / "broken.stl"
+    _write_binary_stl(broken_stl, _box_triangles(0.0, 0.0, 0.0, 10.0, 10.0, 10.0)[:-1])
+    broken_res = inspect_stl_slices(
+        None,
+        {"file_path": str(broken_stl), "axis": "Z", "offsets_mm": [5.0]},
+    )
+    broken_payload = build_slice_verification_payload(broken_res)
+    assert broken_payload["status"] == "fail"
+    assert any(d["severity"] in ("major", "critical") for d in broken_payload["defects"])
+
+
+def test_record_verification_opt_in_and_unsaved_warning(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stl_path = tmp_path / "part.stl"
+    _write_binary_stl(stl_path, _box_triangles(0.0, 0.0, 0.0, 20.0, 20.0, 10.0))
+
+    with pytest.raises(WalterRpcError, match="boolean"):
+        inspect_stl_slices(
+            None,
+            {"file_path": str(stl_path), "record_verification": "yes"},
+        )
+
+    fcstd_path = tmp_path / "bracket.FCStd"
+    base_result = inspect_stl_slices(
+        None,
+        {"file_path": str(stl_path), "axis": "Z", "offsets_mm": [5.0], "record_verification": True},
+    )
+    assert "record_verification" not in base_result
+
+    # Default (omitted / False) writes nothing to walter_docs/
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda *_args, **_kwargs: {
+            **base_result,
+            "file_path": str(fcstd_path),
+            "state_revision": 4,
+        },
+    )
+    no_rec = run_reusable_tool_tool(
+        "stl_slice_inspector",
+        {"file_path": str(stl_path), "axis": "Z", "offsets_mm": [5.0]},
+        4,
+    )
+    assert "verification_record_id" not in no_rec
+    assert not (tmp_path / "walter_docs" / "verification.json").exists()
+
+    # Opt-in record_verification=True writes verification.json + VERIFICATION.md
+    with_rec = run_reusable_tool_tool(
+        "stl_slice_inspector",
+        {
+            "file_path": str(stl_path),
+            "axis": "Z",
+            "offsets_mm": [5.0],
+            "record_verification": True,
+        },
+        4,
+    )
+    assert with_rec["verification_record_id"]
+    entries = VerificationLogStore(tmp_path).read()["entries"]
+    assert len(entries) == 1
+    assert entries[0]["check_type"] == "dfm"
+    assert entries[0]["status"] == "pass"
+    assert entries[0]["source"] == "auto:stl_slice_inspector"
+    assert entries[0]["state_revision"] == 4
+    assert (tmp_path / "walter_docs" / "VERIFICATION.md").is_file()
+
+    # Unsaved document (missing file_path) emits warning without failing
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda *_args, **_kwargs: dict(base_result),
+    )
+    unsaved = run_reusable_tool_tool(
+        "stl_slice_inspector",
+        {"file_path": str(stl_path), "record_verification": True},
+        0,
+    )
+    assert unsaved["summary"]["pass_checks"] is True
+    assert "verification_record_id" not in unsaved
+    assert "saved active FCStd" in unsaved["verification_log_warning"]
+
+
+def test_streaming_large_3mf_and_resource_guards(tmp_path: Path) -> None:
+    large_3mf = tmp_path / "large_grid.3mf"
+    tri_count = _write_large_grid_box_3mf(large_3mf, per_side=10, z_rows=1300)
+    assert tri_count > 100_000
+
+    res = inspect_stl_slices(
+        None,
+        {"file_path": str(large_3mf), "axis": "Z", "offsets_mm": [5.001]},
+    )
+    assert res["source"]["kind"] == "3mf"
+    assert res["source"]["facet_count"] == tri_count
+    assert res["source"]["is_solid"] is True
+    assert res["summary"]["pass_checks"] is True
+    assert res["slices"][0]["closed_contour_count"] == 1
+
+    # Decompressed XML size cap
+    with pytest.raises(WalterRpcError, match="maximum decompressed size"):
+        _parse_3mf_file(large_3mf, max_xml_bytes=1024)
+
+    # Facet count cap on 3MF and STL
+    with pytest.raises(WalterRpcError, match="maximum supported facet count"):
+        _parse_3mf_file(large_3mf, max_facets=100)
+
+    stl_path = tmp_path / "box.stl"
+    _write_binary_stl(stl_path, _box_triangles(0.0, 0.0, 0.0, 10.0, 10.0, 10.0))
+    with pytest.raises(WalterRpcError, match="maximum supported facet count"):
+        _parse_stl_bytes(stl_path.read_bytes(), max_facets=5)
+    with pytest.raises(WalterRpcError, match="maximum supported size"):
+        _load_mesh_file(stl_path, max_file_bytes=64)

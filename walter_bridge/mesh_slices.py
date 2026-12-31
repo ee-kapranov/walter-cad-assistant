@@ -37,6 +37,9 @@ _EPS_DEGEN = 1e-7
 _EPS_PARALLEL = 1e-12
 _MAX_SLICES = 200
 _MAX_WALL_SAMPLES = 400
+_MAX_MESH_FILE_BYTES = 256 * 1024 * 1024
+_MAX_3MF_XML_BYTES = 256 * 1024 * 1024
+_MAX_FACETS = 2_000_000
 _DEFAULT_SLICE_COUNT = 5
 _DEFAULT_MIN_WALL_MM = 1.2
 _DEFAULT_TOP_ANOMALIES = 10
@@ -169,48 +172,100 @@ def _build_plane_basis(params: dict[str, Any]) -> tuple[str, Vec3, Vec3, Vec3, V
     return axis_name, (0.0, 0.0, 0.0), u_axis, v_axis, n_axis
 
 
-def _weld_triangles(raw_triangles: list[tuple[Vec3, Vec3, Vec3]]) -> tuple[list[Vec3], list[Tri]]:
-    vertex_map: dict[tuple[int, int, int], int] = {}
-    vertices: list[Vec3] = []
-    facets: list[Tri] = []
-    for tri in raw_triangles:
+class _BoundedReader:
+    """File-like wrapper that enforces an upper bound on decompressed bytes read."""
+
+    def __init__(self, stream: Any, max_bytes: int, source_label: str) -> None:
+        self._stream = stream
+        self._max_bytes = max_bytes
+        self._source_label = source_label
+        self._bytes_read = 0
+
+    def read(self, size: int = -1) -> bytes:
+        chunk = self._stream.read() if size is None or size < 0 else self._stream.read(size)
+        if chunk:
+            self._bytes_read += len(chunk)
+            if self._bytes_read > self._max_bytes:
+                raise WalterRpcError(
+                    "MESH_FAILED",
+                    (
+                        f"3MF XML payload exceeds maximum decompressed size "
+                        f"({self._max_bytes} bytes): {self._source_label}"
+                    ),
+                )
+        return chunk
+
+
+class _MeshWelder:
+    """Incrementally welds triangle vertices and enforces a facet ceiling."""
+
+    def __init__(self, *, max_facets: int = _MAX_FACETS) -> None:
+        self._max_facets = max_facets
+        self._vertex_map: dict[tuple[int, int, int], int] = {}
+        self.vertices: list[Vec3] = []
+        self.facets: list[Tri] = []
+
+    def add_triangle(self, p0: Vec3, p1: Vec3, p2: Vec3) -> None:
         indices: list[int] = []
-        for point in tri:
+        for point in (p0, p1, p2):
             key = (
                 int(round(point[0] * _QUANT_WELD)),
                 int(round(point[1] * _QUANT_WELD)),
                 int(round(point[2] * _QUANT_WELD)),
             )
-            idx = vertex_map.get(key)
+            idx = self._vertex_map.get(key)
             if idx is None:
-                idx = len(vertices)
-                vertex_map[key] = idx
-                vertices.append(point)
+                idx = len(self.vertices)
+                self._vertex_map[key] = idx
+                self.vertices.append(point)
             indices.append(idx)
         if indices[0] != indices[1] and indices[1] != indices[2] and indices[0] != indices[2]:
-            facets.append((indices[0], indices[1], indices[2]))
-    return vertices, facets
+            if len(self.facets) >= self._max_facets:
+                raise WalterRpcError(
+                    "MESH_FAILED",
+                    f"Mesh exceeds maximum supported facet count ({self._max_facets})",
+                )
+            self.facets.append((indices[0], indices[1], indices[2]))
 
 
-def _parse_stl_bytes(raw: bytes) -> tuple[list[Vec3], list[Tri]]:
-    triangles: list[tuple[Vec3, Vec3, Vec3]] = []
+def _weld_triangles(
+    raw_triangles: list[tuple[Vec3, Vec3, Vec3]],
+    *,
+    max_facets: int = _MAX_FACETS,
+) -> tuple[list[Vec3], list[Tri]]:
+    welder = _MeshWelder(max_facets=max_facets)
+    for p0, p1, p2 in raw_triangles:
+        welder.add_triangle(p0, p1, p2)
+    return welder.vertices, welder.facets
+
+
+def _parse_stl_bytes(
+    raw: bytes,
+    *,
+    max_facets: int = _MAX_FACETS,
+) -> tuple[list[Vec3], list[Tri]]:
+    welder = _MeshWelder(max_facets=max_facets)
     if len(raw) >= 84:
         facet_count = struct.unpack_from("<I", raw, 80)[0]
         if 84 + 50 * facet_count == len(raw):
+            if facet_count > max_facets:
+                raise WalterRpcError(
+                    "MESH_FAILED",
+                    f"Mesh exceeds maximum supported facet count ({max_facets})",
+                )
             offset = 84
             for _ in range(facet_count):
                 vals = struct.unpack_from("<12fH", raw, offset)
-                triangles.append(
-                    (
-                        (float(vals[3]), float(vals[4]), float(vals[5])),
-                        (float(vals[6]), float(vals[7]), float(vals[8])),
-                        (float(vals[9]), float(vals[10]), float(vals[11])),
-                    )
+                welder.add_triangle(
+                    (float(vals[3]), float(vals[4]), float(vals[5])),
+                    (float(vals[6]), float(vals[7]), float(vals[8])),
+                    (float(vals[9]), float(vals[10]), float(vals[11])),
                 )
                 offset += 50
-            return _weld_triangles(triangles)
+            return welder.vertices, welder.facets
     text = raw.decode("utf-8", errors="ignore")
     current: list[Vec3] = []
+    parsed_count = 0
     for line in text.splitlines():
         stripped = line.strip()
         if stripped.startswith("vertex "):
@@ -218,11 +273,17 @@ def _parse_stl_bytes(raw: bytes) -> tuple[list[Vec3], list[Tri]]:
             if len(parts) >= 4:
                 current.append((float(parts[1]), float(parts[2]), float(parts[3])))
                 if len(current) == 3:
-                    triangles.append((current[0], current[1], current[2]))
+                    parsed_count += 1
+                    if parsed_count > max_facets:
+                        raise WalterRpcError(
+                            "MESH_FAILED",
+                            f"Mesh exceeds maximum supported facet count ({max_facets})",
+                        )
+                    welder.add_triangle(current[0], current[1], current[2])
                     current = []
-    if not triangles:
+    if parsed_count == 0:
         raise WalterRpcError("MESH_FAILED", "STL file contains no parseable triangles")
-    return _weld_triangles(triangles)
+    return welder.vertices, welder.facets
 
 
 def _xml_local_name(tag: str) -> str:
@@ -273,7 +334,16 @@ def _parse_3mf_matrix(raw: str | None) -> tuple[float, ...] | None:
     return tuple(parts)
 
 
-def _parse_3mf_file(path: Path) -> tuple[list[Vec3], list[Tri]]:
+def _parse_3mf_file(
+    path: Path,
+    *,
+    max_xml_bytes: int = _MAX_3MF_XML_BYTES,
+    max_facets: int = _MAX_FACETS,
+) -> tuple[list[Vec3], list[Tri]]:
+    objects: dict[str, dict[str, Any]] = {}
+    build_items: list[tuple[str, tuple[float, ...] | None]] = []
+    total_parsed_tris = 0
+
     try:
         with zipfile.ZipFile(path, "r") as archive:
             model_names = sorted(
@@ -285,73 +355,98 @@ def _parse_3mf_file(path: Path) -> tuple[list[Vec3], list[Tri]]:
                 (name for name in model_names if name.lower() == "3d/3dmodel.model"),
                 model_names[0],
             )
-            xml_bytes = archive.read(preferred)
-    except (zipfile.BadZipFile, OSError) as exc:
+            info = archive.getinfo(preferred)
+            if info.file_size > max_xml_bytes:
+                raise WalterRpcError(
+                    "MESH_FAILED",
+                    (
+                        f"3MF XML payload exceeds maximum decompressed size "
+                        f"({max_xml_bytes} bytes): {path}"
+                    ),
+                )
+            with archive.open(info, "r") as raw_stream:
+                bounded = _BoundedReader(raw_stream, max_xml_bytes, str(path))
+                stack: list[ET.Element] = []
+                current_obj_id: str | None = None
+                current_verts: list[Vec3] = []
+                current_tris: list[Tri] = []
+                current_components: list[tuple[str, tuple[float, ...] | None]] = []
+                for event, elem in ET.iterparse(bounded, events=("start", "end")):
+                    local = _xml_local_name(elem.tag)
+                    if event == "start":
+                        if local == "object":
+                            current_obj_id = elem.attrib.get("id")
+                            current_verts = []
+                            current_tris = []
+                            current_components = []
+                        stack.append(elem)
+                        continue
+                    if stack:
+                        stack.pop()
+                    if local == "vertex" and current_obj_id is not None:
+                        current_verts.append(
+                            (
+                                float(elem.attrib["x"]),
+                                float(elem.attrib["y"]),
+                                float(elem.attrib["z"]),
+                            )
+                        )
+                    elif local == "triangle" and current_obj_id is not None:
+                        total_parsed_tris += 1
+                        if total_parsed_tris > max_facets:
+                            raise WalterRpcError(
+                                "MESH_FAILED",
+                                f"Mesh exceeds maximum supported facet count ({max_facets})",
+                            )
+                        current_tris.append(
+                            (
+                                int(elem.attrib["v1"]),
+                                int(elem.attrib["v2"]),
+                                int(elem.attrib["v3"]),
+                            )
+                        )
+                    elif local == "component" and current_obj_id is not None:
+                        ref_id = elem.attrib.get("objectid")
+                        if ref_id:
+                            current_components.append(
+                                (ref_id, _parse_3mf_matrix(elem.attrib.get("transform")))
+                            )
+                    elif local == "object":
+                        if current_obj_id:
+                            objects[current_obj_id] = {
+                                "vertices": current_verts,
+                                "triangles": current_tris,
+                                "components": current_components,
+                            }
+                        current_obj_id = None
+                        current_verts = []
+                        current_tris = []
+                        current_components = []
+                    elif local == "item":
+                        ref_id = elem.attrib.get("objectid")
+                        if ref_id:
+                            build_items.append(
+                                (ref_id, _parse_3mf_matrix(elem.attrib.get("transform")))
+                            )
+                    elem.clear()
+                    if stack and local in ("vertex", "triangle", "component", "item", "object"):
+                        stack[-1].remove(elem)
+    except WalterRpcError:
+        raise
+    except (zipfile.BadZipFile, OSError, KeyError) as exc:
         raise WalterRpcError("MESH_FAILED", f"Cannot read 3MF archive {path}: {exc}") from exc
-
-    try:
-        root = ET.fromstring(xml_bytes)
     except ET.ParseError as exc:
         raise WalterRpcError("MESH_FAILED", f"Invalid 3MF model XML in {path}: {exc}") from exc
 
-    objects: dict[str, dict[str, Any]] = {}
-    build_items: list[tuple[str, tuple[float, ...] | None]] = []
-
-    for elem in root.iter():
-        local = _xml_local_name(elem.tag)
-        if local == "object":
-            obj_id = elem.attrib.get("id")
-            if not obj_id:
-                continue
-            verts: list[Vec3] = []
-            tris: list[Tri] = []
-            components: list[tuple[str, tuple[float, ...] | None]] = []
-            for child in elem:
-                child_name = _xml_local_name(child.tag)
-                if child_name == "mesh":
-                    for sub in child:
-                        sub_name = _xml_local_name(sub.tag)
-                        if sub_name == "vertices":
-                            for v in sub:
-                                if _xml_local_name(v.tag) == "vertex":
-                                    verts.append(
-                                        (
-                                            float(v.attrib["x"]),
-                                            float(v.attrib["y"]),
-                                            float(v.attrib["z"]),
-                                        )
-                                    )
-                        elif sub_name == "triangles":
-                            for t in sub:
-                                if _xml_local_name(t.tag) == "triangle":
-                                    tris.append(
-                                        (
-                                            int(t.attrib["v1"]),
-                                            int(t.attrib["v2"]),
-                                            int(t.attrib["v3"]),
-                                        )
-                                    )
-                elif child_name == "components":
-                    for comp in child:
-                        if _xml_local_name(comp.tag) == "component":
-                            ref_id = comp.attrib.get("objectid")
-                            if ref_id:
-                                components.append(
-                                    (ref_id, _parse_3mf_matrix(comp.attrib.get("transform")))
-                                )
-            objects[obj_id] = {"vertices": verts, "triangles": tris, "components": components}
-        elif local == "item":
-            ref_id = elem.attrib.get("objectid")
-            if ref_id:
-                build_items.append((ref_id, _parse_3mf_matrix(elem.attrib.get("transform"))))
-
-    raw_triangles: list[tuple[Vec3, Vec3, Vec3]] = []
+    welder = _MeshWelder(max_facets=max_facets)
+    emitted_any = False
 
     def _emit_object(
         obj_id: str,
         transform: tuple[float, ...] | None,
         seen: frozenset[str],
     ) -> None:
+        nonlocal emitted_any
         if obj_id in seen:
             return
         entry = objects.get(obj_id)
@@ -361,12 +456,11 @@ def _parse_3mf_file(path: Path) -> tuple[list[Vec3], list[Tri]]:
         verts = entry["vertices"]
         for i0, i1, i2 in entry["triangles"]:
             if i0 < len(verts) and i1 < len(verts) and i2 < len(verts):
-                raw_triangles.append(
-                    (
-                        _apply_3mf_transform(verts[i0], transform),
-                        _apply_3mf_transform(verts[i1], transform),
-                        _apply_3mf_transform(verts[i2], transform),
-                    )
+                emitted_any = True
+                welder.add_triangle(
+                    _apply_3mf_transform(verts[i0], transform),
+                    _apply_3mf_transform(verts[i1], transform),
+                    _apply_3mf_transform(verts[i2], transform),
                 )
         for comp_id, comp_transform in entry["components"]:
             _emit_object(comp_id, _compose_3mf_transforms(transform, comp_transform), next_seen)
@@ -374,12 +468,12 @@ def _parse_3mf_file(path: Path) -> tuple[list[Vec3], list[Tri]]:
     if build_items:
         for item_id, item_transform in build_items:
             _emit_object(item_id, item_transform, frozenset())
-    if not raw_triangles:
+    if not emitted_any:
         for obj_id in objects:
             _emit_object(obj_id, None, frozenset())
-    if not raw_triangles:
+    if not welder.facets:
         raise WalterRpcError("MESH_FAILED", f"3MF file contains no triangles: {path}")
-    return _weld_triangles(raw_triangles)
+    return welder.vertices, welder.facets
 
 
 def _edge_stats(facets: list[Tri]) -> tuple[bool, bool]:
@@ -395,7 +489,13 @@ def _edge_stats(facets: list[Tri]) -> tuple[bool, bool]:
     return is_solid, has_non_manifolds
 
 
-def _load_mesh_file(path: Path) -> tuple[list[Vec3], list[Tri], dict[str, Any], str]:
+def _load_mesh_file(
+    path: Path,
+    *,
+    max_file_bytes: int = _MAX_MESH_FILE_BYTES,
+    max_xml_bytes: int = _MAX_3MF_XML_BYTES,
+    max_facets: int = _MAX_FACETS,
+) -> tuple[list[Vec3], list[Tri], dict[str, Any], str]:
     if not path.is_file():
         raise WalterRpcError("MESH_FAILED", f"Mesh file not found: {path}")
     suffix = path.suffix.lower()
@@ -404,17 +504,29 @@ def _load_mesh_file(path: Path) -> tuple[list[Vec3], list[Tri], dict[str, Any], 
             "INVALID_REQUEST",
             f"Unsupported mesh file extension {suffix!r}; expected .stl or .3mf",
         )
+    file_size = path.stat().st_size
+    if file_size > max_file_bytes:
+        raise WalterRpcError(
+            "MESH_FAILED",
+            f"Mesh file exceeds maximum supported size ({max_file_bytes} bytes): {path}",
+        )
     try:
         import Mesh
 
         mesh = Mesh.read(str(path))
+        facet_count = int(mesh.CountFacets)
+        if facet_count > max_facets:
+            raise WalterRpcError(
+                "MESH_FAILED",
+                f"Mesh exceeds maximum supported facet count ({max_facets}): {path}",
+            )
         topo_points, topo_facets = mesh.Topology
         vertices = [(float(p.x), float(p.y), float(p.z)) for p in topo_points]
         facets = [(int(f[0]), int(f[1]), int(f[2])) for f in topo_facets]
         if not facets:
             raise WalterRpcError("MESH_FAILED", f"Mesh file contains no facets: {path}")
         metrics = {
-            "facet_count": int(mesh.CountFacets),
+            "facet_count": facet_count,
             "vertex_count": int(mesh.CountPoints),
             "is_solid": bool(mesh.isSolid()),
             "has_non_manifolds": bool(mesh.hasNonManifolds()),
@@ -429,10 +541,14 @@ def _load_mesh_file(path: Path) -> tuple[list[Vec3], list[Tri], dict[str, Any], 
         raise WalterRpcError("MESH_FAILED", f"FreeCAD failed to read mesh {path}: {exc}") from exc
 
     if suffix == ".stl":
-        vertices, facets = _parse_stl_bytes(path.read_bytes())
+        vertices, facets = _parse_stl_bytes(path.read_bytes(), max_facets=max_facets)
         loader = "python_stl"
     else:
-        vertices, facets = _parse_3mf_file(path)
+        vertices, facets = _parse_3mf_file(
+            path,
+            max_xml_bytes=max_xml_bytes,
+            max_facets=max_facets,
+        )
         loader = "python_3mf"
     is_solid, has_non_manifolds = _edge_stats(facets)
     metrics = {
@@ -1202,6 +1318,11 @@ def inspect_stl_slices(document: Any, params: dict[str, Any]) -> dict[str, Any]:
             "INVALID_REQUEST",
             "export_mesh_path is only valid together with object_name",
         )
+    if "record_verification" in params and not isinstance(params["record_verification"], bool):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "record_verification must be a boolean",
+        )
 
     axis_label, origin, u_axis, v_axis, n_axis = _build_plane_basis(params)
     min_wall_mm = _require_number(
@@ -1397,4 +1518,112 @@ def inspect_stl_slices(document: Any, params: dict[str, Any]) -> dict[str, Any]:
         "slices": reported_slices,
         "rendered_pngs": rendered_pngs,
         "limitations": list(_LIMITATIONS),
+    }
+
+
+def build_slice_verification_payload(
+    result: dict[str, Any],
+    *,
+    part_ref: str | None = None,
+) -> dict[str, Any]:
+    """Map an ``inspect_stl_slices`` result into ``VerificationLogStore`` fields."""
+    source = result.get("source") if isinstance(result.get("source"), dict) else {}
+    plane = result.get("plane") if isinstance(result.get("plane"), dict) else {}
+    thresholds = result.get("thresholds") if isinstance(result.get("thresholds"), dict) else {}
+    summary = result.get("summary") if isinstance(result.get("summary"), dict) else {}
+    top_anomalies = (
+        result.get("top_anomalies") if isinstance(result.get("top_anomalies"), list) else []
+    )
+
+    is_solid = source.get("is_solid")
+    open_breaks = int(summary.get("total_open_breaks") or 0)
+    non_manifold = int(summary.get("total_non_manifold_junctions") or 0)
+    self_intersections = int(summary.get("total_self_intersections") or 0)
+    pass_checks = summary.get("pass_checks") is True
+    if pass_checks:
+        status = "pass"
+    elif is_solid is False or open_breaks > 0 or non_manifold > 0 or self_intersections > 0:
+        status = "fail"
+    else:
+        status = "warning"
+
+    source_kind = str(source.get("kind") or "mesh")
+    raw_ref = str(source.get("ref") or "").strip()
+    resolved_part_ref: str | None
+    if isinstance(part_ref, str) and part_ref.strip():
+        resolved_part_ref = part_ref.strip()
+    elif raw_ref:
+        resolved_part_ref = (
+            Path(raw_ref).name
+            if source_kind in ("stl", "3mf", "object_exported")
+            else raw_ref
+        )
+    else:
+        resolved_part_ref = None
+
+    plane_mode = str(plane.get("mode") or "Z")
+    slice_count = int(result.get("slice_count") or 0)
+    global_min_wall = summary.get("global_min_wall_thickness_mm")
+    min_wall_text = (
+        f"{float(global_min_wall):.3f} mm" if isinstance(global_min_wall, (int, float)) else "n/a"
+    )
+    summary_text = (
+        f"STL/3MF slice QA ({source_kind}, {plane_mode}, {slice_count} slice(s)): "
+        f"pass={pass_checks}, open_breaks={open_breaks}, "
+        f"non_manifold={non_manifold}, self_intersections={self_intersections}, "
+        f"min_wall={min_wall_text}."
+    )
+
+    metrics: dict[str, Any] = {
+        "source_kind": source_kind,
+        "plane_mode": plane_mode,
+        "slice_count": slice_count,
+        "anomalous_slice_count": int(result.get("anomalous_slice_count") or 0),
+        "facet_count": int(source.get("facet_count") or 0),
+        "is_solid": bool(is_solid) if is_solid is not None else None,
+        "total_open_breaks": open_breaks,
+        "total_non_manifold_junctions": non_manifold,
+        "total_self_intersections": self_intersections,
+        "global_min_wall_thickness_mm": global_min_wall,
+        "min_wall_thickness_threshold_mm": thresholds.get("min_wall_thickness_mm"),
+        "pass_checks": pass_checks,
+    }
+
+    severity_map = {
+        "NON_MANIFOLD_JUNCTION": "critical",
+        "OPEN_CONTOUR_BREAK": "major",
+        "SELF_INTERSECTION": "major",
+        "THIN_WALL_OR_BRIDGE": "warning",
+    }
+    defects: list[dict[str, Any]] = []
+    for item in top_anomalies[:50]:
+        if not isinstance(item, dict):
+            continue
+        code = str(item.get("code") or "SLICE_ANOMALY")
+        slice_idx = item.get("slice_index")
+        offset_mm = item.get("offset_mm")
+        if slice_idx is not None and offset_mm is not None:
+            target = f"slice {slice_idx} ({offset_mm} mm)"
+        elif slice_idx is not None:
+            target = f"slice {slice_idx}"
+        else:
+            target = code
+        defect: dict[str, Any] = {
+            "severity": severity_map.get(code, "major"),
+            "target": target,
+            "message": str(item.get("detail") or code),
+        }
+        if item.get("measured_mm") is not None:
+            defect["measured"] = item["measured_mm"]
+        if item.get("threshold_mm") is not None:
+            defect["expected"] = item["threshold_mm"]
+        defects.append(defect)
+
+    return {
+        "check_type": "dfm",
+        "status": status,
+        "summary": summary_text,
+        "part_ref": resolved_part_ref,
+        "metrics": metrics,
+        "defects": defects,
     }
