@@ -44,6 +44,9 @@ EXPECTED_DOMAINS = {
     "enclosures_electronics",
     "mechanisms_gears",
     "tooling_jigs",
+    "furniture",
+    "automotive",
+    "home",
 }
 
 
@@ -312,6 +315,12 @@ def test_domain_engineering_profiles_present_and_high_signal() -> None:
     assert "DIN 6885" in gears and "GT2" in gears
     tooling = (DOMAINS_DIR / "tooling_jigs.md").read_text(encoding="utf-8")
     assert "3-2-1" in tooling and "DIN 179" in tooling
+    furniture = (DOMAINS_DIR / "furniture.md").read_text(encoding="utf-8")
+    assert "32 mm" in furniture and "dogbone" in furniture.lower()
+    automotive = (DOMAINS_DIR / "automotive.md").read_text(encoding="utf-8")
+    assert "10.9" in automotive and "Viton" in automotive
+    home = (DOMAINS_DIR / "home.md").read_text(encoding="utf-8")
+    assert "keyhole" in home.lower() and "PETG" in home
 
 
 def test_configure_antigravity_installs_atomically_and_preserves_other_agents(
