@@ -278,5 +278,11 @@ run:8
 ### walter_tools/tools/modeling/cantilever_snap_fit.py (4.6 KB, 112 lines)
 run:25
 
+### walter_tools/tools/modeling/captive_nut_pocket.py (22.1 KB, 592 lines)
+run:240
+
 ### walter_tools/tools/modeling/enclosure_lip_and_groove.py (2.3 KB, 70 lines)
 run:28
+
+### walter_tools/tools/modeling/fdm_insert_boss.py (17.2 KB, 502 lines)
+run:198

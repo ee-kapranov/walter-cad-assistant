@@ -1207,6 +1207,397 @@
       "verified_freecad_version": "26.3.0",
       "module": "walter_tools.tools.analysis.stl_slice_inspector",
       "entrypoint": "run"
+    },
+    {
+      "id": "fdm_insert_boss",
+      "version": "1.0.0",
+      "category": "modeling",
+      "description": "Create VarSet-driven native FDM heat-set or press-fit insert bosses (M2-M6: ruthex, cnc_kitchen, voron, press_fit) with radial wall validation, TNP-safe plane support, and optional 90-degree lead-in chamfer.",
+      "tags": [
+        "fdm",
+        "insert",
+        "heat-set",
+        "ruthex",
+        "cnc-kitchen",
+        "voron",
+        "press-fit",
+        "boss",
+        "native",
+        "parametric"
+      ],
+      "min_freecad_version": "1.0",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "body_name",
+          "centers",
+          "thread_size",
+          "boss_height_mm"
+        ],
+        "properties": {
+          "body_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "support_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "centers": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "thread_size": {
+            "type": "string",
+            "enum": [
+              "M2",
+              "M2.5",
+              "M3",
+              "M4",
+              "M5",
+              "M6"
+            ]
+          },
+          "insert_standard": {
+            "type": "string",
+            "enum": [
+              "ruthex",
+              "cnc_kitchen",
+              "voron",
+              "press_fit"
+            ]
+          },
+          "boss_height_mm": {
+            "type": "number",
+            "minimum": 0.001
+          },
+          "min_wall_mm": {
+            "type": "number",
+            "minimum": 0.001
+          },
+          "boss_od_mm": {
+            "type": "number",
+            "minimum": 0.001
+          },
+          "bore_diameter_mm": {
+            "type": "number",
+            "minimum": 0.001
+          },
+          "bore_depth_mm": {
+            "type": "number",
+            "minimum": 0.001
+          },
+          "lead_in_chamfer_mm": {
+            "type": "number",
+            "minimum": 0
+          },
+          "varset_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "pad_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "bore_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "boss_sketch_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "bore_sketch_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "top_datum_name": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "returns": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "body_name",
+          "varset_name",
+          "created_features",
+          "top_datum_name",
+          "computed_od_mm",
+          "bore_diameter_mm",
+          "bore_depth_mm",
+          "radial_wall_mm",
+          "lead_in_chamfer_mm",
+          "boss_count",
+          "fully_constrained",
+          "bop_valid"
+        ],
+        "properties": {
+          "body_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "varset_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "created_features": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "top_datum_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "computed_od_mm": {
+            "type": "number"
+          },
+          "bore_diameter_mm": {
+            "type": "number"
+          },
+          "bore_depth_mm": {
+            "type": "number"
+          },
+          "radial_wall_mm": {
+            "type": "number"
+          },
+          "lead_in_chamfer_mm": {
+            "type": "number"
+          },
+          "boss_count": {
+            "type": "integer"
+          },
+          "fully_constrained": {
+            "type": "boolean"
+          },
+          "bop_valid": {
+            "type": "boolean"
+          }
+        }
+      },
+      "native_objects_created": [
+        "App::VarSet",
+        "Sketcher::SketchObject",
+        "PartDesign::Pad",
+        "PartDesign::Plane",
+        "PartDesign::Hole",
+        "PartDesign::Pocket"
+      ],
+      "usage_count": 0,
+      "test_status": "passing",
+      "source_sha256": "f5a41e74a170376a363ac4f300cf5a8d4cc4ffd973842f9f4ae861acc907aba1",
+      "verified_at": "2026-12-31T00:00:00+00:00",
+      "verified_freecad_version": "26.3.0",
+      "module": "walter_tools.tools.modeling.fdm_insert_boss",
+      "entrypoint": "run"
+    },
+    {
+      "id": "captive_nut_pocket",
+      "version": "1.0.0",
+      "category": "modeling",
+      "description": "Create VarSet-driven native captive nut pockets (M2-M8: hex DIN 934 and square DIN 562) with drop-in or side-slot entry, configurable clearance, and optional sacrificial bridging membrane.",
+      "tags": [
+        "fdm",
+        "nut",
+        "captive",
+        "din934",
+        "din562",
+        "hex",
+        "square",
+        "sacrificial-bridge",
+        "pocket",
+        "native",
+        "parametric"
+      ],
+      "min_freecad_version": "1.0",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "body_name",
+          "center",
+          "thread_size"
+        ],
+        "properties": {
+          "body_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "support_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "center": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "number"
+            }
+          },
+          "thread_size": {
+            "type": "string",
+            "enum": [
+              "M2",
+              "M2.5",
+              "M3",
+              "M4",
+              "M5",
+              "M6",
+              "M8"
+            ]
+          },
+          "nut_type": {
+            "type": "string",
+            "enum": [
+              "hex_din934",
+              "square_din562"
+            ]
+          },
+          "xy_clearance_mm": {
+            "type": "number",
+            "minimum": 0
+          },
+          "z_clearance_mm": {
+            "type": "number",
+            "minimum": 0
+          },
+          "pocket_depth_mm": {
+            "type": "number",
+            "minimum": 0.001
+          },
+          "side_slot": {
+            "type": "boolean"
+          },
+          "slot_length_mm": {
+            "type": "number",
+            "minimum": 0.001
+          },
+          "slot_offset_z_mm": {
+            "type": "number"
+          },
+          "rotation_deg": {
+            "type": "number"
+          },
+          "sacrificial_bridge_mm": {
+            "type": "number",
+            "minimum": 0
+          },
+          "bolt_clearance_mm": {
+            "type": "number",
+            "minimum": 0
+          },
+          "bolt_hole_depth_mm": {
+            "type": "number",
+            "minimum": 0
+          },
+          "reversed": {
+            "type": "boolean"
+          },
+          "varset_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "pocket_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sketch_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "bolt_pocket_name": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "returns": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "body_name",
+          "varset_name",
+          "pocket_name",
+          "bolt_pocket_name",
+          "across_flats_mm",
+          "pocket_across_flats_mm",
+          "nut_thickness_mm",
+          "pocket_depth_mm",
+          "sacrificial_bridge_mm",
+          "side_slot",
+          "fully_constrained",
+          "bop_valid"
+        ],
+        "properties": {
+          "body_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "varset_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "pocket_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "bolt_pocket_name": {
+            "type": "string"
+          },
+          "across_flats_mm": {
+            "type": "number"
+          },
+          "pocket_across_flats_mm": {
+            "type": "number"
+          },
+          "nut_thickness_mm": {
+            "type": "number"
+          },
+          "pocket_depth_mm": {
+            "type": "number"
+          },
+          "sacrificial_bridge_mm": {
+            "type": "number"
+          },
+          "side_slot": {
+            "type": "boolean"
+          },
+          "fully_constrained": {
+            "type": "boolean"
+          },
+          "bop_valid": {
+            "type": "boolean"
+          }
+        }
+      },
+      "native_objects_created": [
+        "App::VarSet",
+        "Sketcher::SketchObject",
+        "PartDesign::Plane",
+        "PartDesign::Pocket"
+      ],
+      "usage_count": 0,
+      "test_status": "passing",
+      "source_sha256": "ec1bc57b2e6f8b90e5b5ef083e91bb0a6f1a848f773eb814cff399afe031738d",
+      "verified_at": "2026-12-31T00:00:00+00:00",
+      "verified_freecad_version": "26.3.0",
+      "module": "walter_tools.tools.modeling.captive_nut_pocket",
+      "entrypoint": "run"
     }
   ]
 }
