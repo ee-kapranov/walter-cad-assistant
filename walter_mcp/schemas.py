@@ -94,6 +94,17 @@ class ObjectPropertyReference(_StrictModel):
 FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
 Vector3Input = tuple[FiniteFloat, FiniteFloat, FiniteFloat]
 Vector2Input = tuple[FiniteFloat, FiniteFloat]
+CoordinateSpace = Literal["object_shape", "body_local", "world"]
+
+
+class MeasureEndpointInput(_StrictModel):
+    object_name: Annotated[str, Field(min_length=1)]
+    sub_element: Annotated[str, Field(min_length=1)] | None = None
+
+
+class MeasurePairInput(_StrictModel):
+    first: MeasureEndpointInput
+    second: MeasureEndpointInput
 
 
 class ClipPlaneInput(_StrictModel):
@@ -284,9 +295,11 @@ class QueryDocumentItem(_StrictModel):
                     "sketch",
                     "sketch_summary",
                     "sketch_dimensions",
+                    "spatial",
+                    "plane_basis",
                 ]
             ],
-            Field(min_length=1, max_length=7),
+            Field(min_length=1, max_length=9),
         ]
         | None
     ) = None
@@ -317,6 +330,7 @@ class QueryDocumentItem(_StrictModel):
         | None
     ) = None
     only_with_expressions: bool = False
+    coordinate_space: CoordinateSpace | None = None
     compact: bool | None = None
     offset: Annotated[int, Field(ge=0)] = 0
     limit: Annotated[int, Field(ge=1, le=200)] = 50

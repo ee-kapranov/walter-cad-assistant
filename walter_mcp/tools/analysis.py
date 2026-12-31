@@ -9,6 +9,7 @@ from pydantic import Field
 from walter_mcp import server as _srv
 from walter_mcp.audit import get_last_result_id
 from walter_mcp.schemas import (
+    MeasurePairInput,
     Vector2Input,
     Vector3Input,
     _params,
@@ -24,6 +25,11 @@ def audit_geometry(
         float,
         Field(ge=0, allow_inf_nan=False),
     ] = 0.05,
+    measure_pairs: Annotated[
+        list[MeasurePairInput],
+        Field(min_length=1, max_length=32),
+    ]
+    | None = None,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
     """Audit native geometry validity and thresholded pairwise interference read-only."""
@@ -33,6 +39,7 @@ def audit_geometry(
             doc_name=doc_name,
             object_names=object_names,
             interference_threshold=interference_threshold,
+            measure_pairs=measure_pairs,
         ),
     )
     if isinstance(result, dict):
@@ -66,6 +73,16 @@ def audit_geometry(
         collision_count = sum(
             1 for pair in pairs if isinstance(pair, dict) and pair.get("interference") is True
         )
+        metrics: dict[str, Any] = {
+            "valid_geometry": valid_geom,
+            "interference": has_interference,
+            "object_count": len(objects) or len(object_names),
+            "collision_count": collision_count,
+            "warning_count": len(warnings),
+            "interference_threshold": interference_threshold,
+        }
+        if isinstance(result.get("distance_measurements"), list):
+            metrics["distance_measurement_count"] = len(result["distance_measurements"])
         _auto_record_verification(
             result,
             check_type="geometry",
@@ -77,14 +94,7 @@ def audit_geometry(
             ),
             part_ref=", ".join(object_names),
             source="auto:audit_geometry",
-            metrics={
-                "valid_geometry": valid_geom,
-                "interference": has_interference,
-                "object_count": len(objects) or len(object_names),
-                "collision_count": collision_count,
-                "warning_count": len(warnings),
-                "interference_threshold": interference_threshold,
-            },
+            metrics=metrics,
             defects=defects[:50],
         )
     return result

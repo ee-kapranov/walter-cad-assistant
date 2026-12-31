@@ -9,6 +9,7 @@ from pydantic import Field
 from walter_mcp import server as _srv
 from walter_mcp.schemas import (
     BridgeHelloResponse,
+    CoordinateSpace,
     RequestStatusResponse,
     _params,
 )
@@ -172,9 +173,20 @@ def get_workbench_capabilities() -> dict[str, Any]:
 
 
 @server.tool()
-def get_selection(doc_name: str | None = None) -> dict[str, Any]:
+def get_selection(
+    doc_name: str | None = None,
+    coordinate_space: CoordinateSpace = "object_shape",
+) -> dict[str, Any]:
     """Resolve native FreeCAD selection to object geometry and feature provenance."""
-    return _srv.client.call("get_selection", _params(doc_name=doc_name))
+    return _srv.client.call(
+        "get_selection",
+        _params(
+            doc_name=doc_name,
+            coordinate_space=(
+                coordinate_space if coordinate_space != "object_shape" else None
+            ),
+        ),
+    )
 
 
 

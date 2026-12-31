@@ -9,6 +9,7 @@ from pydantic import Field
 
 from walter_mcp import server as _srv
 from walter_mcp.schemas import (
+    CoordinateSpace,
     QueryDocumentItem,
     Vector3Input,
     _params,
@@ -80,9 +81,11 @@ def query_document(
                 "sketch",
                 "sketch_summary",
                 "sketch_dimensions",
+                "spatial",
+                "plane_basis",
             ]
         ],
-        Field(min_length=1, max_length=7),
+        Field(min_length=1, max_length=9),
     ]
     | None = None,
     property_names: Annotated[
@@ -108,6 +111,7 @@ def query_document(
     ]
     | None = None,
     only_with_expressions: bool = False,
+    coordinate_space: CoordinateSpace = "object_shape",
     compact: bool = True,
     offset: Annotated[int, Field(ge=0)] = 0,
     limit: Annotated[int, Field(ge=1, le=200)] = 50,
@@ -140,6 +144,9 @@ def query_document(
                 fields=fields,
                 property_names=property_names,
                 shape_fields=shape_fields,
+                coordinate_space=(
+                    coordinate_space if coordinate_space != "object_shape" else None
+                ),
                 only_with_expressions=True if only_with_expressions else None,
                 offset=offset if offset != 0 else None,
             ),
@@ -156,6 +163,9 @@ def query_document(
             fields=fields,
             property_names=property_names,
             shape_fields=shape_fields,
+            coordinate_space=(
+                coordinate_space if coordinate_space != "object_shape" else None
+            ),
             only_with_expressions=True if only_with_expressions else None,
             compact=compact,
             offset=offset,
@@ -220,6 +230,7 @@ def query_sub_elements(
     ]
     | None = None,
     compact: bool = True,
+    coordinate_space: CoordinateSpace = "object_shape",
     offset: Annotated[int, Field(ge=0)] = 0,
     limit: Annotated[int, Field(ge=1, le=500)] = 100,
     doc_name: str | None = None,
@@ -243,6 +254,9 @@ def query_sub_elements(
             min_normal_alignment=min_normal_alignment,
             sort_by=sort_by,
             compact=compact,
+            coordinate_space=(
+                coordinate_space if coordinate_space != "object_shape" else None
+            ),
             offset=offset,
             limit=limit,
         ),
