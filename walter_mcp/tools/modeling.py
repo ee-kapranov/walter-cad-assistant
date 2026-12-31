@@ -515,19 +515,24 @@ def add_countersunk_hole_pattern(
     ],
     hole_diameter: Annotated[float, Field(gt=0)],
     countersink_diameter: Annotated[float, Field(gt=0)],
-    hole_depth: Annotated[float, Field(gt=0)],
-    countersink_depth: Annotated[float, Field(gt=0)],
     expected_revision: Annotated[int, Field(ge=0)],
+    hole_depth: Annotated[float, Field(gt=0)] | None = None,
+    countersink_depth: Annotated[float, Field(gt=0)] | None = None,
+    hole_cut_type: Literal["counterbore", "countersink"] = "counterbore",
+    countersink_angle_deg: Annotated[float, Field(gt=0, lt=180)] = 90.0,
+    through_all: bool = False,
+    reversed: bool = False,
     object_name: str = "CountersunkHoles",
     support_sub_element: str | None = None,
     allow_generated_face: bool = False,
-    hole_diameter_expression: str | None = Field(default=None, min_length=1),
-    countersink_diameter_expression: str | None = Field(default=None, min_length=1),
-    hole_depth_expression: str | None = Field(default=None, min_length=1),
-    countersink_depth_expression: str | None = Field(default=None, min_length=1),
+    hole_diameter_expression: Annotated[str, Field(min_length=1)] | None = None,
+    countersink_diameter_expression: Annotated[str, Field(min_length=1)] | None = None,
+    hole_depth_expression: Annotated[str, Field(min_length=1)] | None = None,
+    countersink_depth_expression: Annotated[str, Field(min_length=1)] | None = None,
+    countersink_angle_expression: Annotated[str, Field(min_length=1)] | None = None,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
-    """Create native fully constrained hole and countersink Pocket pairs as one transaction."""
+    """Create native counterbore Pocket pairs or conical countersink PartDesign::Hole patterns."""
     return _srv.client.call(
         "add_countersunk_hole_pattern",
         _params(
@@ -542,10 +547,19 @@ def add_countersunk_hole_pattern(
             countersink_diameter=countersink_diameter,
             hole_depth=hole_depth,
             countersink_depth=countersink_depth,
+            hole_cut_type=hole_cut_type,
+            countersink_angle_deg=(
+                countersink_angle_deg
+                if hole_cut_type == "countersink" or countersink_angle_deg != 90.0
+                else None
+            ),
+            through_all=True if through_all else None,
+            reversed=True if reversed else None,
             hole_diameter_expression=hole_diameter_expression,
             countersink_diameter_expression=countersink_diameter_expression,
             hole_depth_expression=hole_depth_expression,
             countersink_depth_expression=countersink_depth_expression,
+            countersink_angle_expression=countersink_angle_expression,
             doc_name=doc_name,
         ),
     )
