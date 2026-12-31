@@ -9,10 +9,10 @@
   },
   "counts": {
     "mcp_tools": 76,
-    "reusable_tools": 11,
+    "reusable_tools": 13,
     "adrs": 83,
-    "unit_tests": 580,
-    "headless_tests": 80,
+    "unit_tests": 444,
+    "headless_tests": 87,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
@@ -1459,6 +1459,70 @@
       "verified_freecad_version": "26.3.0",
       "native_objects_created": [],
       "required_params": []
+    },
+    {
+      "id": "fdm_insert_boss",
+      "category": "modeling",
+      "description": "Create VarSet-driven native FDM heat-set or press-fit insert bosses (M2-M6: ruthex, cnc_kitchen, voron, press_fit) with radial wall validation, TNP-safe plane support, and optional 90-degree lead-in chamfer.",
+      "tags": [
+        "fdm",
+        "insert",
+        "heat-set",
+        "ruthex",
+        "cnc-kitchen",
+        "voron",
+        "press-fit",
+        "boss",
+        "native",
+        "parametric"
+      ],
+      "test_status": "passing",
+      "verified_freecad_version": "26.3.0",
+      "native_objects_created": [
+        "App::VarSet",
+        "Sketcher::SketchObject",
+        "PartDesign::Pad",
+        "PartDesign::Plane",
+        "PartDesign::Hole",
+        "PartDesign::Pocket"
+      ],
+      "required_params": [
+        "body_name",
+        "centers",
+        "thread_size",
+        "boss_height_mm"
+      ]
+    },
+    {
+      "id": "captive_nut_pocket",
+      "category": "modeling",
+      "description": "Create VarSet-driven native captive nut pockets (M2-M8: hex DIN 934 and square DIN 562) with drop-in or side-slot entry, configurable clearance, and optional sacrificial bridging membrane.",
+      "tags": [
+        "fdm",
+        "nut",
+        "captive",
+        "din934",
+        "din562",
+        "hex",
+        "square",
+        "sacrificial-bridge",
+        "pocket",
+        "native",
+        "parametric"
+      ],
+      "test_status": "passing",
+      "verified_freecad_version": "26.3.0",
+      "native_objects_created": [
+        "App::VarSet",
+        "Sketcher::SketchObject",
+        "PartDesign::Plane",
+        "PartDesign::Pocket"
+      ],
+      "required_params": [
+        "body_name",
+        "center",
+        "thread_size"
+      ]
     }
   ],
   "adrs": [
@@ -2573,11 +2637,11 @@
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 580,
-    "unit_test_functions": 439,
-    "unit_test_files": 42,
-    "headless_tests": 80,
-    "headless_test_files": 16,
+    "unit_tests": 444,
+    "unit_test_functions": 444,
+    "unit_test_files": 43,
+    "headless_tests": 87,
+    "headless_test_files": 18,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",
       "tests/gui/run_phase5_launch_smoke.py",
