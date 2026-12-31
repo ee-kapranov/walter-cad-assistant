@@ -10,9 +10,9 @@
   "counts": {
     "mcp_tools": 76,
     "reusable_tools": 11,
-    "adrs": 81,
-    "unit_tests": 568,
-    "headless_tests": 70,
+    "adrs": 82,
+    "unit_tests": 571,
+    "headless_tests": 75,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
@@ -933,22 +933,27 @@
     {
       "name": "add_pattern",
       "category": "Modeling",
-      "description": "Create one native linear or polar PartDesign pattern from an existing feature.",
+      "description": "Create a native linear, polar, mirrored, or 2D MultiTransform PartDesign pattern.",
       "required_params": [
         "body_name",
-        "original_name",
         "expected_revision"
       ],
       "optional_params": [
+        "original_name",
+        "original_names",
         "pattern_type",
         "object_name",
         "label",
         "occurrences",
+        "occurrences_expression",
         "axis_name",
+        "mirror_plane_name",
         "length",
         "length_expression",
         "angle",
         "angle_expression",
+        "reversed",
+        "secondary_pattern",
         "doc_name"
       ]
     },
@@ -2528,15 +2533,28 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0082",
+      "href": "adr/0082-pattern-mirror-and-countersink-contracts.md",
+      "title": "Pattern Mirror, MultiTransform, and Countersink Hole Contracts",
+      "status": "Accepted",
+      "date": "2026-12-31",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 568,
-    "unit_test_functions": 427,
-    "unit_test_files": 39,
-    "headless_tests": 70,
+    "unit_tests": 571,
+    "unit_test_functions": 430,
+    "unit_test_files": 40,
+    "headless_tests": 75,
     "headless_test_files": 15,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",

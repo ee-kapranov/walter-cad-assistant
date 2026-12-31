@@ -1788,3 +1788,490 @@ def test_set_object_property_repoints_cross_document_link_and_tracks_delta(
         for name in (left_doc_name, right_doc_name, unsaved_doc_name):
             if name in App.listDocuments():
                 App.closeDocument(name)
+
+
+def _cylinder_faces(shape: Any) -> list[Any]:
+    return [
+        face
+        for face in shape.Faces
+        if face.Surface.__class__.__name__ == "Cylinder"
+    ]
+
+
+def _build_centered_plate(model: Model, *, half_x: float = 40.0, half_y: float = 30.0) -> None:
+    model.call("create_body", {"body_name": "Body", "label": "Pattern Body"})
+    model.call(
+        "create_sketch",
+        {
+            "body_name": "Body",
+            "object_name": "PlateSketch",
+            "support_name": "XY_Plane",
+        },
+    )
+    model.call(
+        "add_sketch_geometry_and_constraints",
+        {
+            "object_name": "PlateSketch",
+            "geometry": [
+                {"type": "line", "start": [-half_x, -half_y], "end": [half_x, -half_y]},
+                {"type": "line", "start": [half_x, -half_y], "end": [half_x, half_y]},
+                {"type": "line", "start": [half_x, half_y], "end": [-half_x, half_y]},
+                {"type": "line", "start": [-half_x, half_y], "end": [-half_x, -half_y]},
+            ],
+            "constraints": [
+                {
+                    "type": "coincident",
+                    "first_geometry": 0,
+                    "first_position": 2,
+                    "second_geometry": 1,
+                    "second_position": 1,
+                },
+                {
+                    "type": "coincident",
+                    "first_geometry": 1,
+                    "first_position": 2,
+                    "second_geometry": 2,
+                    "second_position": 1,
+                },
+                {
+                    "type": "coincident",
+                    "first_geometry": 2,
+                    "first_position": 2,
+                    "second_geometry": 3,
+                    "second_position": 1,
+                },
+                {
+                    "type": "coincident",
+                    "first_geometry": 3,
+                    "first_position": 2,
+                    "second_geometry": 0,
+                    "second_position": 1,
+                },
+                {"type": "horizontal", "geometry": 0},
+                {"type": "vertical", "geometry": 1},
+                {"type": "horizontal", "geometry": 2},
+                {"type": "vertical", "geometry": 3},
+                {"type": "distance_x", "geometry": 0, "position": 1, "value": -half_x},
+                {"type": "distance_y", "geometry": 0, "position": 1, "value": -half_y},
+                {"type": "length", "geometry": 0, "value": half_x * 2},
+                {"type": "length", "geometry": 1, "value": half_y * 2},
+            ],
+        },
+    )
+    model.call(
+        "add_pad",
+        {
+            "body_name": "Body",
+            "sketch_name": "PlateSketch",
+            "object_name": "BasePad",
+            "length": 10.0,
+        },
+    )
+
+
+def _add_circle_feature(
+    model: Model,
+    *,
+    feature_type: str,
+    sketch_name: str,
+    feature_name: str,
+    cx: float,
+    cy: float,
+    radius: float,
+    length: float,
+    offset_z: float = 10.0,
+) -> None:
+    support_name = "XY_Plane"
+    if offset_z != 0.0:
+        support_name = f"{sketch_name}Plane"
+        model.call(
+            "add_datum_plane",
+            {
+                "body_name": "Body",
+                "object_name": support_name,
+                "support_name": "XY_Plane",
+                "offset_z": offset_z,
+            },
+        )
+    model.call(
+        "create_sketch",
+        {
+            "body_name": "Body",
+            "object_name": sketch_name,
+            "support_name": support_name,
+        },
+    )
+    model.call(
+        "add_sketch_geometry_and_constraints",
+        {
+            "object_name": sketch_name,
+            "geometry": [{"type": "circle", "center": [cx, cy], "radius": radius}],
+            "constraints": [
+                {"type": "radius", "geometry": 0, "value": radius},
+                {"type": "distance_x", "geometry": 0, "position": 3, "value": cx},
+                {"type": "distance_y", "geometry": 0, "position": 3, "value": cy},
+            ],
+        },
+    )
+    model.call(
+        feature_type,
+        {
+            "body_name": "Body",
+            "sketch_name": sketch_name,
+            "object_name": feature_name,
+            "length": length,
+        },
+    )
+
+
+def test_add_pattern_mirrored_origin_and_datum_plane(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    model = Model(bridge)
+    _build_centered_plate(model)
+    _add_circle_feature(
+        model,
+        feature_type="add_pocket",
+        sketch_name="HoleSketch",
+        feature_name="HolePocket",
+        cx=12.0,
+        cy=10.0,
+        radius=2.5,
+        length=10.0,
+    )
+
+    mirrored_x = model.call(
+        "add_pattern",
+        {
+            "body_name": "Body",
+            "original_name": "HolePocket",
+            "pattern_type": "mirrored",
+            "mirror_plane_name": "YZ_Plane",
+            "object_name": "MirrorX",
+        },
+    )
+    assert mirrored_x["object"]["TypeId"] == "PartDesign::Mirrored"
+    assert mirrored_x["pattern_type"] == "mirrored"
+    assert mirrored_x["mirror_plane"]["TypeId"] == "App::Plane"
+    assert document.Body.Tip is document.MirrorX
+    assert len(document.Body.Shape.Solids) == 1
+    assert document.Body.Shape.isValid()
+    assert len(_cylinder_faces(document.Body.Shape)) == 2
+
+    model.call(
+        "add_datum_plane",
+        {
+            "body_name": "Body",
+            "object_name": "MidPlane",
+            "support_name": "XZ_Plane",
+        },
+    )
+    mirrored_y = model.call(
+        "add_pattern",
+        {
+            "body_name": "Body",
+            "original_name": "HolePocket",
+            "pattern_type": "mirrored",
+            "mirror_plane_name": "MidPlane",
+            "object_name": "MirrorY",
+        },
+    )
+    assert mirrored_y["object"]["TypeId"] == "PartDesign::Mirrored"
+    assert mirrored_y["mirror_plane"]["Name"] == "MidPlane"
+    assert document.Body.Tip is document.MirrorY
+    assert len(document.Body.Shape.Solids) == 1
+    assert document.Body.Shape.isValid()
+    cyls_after_y = _cylinder_faces(document.Body.Shape)
+    assert len(cyls_after_y) == 3
+    assert min(float(face.Surface.Center.y) for face in cyls_after_y) < 0.0
+
+
+def test_add_pattern_multi_originals_mirrored(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    model = Model(bridge)
+    _build_centered_plate(model)
+    _add_circle_feature(
+        model,
+        feature_type="add_pad",
+        sketch_name="BossSketch",
+        feature_name="BossPad",
+        cx=15.0,
+        cy=0.0,
+        radius=6.0,
+        length=6.0,
+    )
+    _add_circle_feature(
+        model,
+        feature_type="add_pocket",
+        sketch_name="BossHoleSketch",
+        feature_name="BossHole",
+        cx=15.0,
+        cy=0.0,
+        radius=2.5,
+        length=6.0,
+        offset_z=16.0,
+    )
+
+    result = model.call(
+        "add_pattern",
+        {
+            "body_name": "Body",
+            "original_names": ["BossPad", "BossHole"],
+            "pattern_type": "mirrored",
+            "mirror_plane_name": "YZ_Plane",
+            "object_name": "MirroredBossPair",
+        },
+    )
+    assert result["original"]["Name"] == "BossPad"
+    assert [item["Name"] for item in result["originals"]] == ["BossPad", "BossHole"]
+    assert len(document.Body.Shape.Solids) == 1
+    assert document.Body.Shape.isValid()
+    assert len(_cylinder_faces(document.Body.Shape)) == 4
+
+
+def test_add_pattern_reversed_and_occurrences_expression(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    model = Model(bridge)
+    _build_centered_plate(model)
+    model.call(
+        "create_varset",
+        {
+            "varset_name": "Params",
+            "parameters": [{"name": "CountX", "type": "integer", "value": 2}],
+        },
+    )
+    _add_circle_feature(
+        model,
+        feature_type="add_pocket",
+        sketch_name="HoleSketch",
+        feature_name="HolePocket",
+        cx=15.0,
+        cy=0.0,
+        radius=2.5,
+        length=10.0,
+    )
+
+    result = model.call(
+        "add_pattern",
+        {
+            "body_name": "Body",
+            "original_name": "HolePocket",
+            "pattern_type": "linear",
+            "axis_name": "X_Axis",
+            "occurrences": 2,
+            "occurrences_expression": "Params.CountX",
+            "length": 25.0,
+            "reversed": True,
+            "object_name": "RevPattern",
+        },
+    )
+    assert result["reversed"] is True
+    assert document.RevPattern.Reversed is True
+    assert int(document.RevPattern.Occurrences) == 2
+    cyls = _cylinder_faces(document.Body.Shape)
+    assert len(cyls) == 2
+    assert min(float(face.Surface.Center.x) for face in cyls) < 0.0
+
+    model.call(
+        "set_parameter",
+        {
+            "container_name": "Params",
+            "parameter_name": "CountX",
+            "value": 3,
+        },
+    )
+    assert int(document.RevPattern.Occurrences) == 3
+    assert len(_cylinder_faces(document.Body.Shape)) == 3
+    assert document.Body.Shape.isValid()
+
+
+def test_add_pattern_multitransform_grid_and_linear_mirrored_before_dressup(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    model = Model(bridge)
+    _build_centered_plate(model)
+    _add_circle_feature(
+        model,
+        feature_type="add_pocket",
+        sketch_name="HoleSketch",
+        feature_name="HolePocket",
+        cx=-20.0,
+        cy=-10.0,
+        radius=2.5,
+        length=10.0,
+    )
+
+    grid = model.call(
+        "add_pattern",
+        {
+            "body_name": "Body",
+            "original_name": "HolePocket",
+            "pattern_type": "linear",
+            "axis_name": "X_Axis",
+            "occurrences": 3,
+            "length": 40.0,
+            "object_name": "HoleGrid",
+            "secondary_pattern": {
+                "pattern_type": "linear",
+                "axis_name": "Y_Axis",
+                "occurrences": 2,
+                "length": 20.0,
+            },
+        },
+    )
+    assert grid["object"]["TypeId"] == "PartDesign::MultiTransform"
+    assert grid["pattern_type"] == "multi_transform"
+    assert grid["transformations"] == ["HoleGridPrimary", "HoleGridSecondary"]
+    group_names = {obj.Name for obj in document.Body.Group}
+    assert {"HoleGrid", "HoleGridPrimary", "HoleGridSecondary"}.issubset(group_names)
+    assert len(document.Body.Shape.Solids) == 1
+    assert document.Body.Shape.isValid()
+    assert len(_cylinder_faces(document.Body.Shape)) == 6
+
+    # Verify linear + mirrored MultiTransform inserted before a trailing Fillet dress-up
+    name2 = "WalterMultiTransformDressupTest"
+    if name2 in App.listDocuments():
+        App.closeDocument(name2)
+    doc2 = App.newDocument(name2)
+    try:
+        App.setActiveDocument(name2)
+        m2 = Model(bridge)
+        _build_centered_plate(m2)
+        m2.call(
+            "add_datum_plane",
+            {
+                "body_name": "Body",
+                "object_name": "MidPlane",
+                "support_name": "XZ_Plane",
+            },
+        )
+        _add_circle_feature(
+            m2,
+            feature_type="add_pocket",
+            sketch_name="HoleSketch",
+            feature_name="HolePocket",
+            cx=-20.0,
+            cy=10.0,
+            radius=2.5,
+            length=10.0,
+        )
+        corner_edge = next(
+            f"Edge{idx}"
+            for idx, edge in enumerate(doc2.HolePocket.Shape.Edges, start=1)
+            if abs(edge.Length - 10.0) < 1e-6
+            and abs(float(edge.CenterOfMass.x) + 40.0) < 1e-6
+            and abs(float(edge.CenterOfMass.y) + 30.0) < 1e-6
+        )
+        m2.call(
+            "add_dressup",
+            {
+                "body_name": "Body",
+                "base_name": "HolePocket",
+                "object_name": "EdgeFillet",
+                "dressup_type": "fillet",
+                "sub_elements": [corner_edge],
+                "size": 1.0,
+            },
+        )
+        mt = m2.call(
+            "add_pattern",
+            {
+                "body_name": "Body",
+                "original_name": "HolePocket",
+                "pattern_type": "linear",
+                "axis_name": "X_Axis",
+                "occurrences": 3,
+                "length": 40.0,
+                "object_name": "HoleLinMir",
+                "secondary_pattern": {
+                    "pattern_type": "mirrored",
+                    "mirror_plane_name": "MidPlane",
+                },
+            },
+        )
+        assert mt["object"]["TypeId"] == "PartDesign::MultiTransform"
+        assert mt["dressup_insertion"] is not None
+        assert mt["dressup_insertion"]["restored_tip"] == "EdgeFillet"
+        assert doc2.Body.Tip is doc2.EdgeFillet
+        assert len(doc2.Body.Shape.Solids) == 1
+        assert doc2.Body.Shape.isValid()
+        hole_cyls = [
+            face
+            for face in _cylinder_faces(doc2.Body.Shape)
+            if abs(float(face.Surface.Radius) - 2.5) < 1e-6
+        ]
+        assert len(hole_cyls) == 6
+        assert len(_cylinder_faces(doc2.Body.Shape)) == 7
+    finally:
+        if name2 in App.listDocuments():
+            App.closeDocument(name2)
+
+
+def test_add_pattern_multitransform_atomic_rollback_and_revision_mismatch(
+    modeling_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = modeling_session
+    model = Model(bridge)
+    _build_centered_plate(model, half_x=20.0, half_y=20.0)
+    _add_circle_feature(
+        model,
+        feature_type="add_pad",
+        sketch_name="BossSketch",
+        feature_name="BossPad",
+        cx=10.0,
+        cy=0.0,
+        radius=3.0,
+        length=5.0,
+    )
+
+    objs_before = {obj.Name for obj in document.Objects}
+    group_before = {obj.Name for obj in document.Body.Group}
+    tip_before = document.Body.Tip.Name
+    rev_before = model.revision
+
+    with pytest.raises(WalterRpcError) as exc_info:
+        bridge.execute(
+            "add_pattern",
+            {
+                "body_name": "Body",
+                "original_name": "BossPad",
+                "pattern_type": "linear",
+                "axis_name": "X_Axis",
+                "occurrences": 2,
+                "length": 60.0,
+                "object_name": "BadGrid",
+                "secondary_pattern": {
+                    "pattern_type": "linear",
+                    "axis_name": "Y_Axis",
+                    "occurrences": 2,
+                    "length": 60.0,
+                },
+                "expected_revision": rev_before,
+            },
+        )
+    assert exc_info.value.error_code == "RECOMPUTE_FAILED"
+    assert {obj.Name for obj in document.Objects} == objs_before
+    assert {obj.Name for obj in document.Body.Group} == group_before
+    assert document.Body.Tip.Name == tip_before
+    assert bridge.revisions.revision(document) == rev_before
+
+    with pytest.raises(WalterRpcError) as rev_exc:
+        bridge.execute(
+            "add_pattern",
+            {
+                "body_name": "Body",
+                "original_name": "BossPad",
+                "pattern_type": "mirrored",
+                "mirror_plane_name": "YZ_Plane",
+                "object_name": "StaleMirror",
+                "expected_revision": rev_before + 99,
+            },
+        )
+    assert rev_exc.value.error_code == "REVISION_MISMATCH"
+    assert {obj.Name for obj in document.Objects} == objs_before

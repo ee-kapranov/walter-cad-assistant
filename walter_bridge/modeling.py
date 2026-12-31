@@ -597,17 +597,205 @@ def _finish_dressup_insertion(
     }
 
 
-def _resolve_axis(document: Any, axis_name: str) -> Any:
+def _origin_feature(document: Any, body: Any | None, role_name: str) -> Any:
+    origin = getattr(body, "Origin", None) if body is not None else None
+    features = list(getattr(origin, "OriginFeatures", []) or [])
+    for feat in features:
+        if getattr(feat, "Role", None) == role_name:
+            return feat
+    for feat in features:
+        if getattr(feat, "Name", None) == role_name:
+            return feat
+    return document.getObject(role_name)
+
+
+def _resolve_axis(document: Any, axis_name: str, body: Any | None = None) -> Any:
     if axis_name not in _ORIGIN_AXES:
         raise WalterRpcError(
             "INVALID_REQUEST",
             f"Axis {axis_name!r} is unsupported",
             data={"supported_axes": sorted(_ORIGIN_AXES)},
         )
-    axis = document.getObject(axis_name)
+    axis = _origin_feature(document, body, axis_name)
     if axis is None:
         raise WalterRpcError("INVALID_REQUEST", f"Origin axis {axis_name!r} was not found")
     return axis
+
+
+def _resolve_mirror_plane(
+    document: Any,
+    body: Any,
+    plane_name: str,
+    insertion: _DressupInsertion | None = None,
+) -> Any:
+    if plane_name in _ORIGIN_PLANES:
+        plane = _origin_feature(document, body, plane_name)
+        if plane is None:
+            raise WalterRpcError(
+                "INVALID_REQUEST", f"Origin plane {plane_name!r} was not found"
+            )
+        return plane
+    plane = _object(document, plane_name)
+    if plane.TypeId != "PartDesign::Plane":
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Mirror plane {plane.Name!r} must be an Origin plane or PartDesign::Plane",
+            data={"type_id": plane.TypeId},
+        )
+    if body not in plane.InList:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Mirror plane {plane.Name!r} is not inside body {body.Name!r}",
+        )
+    _reject_dressup_dependency(plane, insertion, role="Mirror plane")
+    return plane
+
+
+def _resolve_pattern_originals(
+    document: Any,
+    body: Any,
+    params: dict[str, Any],
+    insertion: _DressupInsertion | None,
+) -> list[Any]:
+    has_single = "original_name" in params and params.get("original_name") is not None
+    has_multi = "original_names" in params and params.get("original_names") is not None
+    if has_single and has_multi:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "Provide either original_name or original_names, not both",
+        )
+    if not has_single and not has_multi:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "original_name or original_names is required",
+        )
+    if has_single:
+        names = [_name(params, "original_name")]
+    else:
+        raw_names = params.get("original_names")
+        if not isinstance(raw_names, list) or not raw_names:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "original_names must be a non-empty list of non-empty strings",
+            )
+        names = []
+        seen: set[str] = set()
+        for index, raw_name in enumerate(raw_names):
+            if not isinstance(raw_name, str) or not raw_name.strip():
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    f"original_names[{index}] must be a non-empty string",
+                )
+            stripped = raw_name.strip()
+            if stripped in seen:
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    f"Duplicate feature {stripped!r} in original_names",
+                )
+            seen.add(stripped)
+            names.append(stripped)
+    originals: list[Any] = []
+    for name in names:
+        feature = _object(document, name)
+        if body not in feature.InList:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Feature {feature.Name!r} is not inside body {body.Name!r}",
+            )
+        _reject_dressup_dependency(feature, insertion, role="Original feature")
+        originals.append(feature)
+    return originals
+
+
+_PATTERN_TYPE_IDS = {
+    "linear": "PartDesign::LinearPattern",
+    "polar": "PartDesign::PolarPattern",
+    "mirrored": "PartDesign::Mirrored",
+}
+
+
+def _pattern_type_id(pattern_type: str) -> str:
+    try:
+        return _PATTERN_TYPE_IDS[pattern_type]
+    except KeyError as exc:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "pattern_type must be linear, polar, or mirrored",
+        ) from exc
+
+
+def _configure_pattern_transform(
+    document: Any,
+    body: Any,
+    transform: Any,
+    spec: dict[str, Any],
+    *,
+    insertion: _DressupInsertion | None,
+) -> dict[str, Any]:
+    pattern_type = _name(spec, "pattern_type", "linear")
+    _pattern_type_id(pattern_type)
+    if pattern_type == "mirrored":
+        if spec.get("reversed") is True:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "reversed is not supported for mirrored patterns",
+            )
+        if "occurrences_expression" in spec and spec.get("occurrences_expression") is not None:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "occurrences_expression is not supported for mirrored patterns",
+            )
+        mirror_plane = _resolve_mirror_plane(
+            document,
+            body,
+            _name(spec, "mirror_plane_name"),
+            insertion,
+        )
+        transform.MirrorPlane = (mirror_plane, [""])
+        return {
+            "pattern_type": "mirrored",
+            "mirror_plane": {
+                "Name": mirror_plane.Name,
+                "Label": mirror_plane.Label,
+                "TypeId": mirror_plane.TypeId,
+            },
+        }
+    occurrences = _index(spec.get("occurrences", 2), "occurrences", minimum=2)
+    reversed_flag = spec.get("reversed", False)
+    if not isinstance(reversed_flag, bool):
+        raise WalterRpcError("INVALID_REQUEST", "reversed must be a boolean")
+    axis = _resolve_axis(document, _name(spec, "axis_name", "X_Axis"), body=body)
+    transform.Occurrences = occurrences
+    if "occurrences_expression" in spec and spec.get("occurrences_expression") is not None:
+        _set_expression(transform, "Occurrences", spec["occurrences_expression"])
+    if hasattr(transform, "Reversed"):
+        transform.Reversed = reversed_flag
+    if pattern_type == "linear":
+        transform.Direction = (axis, [""])
+        if "length" in spec and spec.get("length") is not None:
+            transform.Length = _number(spec, "length", positive=True)
+        elif "length_expression" not in spec or spec.get("length_expression") is None:
+            raise WalterRpcError("INVALID_REQUEST", "length or length_expression is required")
+        else:
+            transform.Length = 1.0
+        if "length_expression" in spec and spec.get("length_expression") is not None:
+            _set_expression(transform, "Length", spec["length_expression"])
+    else:
+        transform.Axis = (axis, [""])
+        if "angle" in spec and spec.get("angle") is not None:
+            angle = _number(spec, "angle", positive=True)
+            if angle > 360:
+                raise WalterRpcError("INVALID_REQUEST", "angle must not exceed 360 degrees")
+            transform.Angle = angle
+        else:
+            transform.Angle = 360.0
+        if "angle_expression" in spec and spec.get("angle_expression") is not None:
+            _set_expression(transform, "Angle", spec["angle_expression"])
+    return {
+        "pattern_type": pattern_type,
+        "axis": {"Name": axis.Name, "TypeId": axis.TypeId},
+        "reversed": reversed_flag,
+    }
 
 
 def _support_result(
@@ -1502,69 +1690,89 @@ def add_loft(document: Any, params: dict[str, Any]) -> dict[str, Any]:
 
 def add_pattern(document: Any, params: dict[str, Any]) -> dict[str, Any]:
     body = _body(document, params)
-    original = _object(document, _name(params, "original_name"))
-    if body not in original.InList:
-        raise WalterRpcError(
-            "INVALID_REQUEST",
-            f"Feature {original.Name!r} is not inside body {body.Name!r}",
-        )
+    insertion = _dressup_insertion(document, body)
+    originals = _resolve_pattern_originals(document, body, params, insertion)
     pattern_type = _name(params, "pattern_type", "linear")
-    if pattern_type not in {"linear", "polar"}:
-        raise WalterRpcError(
-            "INVALID_REQUEST",
-            "pattern_type must be linear or polar",
-        )
+    type_id = _pattern_type_id(pattern_type)
     object_name = _name(params, "object_name", "Pattern")
     if document.getObject(object_name) is not None:
         raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} already exists")
-    occurrences = _index(params.get("occurrences", 2), "occurrences", minimum=2)
-    axis = _resolve_axis(document, _name(params, "axis_name", "X_Axis"))
-    insertion = _dressup_insertion(document, body)
-    _reject_dressup_dependency(original, insertion, role="Original feature")
-    type_id = (
-        "PartDesign::LinearPattern" if pattern_type == "linear" else "PartDesign::PolarPattern"
-    )
-    pattern = _new_body_object(document, body, type_id, object_name, insertion)
-    pattern.Label = _label(params, object_name)
-    pattern.Originals = [original]
-    pattern.Occurrences = occurrences
-    if pattern_type == "linear":
-        pattern.Direction = (axis, [""])
-        if "length" in params:
-            pattern.Length = _number(params, "length", positive=True)
-        elif "length_expression" not in params:
-            raise WalterRpcError("INVALID_REQUEST", "length or length_expression is required")
-        else:
-            pattern.Length = 1.0
-        if "length_expression" in params:
-            _set_expression(pattern, "Length", params["length_expression"])
+    secondary_spec = params.get("secondary_pattern")
+    if secondary_spec is None:
+        pattern = _new_body_object(document, body, type_id, object_name, insertion)
+        pattern.Label = _label(params, object_name)
+        pattern.Originals = originals
+        transform_meta = _configure_pattern_transform(
+            document, body, pattern, params, insertion=insertion
+        )
+        extra: dict[str, Any] = transform_meta
     else:
-        pattern.Axis = (axis, [""])
-        if "angle" in params:
-            angle = _number(params, "angle", positive=True)
-            if angle > 360:
-                raise WalterRpcError("INVALID_REQUEST", "angle must not exceed 360 degrees")
-            pattern.Angle = angle
-        elif "angle_expression" not in params:
-            pattern.Angle = 360.0
-        else:
-            pattern.Angle = 360.0
-        if "angle_expression" in params:
-            _set_expression(pattern, "Angle", params["angle_expression"])
+        if not isinstance(secondary_spec, dict):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "secondary_pattern must be an object describing a second transform",
+            )
+        secondary_type = _name(secondary_spec, "pattern_type")
+        secondary_type_id = _pattern_type_id(secondary_type)
+        primary_name = f"{object_name}Primary"
+        secondary_name = f"{object_name}Secondary"
+        for child_name in (primary_name, secondary_name):
+            if document.getObject(child_name) is not None:
+                raise WalterRpcError(
+                    "INVALID_REQUEST", f"Object {child_name!r} already exists"
+                )
+        pattern = _new_body_object(
+            document, body, "PartDesign::MultiTransform", object_name, insertion
+        )
+        pattern.Label = _label(params, object_name)
+        pattern.Originals = originals
+        primary_obj = _new_body_object(document, body, type_id, primary_name, insertion)
+        primary_meta = _configure_pattern_transform(
+            document, body, primary_obj, params, insertion=insertion
+        )
+        secondary_obj = _new_body_object(
+            document, body, secondary_type_id, secondary_name, insertion
+        )
+        secondary_meta = _configure_pattern_transform(
+            document, body, secondary_obj, secondary_spec, insertion=insertion
+        )
+        pattern.Transformations = [primary_obj, secondary_obj]
+        if insertion is not None:
+            insertion.last_structural_feature = pattern
+        extra = {
+            "pattern_type": "multi_transform",
+            "primary_pattern": primary_meta,
+            "secondary_pattern": secondary_meta,
+            "transformations": [primary_obj.Name, secondary_obj.Name],
+        }
     if insertion is None:
         body.Tip = pattern
         document.recompute()
+        if "Error" in getattr(pattern, "State", []):
+            raise WalterRpcError(
+                "RECOMPUTE_FAILED",
+                f"Pattern {pattern.Name!r} failed to recompute",
+                data={"object_name": pattern.Name, "state": list(pattern.State)},
+            )
         _assert_single_solid(document, body)
     else:
+        pattern.recompute()
+        if "Error" in getattr(pattern, "State", []):
+            raise WalterRpcError(
+                "RECOMPUTE_FAILED",
+                f"Pattern {pattern.Name!r} failed to recompute",
+                data={"object_name": pattern.Name, "state": list(pattern.State)},
+            )
         _assert_feature_single_solid(pattern)
     dressup_insertion = _finish_dressup_insertion(document, body, pattern, insertion)
+    first_original = originals[0]
     return _result(
         pattern,
         body={"Name": body.Name, "Label": body.Label},
-        original={"Name": original.Name, "Label": original.Label},
-        pattern_type=pattern_type,
-        axis={"Name": axis.Name, "TypeId": axis.TypeId},
+        original={"Name": first_original.Name, "Label": first_original.Label},
+        originals=[{"Name": item.Name, "Label": item.Label} for item in originals],
         dressup_insertion=dressup_insertion,
+        **extra,
     )
 
 
