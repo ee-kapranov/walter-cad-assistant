@@ -171,6 +171,7 @@ def test_all_seed_tools_are_stable_searchable_and_deduplicated(
         "blender_render",
         "mesh_section_inspector",
         "mesh_to_brep_deviation",
+        "stl_slice_inspector",
     }
     registry = json.loads((root / "registry.json").read_text(encoding="utf-8"))
 

@@ -9,10 +9,10 @@
   },
   "counts": {
     "mcp_tools": 76,
-    "reusable_tools": 10,
+    "reusable_tools": 11,
     "adrs": 80,
-    "unit_tests": 558,
-    "headless_tests": 68,
+    "unit_tests": 565,
+    "headless_tests": 70,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
@@ -1426,6 +1426,25 @@
         "mesh_object_name",
         "tolerance_mm"
       ]
+    },
+    {
+      "id": "stl_slice_inspector",
+      "category": "analysis",
+      "description": "Token-first STL/3MF and live-model cross-section slice inspector reporting contour counts, open/non-manifold breaks, self-intersections, bounds, estimated min wall/bridge thickness, top-N anomaly coordinates, and optional PNG output for anomalous slices only.",
+      "tags": [
+        "stl",
+        "3mf",
+        "mesh",
+        "slice",
+        "section",
+        "fdm",
+        "wall",
+        "qa"
+      ],
+      "test_status": "passing",
+      "verified_freecad_version": "26.3.0",
+      "native_objects_created": [],
+      "required_params": []
     }
   ],
   "adrs": [
@@ -2499,11 +2518,11 @@
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 558,
-    "unit_test_functions": 417,
-    "unit_test_files": 38,
-    "headless_tests": 68,
-    "headless_test_files": 14,
+    "unit_tests": 565,
+    "unit_test_functions": 424,
+    "unit_test_files": 39,
+    "headless_tests": 70,
+    "headless_test_files": 15,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",
       "tests/gui/run_phase5_launch_smoke.py",
