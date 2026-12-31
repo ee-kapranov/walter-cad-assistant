@@ -47,6 +47,36 @@ EXPECTED_DOMAINS = {
     "furniture",
     "automotive",
     "home",
+    "medical_devices",
+    "optics_photonics",
+    "audio_acoustics",
+    "lab_microfluidics",
+    "assistive_accessibility",
+    "thermal_hvac",
+    "pneumatics_hydraulics",
+    "battery_packs_energy",
+    "solar_renewables",
+    "agricultural_machinery",
+    "bicycles_micromobility",
+    "drones_fpv_payloads",
+    "rail_transport",
+    "space_cubesat",
+    "defense_tactical_rugged",
+    "industrial_automation",
+    "cnc_machines_3d_printers",
+    "sheetmetal_enclosures_racks",
+    "castings_forgings",
+    "weldments_structural_frames",
+    "food_processing_equipment",
+    "power_tools_hand_tools",
+    "rf_antennas_telecom",
+    "packaging_consumer_products",
+    "packaging_transport_crates",
+    "architectural_hardware",
+    "wearables_ergonomics",
+    "sports_outdoor_gear",
+    "musical_instruments",
+    "photography_cinema_rigging",
 }
 
 
@@ -301,9 +331,13 @@ def test_agent_manifests_schema_isolation_and_budget() -> None:
 def test_domain_engineering_profiles_present_and_high_signal() -> None:
     files = sorted(DOMAINS_DIR.glob("*.md"))
     assert {path.stem for path in files} == EXPECTED_DOMAINS
+    forbidden = ("build123d", "cadquery", "excalidraw", "pcbway", "jlcpcb")
     for path in files:
         content = path.read_text(encoding="utf-8").strip()
         assert len(content) > 400, f"{path} is too sparse"
+        lower = content.casefold()
+        for term in forbidden:
+            assert term not in lower, f"Forbidden term {term!r} found in {path}"
 
     aircraft = (DOMAINS_DIR / "aircraft.md").read_text(encoding="utf-8")
     assert "CFD" in aircraft and "linear static" in aircraft.lower()
@@ -321,6 +355,18 @@ def test_domain_engineering_profiles_present_and_high_signal() -> None:
     assert "10.9" in automotive and "Viton" in automotive
     home = (DOMAINS_DIR / "home.md").read_text(encoding="utf-8")
     assert "keyhole" in home.lower() and "PETG" in home
+    medical = (DOMAINS_DIR / "medical_devices.md").read_text(encoding="utf-8")
+    assert "ISO 13485" in medical and "autoclave" in medical.lower()
+    space = (DOMAINS_DIR / "space_cubesat.md").read_text(encoding="utf-8")
+    assert "ASTM E595" in space and "virtual leaks" in space.lower()
+    cinema = (DOMAINS_DIR / "photography_cinema_rigging.md").read_text(encoding="utf-8")
+    assert "1/4\"-20" in cinema and "Arca-Swiss" in cinema
+    rf = (DOMAINS_DIR / "rf_antennas_telecom.md").read_text(encoding="utf-8")
+    assert "RF-transparent" in rf and "SMA" in rf
+    racks = (DOMAINS_DIR / "sheetmetal_enclosures_racks.md").read_text(encoding="utf-8")
+    assert "482.6 mm" in racks and "44.45 mm" in racks
+    food = (DOMAINS_DIR / "food_processing_equipment.md").read_text(encoding="utf-8")
+    assert "EHEDG" in food and "316L" in food
 
 
 def test_configure_antigravity_installs_atomically_and_preserves_other_agents(
