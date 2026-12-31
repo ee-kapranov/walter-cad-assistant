@@ -12,10 +12,13 @@ from walter_bridge.inspector_metrics import (
     mesh_metrics,
     object_summary,
     parameter_sets,
+    plane_basis_metrics,
     relationship_names,
     resolve_document,
     sanitize_model_string,
+    spatial_metrics,
     tree_hygiene_warnings,
+    validate_coordinate_space,
 )
 from walter_bridge.project import resolve_project_root
 from walter_bridge.protocol import WalterRpcError
@@ -264,6 +267,7 @@ def query_document(
     fields: Any = None,
     property_names: Any = None,
     shape_fields: Any = None,
+    coordinate_space: Any = "object_shape",
     only_with_expressions: Any = False,
     compact: Any = True,
     offset: Any = 0,
@@ -314,7 +318,8 @@ def query_document(
                 "INVALID_REQUEST",
                 f"shape_fields contains unsupported values: {unsupported_shape_fields}",
             )
-    selected_fields = string_list(fields, "fields", maximum=7)
+    parsed_space = validate_coordinate_space(coordinate_space)
+    selected_fields = string_list(fields, "fields", maximum=9)
     allowed_fields = {
         "identity",
         "properties",
@@ -323,6 +328,8 @@ def query_document(
         "sketch",
         "sketch_summary",
         "sketch_dimensions",
+        "spatial",
+        "plane_basis",
     }
     if selected_fields is not None:
         unsupported_fields = sorted(set(selected_fields) - allowed_fields)
@@ -468,6 +475,14 @@ def query_document(
                 if compact
                 else item["sketch_dimensions"]
             )
+        if "spatial" in selected_fields:
+            spatial = spatial_metrics(obj, coordinate_space=parsed_space)
+            if spatial is not None:
+                result["spatial"] = _round_numbers(spatial, digits=4) if compact else spatial
+        if "plane_basis" in selected_fields:
+            basis = plane_basis_metrics(obj)
+            if basis is not None:
+                result["plane_basis"] = _round_numbers(basis, digits=4) if compact else basis
         page.append(result)
     raw_filters: dict[str, Any] = {
         "object_names": exact_names,
@@ -478,6 +493,9 @@ def query_document(
         "fields": selected_fields,
         "property_names": selected_properties,
         "shape_fields": selected_shape_fields,
+        "coordinate_space": (
+            parsed_space if (parsed_space != "object_shape" or not compact) else None
+        ),
         "only_with_expressions": (
             True if only_with_expressions else (None if compact else False)
         ),
@@ -519,6 +537,7 @@ _BATCH_QUERY_ALLOWED_KEYS = frozenset(
         "fields",
         "property_names",
         "shape_fields",
+        "coordinate_space",
         "only_with_expressions",
         "compact",
         "offset",
@@ -562,6 +581,8 @@ def query_document_batch(
     ]
     if top_level_params.get("only_with_expressions") is True:
         mixed_keys.append("only_with_expressions")
+    if top_level_params.get("coordinate_space") not in (None, "object_shape"):
+        mixed_keys.append("coordinate_space")
     top_offset = top_level_params.get("offset", 0)
     if top_offset not in (None, 0):
         mixed_keys.append("offset")
@@ -615,6 +636,7 @@ def query_document_batch(
                 fields=sub.get("fields"),
                 property_names=sub.get("property_names"),
                 shape_fields=sub.get("shape_fields"),
+                coordinate_space=sub.get("coordinate_space", "object_shape"),
                 only_with_expressions=sub.get("only_with_expressions", False),
                 compact=sub.get("compact", default_compact),
                 offset=sub.get("offset", 0),

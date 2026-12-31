@@ -783,14 +783,447 @@ def _matches_object_filter(summary: dict[str, Any], object_filter: str | None) -
 
 
 
+def _clean_round(value: float, digits: int = 4) -> float:
+    rounded = round(float(value), digits)
+    return 0.0 if rounded == 0 else rounded
+
+
 def _round_numbers(value: Any, *, digits: int = 4) -> Any:
     if isinstance(value, float):
-        return round(value, digits)
+        return _clean_round(value, digits)
     if isinstance(value, list):
         return [_round_numbers(item, digits=digits) for item in value]
     if isinstance(value, dict):
         return {key: _round_numbers(item, digits=digits) for key, item in value.items()}
     return value
+
+
+COORDINATE_SPACES = frozenset({"object_shape", "body_local", "world"})
+_INTERIOR_UV_FRACTIONS = (
+    (0.25, 0.25),
+    (0.75, 0.25),
+    (0.25, 0.75),
+    (0.75, 0.75),
+    (0.25, 0.5),
+    (0.75, 0.5),
+    (0.5, 0.25),
+    (0.5, 0.75),
+    (0.125, 0.125),
+    (0.875, 0.125),
+    (0.125, 0.875),
+    (0.875, 0.875),
+)
+
+
+def validate_coordinate_space(value: Any) -> str:
+    """Validate and normalize coordinate_space to object_shape, body_local, or world."""
+    if value is None:
+        return "object_shape"
+    if not isinstance(value, str) or value not in COORDINATE_SPACES:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"coordinate_space must be one of {sorted(COORDINATE_SPACES)}",
+        )
+    return value
+
+
+def owner_body(obj: Any) -> Any | None:
+    """Return the owning PartDesign::Body for obj, or None if not inside a Body."""
+    if obj is None:
+        return None
+    if getattr(obj, "TypeId", "") == "PartDesign::Body":
+        return obj
+    get_parent = getattr(obj, "getParentGeoFeatureGroup", None)
+    if callable(get_parent):
+        try:
+            parent = get_parent()
+        except Exception:
+            parent = None
+        if parent is not None and getattr(parent, "TypeId", "") == "PartDesign::Body":
+            return parent
+    for parent in getattr(obj, "InList", ()) or ():
+        if getattr(parent, "TypeId", "") == "PartDesign::Body":
+            return parent
+    doc = getattr(obj, "Document", None)
+    if doc is not None:
+        for candidate in getattr(doc, "Objects", ()) or ():
+            if getattr(candidate, "TypeId", "") != "PartDesign::Body":
+                continue
+            group = getattr(candidate, "Group", ()) or ()
+            out_list = getattr(candidate, "OutList", ()) or ()
+            if obj in group or obj in out_list:
+                return candidate
+    return None
+
+
+def global_placement(obj: Any) -> Any | None:
+    """Return global Placement for obj, walking parent groups for App::Link."""
+    if obj is None:
+        return None
+    get_gp = getattr(obj, "getGlobalPlacement", None)
+    if callable(get_gp):
+        try:
+            return get_gp()
+        except Exception:
+            pass
+    placement = getattr(obj, "Placement", None)
+    if placement is None:
+        return None
+    acc = placement
+    seen: set[int] = {id(obj)}
+    current = obj
+    while True:
+        get_parent = getattr(current, "getParentGeoFeatureGroup", None)
+        if not callable(get_parent):
+            break
+        try:
+            parent = get_parent()
+        except Exception:
+            break
+        if parent is None or id(parent) in seen:
+            break
+        seen.add(id(parent))
+        parent_gp = getattr(parent, "getGlobalPlacement", None)
+        if callable(parent_gp):
+            try:
+                return parent_gp().multiply(acc)
+            except Exception:
+                pass
+        parent_placement = getattr(parent, "Placement", None)
+        if parent_placement is not None:
+            acc = parent_placement.multiply(acc)
+        current = parent
+    return acc
+
+
+def transformed_shape_copy(
+    obj: Any,
+    coordinate_space: str,
+    *,
+    body: Any = None,
+) -> Any:
+    """Return obj's shape in object_shape, body_local, or world coordinates."""
+    shape = getattr(obj, "Shape", None)
+    if shape is None or getattr(shape, "isNull", lambda: True)():
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Object {obj.Name!r} has no auditable shape",
+            data={"object_name": obj.Name, "object_type": getattr(obj, "TypeId", "")},
+        )
+    if coordinate_space == "object_shape":
+        return shape
+    copy_shape = getattr(shape, "copy", None)
+    if not callable(copy_shape):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Object {obj.Name!r} shape does not support private copying",
+            data={"object_name": obj.Name, "object_type": getattr(obj, "TypeId", "")},
+        )
+    shape_copy = copy_shape()
+    if coordinate_space == "world":
+        gp = global_placement(obj)
+        if gp is not None:
+            shape_copy.Placement = gp
+        return shape_copy
+    target_body = body if body is not None else owner_body(obj)
+    if target_body is None:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Object {obj.Name!r} does not belong to a PartDesign::Body; "
+            "coordinate_space='body_local' requires an owning Body",
+            data={
+                "object_name": obj.Name,
+                "coordinate_space": "body_local",
+            },
+        )
+    body_gp = global_placement(target_body)
+    obj_gp = global_placement(obj)
+    if body_gp is not None and obj_gp is not None:
+        shape_copy.Placement = body_gp.inverse().multiply(obj_gp)
+    return shape_copy
+
+
+def extract_sub_element_shape(shape: Any, sub_element: str) -> Any:
+    """Extract a Face/Edge/Vertex sub-shape by name from shape."""
+    if not isinstance(sub_element, str) or not sub_element.strip():
+        raise WalterRpcError("INVALID_REQUEST", "sub_element must be a non-empty string")
+    name = sub_element.strip()
+    get_element = getattr(shape, "getElement", None)
+    if callable(get_element):
+        try:
+            sub = get_element(name)
+        except Exception as exc:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Sub-element {name!r} was not found: {exc}",
+                data={"sub_element": name},
+            ) from exc
+        if sub is None or getattr(sub, "isNull", lambda: False)():
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Sub-element {name!r} was not found",
+                data={"sub_element": name},
+            )
+        return sub
+    for prefix, attr in (("Face", "Faces"), ("Edge", "Edges"), ("Vertex", "Vertexes")):
+        if name.startswith(prefix) and name[len(prefix) :].isdigit():
+            index = int(name[len(prefix) :])
+            elements = list(getattr(shape, attr, ()) or ())
+            if 1 <= index <= len(elements):
+                return elements[index - 1]
+            break
+    raise WalterRpcError(
+        "INVALID_REQUEST",
+        f"Sub-element {name!r} was not found",
+        data={"sub_element": name},
+    )
+
+
+def _unit_vec(vec: Any) -> list[float] | None:
+    if vec is None:
+        return None
+    if isinstance(vec, (list, tuple)):
+        if len(vec) != 3:
+            return None
+        coords = [float(vec[0]), float(vec[1]), float(vec[2])]
+    elif all(hasattr(vec, axis) for axis in ("x", "y", "z")):
+        coords = [float(vec.x), float(vec.y), float(vec.z)]
+    else:
+        return None
+    if not all(math.isfinite(c) for c in coords):
+        return None
+    mag = math.sqrt(sum(c * c for c in coords))
+    if not math.isfinite(mag) or mag <= 0.0:
+        return None
+    return [0.0 if (c / mag) == 0 else (c / mag) for c in coords]
+
+
+def face_normal(face: Any) -> list[float] | None:
+    """Compute unit face normal at an interior point, handling trimmed faces."""
+    if face is None:
+        return None
+    param_range = getattr(face, "ParameterRange", None)
+    if (
+        isinstance(param_range, (list, tuple))
+        and len(param_range) == 4
+        and all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v))
+            for v in param_range
+        )
+    ):
+        u0, u1, v0, v1 = (float(v) for v in param_range)
+        candidates: list[tuple[float, float]] = []
+        com = getattr(face, "CenterOfMass", None)
+        surface = getattr(face, "Surface", None)
+        param_fn = getattr(surface, "parameter", None) if surface is not None else None
+        if com is not None and callable(param_fn):
+            try:
+                cu, cv = param_fn(com)
+                cu_f, cv_f = float(cu), float(cv)
+                if (
+                    math.isfinite(cu_f)
+                    and math.isfinite(cv_f)
+                    and min(u0, u1) <= cu_f <= max(u0, u1)
+                    and min(v0, v1) <= cv_f <= max(v0, v1)
+                ):
+                    candidates.append((cu_f, cv_f))
+            except Exception:
+                pass
+        candidates.append(((u0 + u1) / 2.0, (v0 + v1) / 2.0))
+        for fu, fv in _INTERIOR_UV_FRACTIONS:
+            candidates.append((u0 + (u1 - u0) * fu, v0 + (v1 - v0) * fv))
+        value_at = getattr(face, "valueAt", None)
+        is_inside = getattr(face, "isInside", None)
+        if callable(value_at) and callable(is_inside):
+            for u, v in candidates:
+                try:
+                    pt = value_at(u, v)
+                    if is_inside(pt, 1e-4, True):
+                        normal = _unit_vec(face.normalAt(u, v))
+                        if normal is not None:
+                            return normal
+                except Exception:
+                    continue
+        try:
+            normal = _unit_vec(face.normalAt((u0 + u1) / 2.0, (v0 + v1) / 2.0))
+            if normal is not None:
+                return normal
+        except Exception:
+            pass
+    normal_at = getattr(face, "normalAt", None)
+    if callable(normal_at):
+        try:
+            return _unit_vec(normal_at(0.5, 0.5))
+        except Exception:
+            return None
+    return None
+
+
+def _rotate_axis(rotation: Any, x: float, y: float, z: float) -> list[float]:
+    try:
+        from FreeCAD import Vector
+
+        vec = Vector(x, y, z)
+    except ImportError:
+        from types import SimpleNamespace
+
+        vec = SimpleNamespace(x=x, y=y, z=z)
+    rotated = rotation.multVec(vec)
+    coords = [float(rotated.x), float(rotated.y), float(rotated.z)]
+    return [0.0 if c == 0 else c for c in coords]
+
+
+def plane_basis_metrics(obj: Any) -> dict[str, Any] | None:
+    """Return world/body-local basis for Sketcher::SketchObject and PartDesign::Plane."""
+    if getattr(obj, "TypeId", "") not in {"Sketcher::SketchObject", "PartDesign::Plane"}:
+        return None
+    gp = global_placement(obj)
+    if gp is None:
+        return None
+    origin_world = [
+        0.0 if float(gp.Base.x) == 0 else float(gp.Base.x),
+        0.0 if float(gp.Base.y) == 0 else float(gp.Base.y),
+        0.0 if float(gp.Base.z) == 0 else float(gp.Base.z),
+    ]
+    rotation = gp.Rotation
+    origin_body_local: list[float] | None = None
+    body = owner_body(obj)
+    if body is not None:
+        body_gp = global_placement(body)
+        if body_gp is not None:
+            local_p = body_gp.inverse().multiply(gp)
+            origin_body_local = [
+                0.0 if float(local_p.Base.x) == 0 else float(local_p.Base.x),
+                0.0 if float(local_p.Base.y) == 0 else float(local_p.Base.y),
+                0.0 if float(local_p.Base.z) == 0 else float(local_p.Base.z),
+            ]
+    raw_support = getattr(obj, "AttachmentSupport", None) or getattr(obj, "Support", None)
+    support: list[str] | None = None
+    if isinstance(raw_support, (list, tuple)) and raw_support:
+        first_ref = raw_support[0]
+        if isinstance(first_ref, (list, tuple)) and len(first_ref) >= 1:
+            ref_obj = first_ref[0]
+            sub_raw = first_ref[1] if len(first_ref) >= 2 else ""
+            if isinstance(sub_raw, (list, tuple)):
+                sub_str = str(sub_raw[0]) if sub_raw else ""
+            else:
+                sub_str = str(sub_raw or "")
+            support = [
+                qualified_object_name(ref_obj, getattr(obj, "Document", None)),
+                sanitize_model_string(sub_str),
+            ]
+    return {
+        "origin_world": origin_world,
+        "origin_body_local": origin_body_local,
+        "local_x_world": _rotate_axis(rotation, 1.0, 0.0, 0.0),
+        "local_y_world": _rotate_axis(rotation, 0.0, 1.0, 0.0),
+        "normal_world": _rotate_axis(rotation, 0.0, 0.0, 1.0),
+        "support": support,
+    }
+
+
+def _bbox_dict(shape: Any) -> dict[str, float]:
+    box = shape.BoundBox
+    return {
+        "x_min": 0.0 if float(box.XMin) == 0 else float(box.XMin),
+        "y_min": 0.0 if float(box.YMin) == 0 else float(box.YMin),
+        "z_min": 0.0 if float(box.ZMin) == 0 else float(box.ZMin),
+        "x_max": 0.0 if float(box.XMax) == 0 else float(box.XMax),
+        "y_max": 0.0 if float(box.YMax) == 0 else float(box.YMax),
+        "z_max": 0.0 if float(box.ZMax) == 0 else float(box.ZMax),
+    }
+
+
+def spatial_metrics(
+    obj: Any,
+    *,
+    coordinate_space: str = "object_shape",
+) -> dict[str, Any] | None:
+    """Return owner_body and bounding boxes in requested and world frames."""
+    shape = getattr(obj, "Shape", None)
+    if (
+        shape is None
+        or getattr(shape, "isNull", lambda: True)()
+        or not hasattr(shape, "BoundBox")
+    ):
+        return None
+    body = owner_body(obj)
+    effective_space = (
+        "object_shape"
+        if coordinate_space == "body_local" and body is None
+        else coordinate_space
+    )
+    bbox = _bbox_dict(transformed_shape_copy(obj, effective_space, body=body))
+    world_bbox = (
+        bbox
+        if effective_space == "world"
+        else _bbox_dict(transformed_shape_copy(obj, "world"))
+    )
+    return {
+        "coordinate_space": effective_space,
+        "owner_body": sanitize_model_string(body.Name) if body is not None else None,
+        "bounding_box": bbox,
+        "world_bounding_box": world_bbox,
+    }
+
+
+def measure_shape_distance(
+    first_label: str,
+    first_shape: Any,
+    second_label: str,
+    second_shape: Any,
+) -> dict[str, Any]:
+    """Measure exact minimum distance and closest world points via distToShape."""
+    try:
+        dist, points, _info = first_shape.distToShape(second_shape)
+    except Exception as exc:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Distance measurement failed for {first_label!r} and {second_label!r}: {exc}",
+            data={"first": first_label, "second": second_label},
+        ) from exc
+    distance_mm = float(dist)
+    if not math.isfinite(distance_mm) or distance_mm < 0.0:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Distance measurement returned invalid value for {first_label!r} and {second_label!r}",
+            data={"first": first_label, "second": second_label, "distance": distance_mm},
+        )
+    if not points:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Distance measurement returned no witness points for "
+            f"{first_label!r} and {second_label!r}",
+            data={"first": first_label, "second": second_label},
+        )
+    p1, p2 = points[0]
+    result: dict[str, Any] = {
+        "first": sanitize_model_string(first_label),
+        "second": sanitize_model_string(second_label),
+        "distance_mm": _clean_round(distance_mm, 6),
+        "point_first_world": [
+            _clean_round(float(p1.x), 6),
+            _clean_round(float(p1.y), 6),
+            _clean_round(float(p1.z), 6),
+        ],
+        "point_second_world": [
+            _clean_round(float(p2.x), 6),
+            _clean_round(float(p2.y), 6),
+            _clean_round(float(p2.z), 6),
+        ],
+    }
+    if (
+        getattr(first_shape, "ShapeType", "") == "Face"
+        and getattr(second_shape, "ShapeType", "") == "Face"
+    ):
+        n1 = face_normal(first_shape)
+        n2 = face_normal(second_shape)
+        if n1 is not None and n2 is not None:
+            dot = max(-1.0, min(1.0, n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2]))
+            angle_deg = math.degrees(math.acos(dot))
+            result["normal_angle_deg"] = _clean_round(angle_deg, 4)
+            result["parallel"] = bool(angle_deg <= 0.01 or abs(angle_deg - 180.0) <= 0.01)
+    return result
 
 
 def compact_shape_summary(obj: Any) -> dict[str, Any] | None:

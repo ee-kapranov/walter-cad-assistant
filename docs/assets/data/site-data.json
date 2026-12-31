@@ -10,9 +10,9 @@
   "counts": {
     "mcp_tools": 76,
     "reusable_tools": 11,
-    "adrs": 82,
-    "unit_tests": 574,
-    "headless_tests": 77,
+    "adrs": 83,
+    "unit_tests": 580,
+    "headless_tests": 80,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
@@ -36,6 +36,7 @@
       ],
       "optional_params": [
         "interference_threshold",
+        "measure_pairs",
         "doc_name"
       ]
     },
@@ -317,7 +318,8 @@
       "description": "Resolve native FreeCAD selection to object geometry and feature provenance.",
       "required_params": [],
       "optional_params": [
-        "doc_name"
+        "doc_name",
+        "coordinate_space"
       ]
     },
     {
@@ -1186,6 +1188,7 @@
         "property_names",
         "shape_fields",
         "only_with_expressions",
+        "coordinate_space",
         "compact",
         "offset",
         "limit",
@@ -1214,6 +1217,7 @@
         "min_normal_alignment",
         "sort_by",
         "compact",
+        "coordinate_space",
         "offset",
         "limit",
         "doc_name"
@@ -2551,16 +2555,29 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0083",
+      "href": "adr/0083-spatial-coordinate-frames-and-distance-queries.md",
+      "title": "Spatial Coordinate Frames, Trimmed Normals, and Distance Queries",
+      "status": "Accepted",
+      "date": "2026-12-31",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 574,
-    "unit_test_functions": 433,
-    "unit_test_files": 41,
-    "headless_tests": 77,
-    "headless_test_files": 15,
+    "unit_tests": 580,
+    "unit_test_functions": 439,
+    "unit_test_files": 42,
+    "headless_tests": 80,
+    "headless_test_files": 16,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",
       "tests/gui/run_phase5_launch_smoke.py",

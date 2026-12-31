@@ -7,6 +7,9 @@ from itertools import combinations
 from typing import Any
 
 from walter_bridge.inspector import (
+    extract_sub_element_shape,
+    global_placement,
+    measure_shape_distance,
     object_summary,
     sanitize_model_string,
     tree_hygiene_warnings,
@@ -16,6 +19,7 @@ from walter_bridge.protocol import WalterRpcError
 
 DEFAULT_INTERFERENCE_THRESHOLD = 0.05
 MAX_BOP_CHECK_FACES = 1500
+MAX_MEASURE_PAIRS = 32
 
 
 def _object_names(value: Any) -> list[str]:
@@ -122,9 +126,9 @@ def world_shape_copy(obj: Any) -> Any:
         if not callable(copy_shape):
             raise TypeError("Shape does not support private copying")
         world_shape = copy_shape()
-        placement = getattr(obj, "getGlobalPlacement", None)
-        if callable(placement):
-            world_shape.Placement = placement()
+        placement = global_placement(obj)
+        if placement is not None:
+            world_shape.Placement = placement
         return world_shape
     except Exception as exc:
         raise WalterRpcError(
@@ -255,6 +259,82 @@ def _same_body_target(document: Any, obj: Any) -> tuple[Any, Any] | None:
     return None
 
 
+def _measure_endpoint(
+    document: Any,
+    endpoint: Any,
+    field_name: str,
+) -> tuple[str, Any]:
+    if not isinstance(endpoint, dict):
+        raise WalterRpcError("INVALID_REQUEST", f"{field_name} must be an object")
+    object_name = endpoint.get("object_name")
+    if not isinstance(object_name, str) or not object_name.strip():
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"{field_name}.object_name must be a non-empty string",
+        )
+    obj_name = object_name.strip()
+    obj = document.getObject(obj_name)
+    if obj is None:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Object {obj_name!r} was not found",
+            data={"object_name": obj_name, "field": field_name},
+        )
+    world_shape = world_shape_copy(obj)
+    sub_raw = endpoint.get("sub_element")
+    if sub_raw is None or sub_raw == "":
+        return obj.Name, world_shape
+    if not isinstance(sub_raw, str) or not sub_raw.strip():
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"{field_name}.sub_element must be a non-empty string when provided",
+        )
+    sub_name = sub_raw.strip()
+    try:
+        sub_shape = extract_sub_element_shape(world_shape, sub_name)
+    except WalterRpcError as exc:
+        raise WalterRpcError(
+            exc.error_code,
+            str(exc),
+            data={"object_name": obj.Name, "sub_element": sub_name, "field": field_name},
+        ) from exc
+    return f"{obj.Name}.{sub_name}", sub_shape
+
+
+def _measure_pairs(
+    document: Any,
+    value: Any,
+) -> list[dict[str, Any]] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list) or not value or len(value) > MAX_MEASURE_PAIRS:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"measure_pairs must be a non-empty list of at most {MAX_MEASURE_PAIRS} pairs",
+        )
+    measurements: list[dict[str, Any]] = []
+    for index, pair in enumerate(value):
+        if not isinstance(pair, dict):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"measure_pairs[{index}] must be an object with 'first' and 'second'",
+            )
+        first_label, first_shape = _measure_endpoint(
+            document,
+            pair.get("first"),
+            f"measure_pairs[{index}].first",
+        )
+        second_label, second_shape = _measure_endpoint(
+            document,
+            pair.get("second"),
+            f"measure_pairs[{index}].second",
+        )
+        measurements.append(
+            measure_shape_distance(first_label, first_shape, second_label, second_shape)
+        )
+    return measurements
+
+
 def audit_geometry(
     document: Any,
     state_revision: int,
@@ -265,6 +345,7 @@ def audit_geometry(
     threshold = _threshold(
         params.get("interference_threshold", DEFAULT_INTERFERENCE_THRESHOLD)
     )
+    distance_measurements = _measure_pairs(document, params.get("measure_pairs"))
     objects = []
     for name in names:
         obj = document.getObject(name)
@@ -341,7 +422,7 @@ def audit_geometry(
             2,
         )
     ]
-    return {
+    result: dict[str, Any] = {
         "doc_name": document.Name,
         "file_path": sanitize_model_string(getattr(document, "FileName", "") or "") or None,
         "state_revision": state_revision,
@@ -360,3 +441,6 @@ def audit_geometry(
             ),
         ),
     }
+    if distance_measurements is not None:
+        result["distance_measurements"] = distance_measurements
+    return result

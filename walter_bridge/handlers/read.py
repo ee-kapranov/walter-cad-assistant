@@ -115,6 +115,7 @@ def execute_read(dispatcher: Any, method: str, params: dict[str, Any]) -> dict[s
             fields=params.get("fields"),
             property_names=params.get("property_names"),
             shape_fields=params.get("shape_fields"),
+            coordinate_space=params.get("coordinate_space", "object_shape"),
             only_with_expressions=params.get("only_with_expressions", False),
             compact=params.get("compact", True),
             offset=params.get("offset", 0),
@@ -153,12 +154,17 @@ def execute_read(dispatcher: Any, method: str, params: dict[str, Any]) -> dict[s
             min_normal_alignment=params.get("min_normal_alignment"),
             sort_by=params.get("sort_by"),
             compact=params.get("compact", True),
+            coordinate_space=params.get("coordinate_space", "object_shape"),
             offset=params.get("offset", 0),
             limit=params.get("limit", 100),
         )
     if method == "get_selection":
         dispatcher._require_gui()
-        return get_selection(dispatcher.gui, doc_name=params.get("doc_name"))
+        return get_selection(
+            dispatcher.gui,
+            doc_name=params.get("doc_name"),
+            coordinate_space=params.get("coordinate_space", "object_shape"),
+        )
     if method == "capture_viewport":
         dispatcher._require_gui()
         return capture_viewport(

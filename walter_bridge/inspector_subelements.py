@@ -9,9 +9,16 @@ from walter_bridge.inspector_metrics import (
     MAX_SUB_ELEMENT_SCAN,
     _round_numbers,
     compact_value,
+    extract_sub_element_shape,
+    face_normal,
+    global_placement,
+    measure_shape_distance,
     object_summary,
+    owner_body,
     resolve_document,
     sanitize_model_string,
+    transformed_shape_copy,
+    validate_coordinate_space,
 )
 from walter_bridge.protocol import WalterRpcError
 
@@ -34,6 +41,7 @@ def query_sub_elements(
     min_normal_alignment: Any = None,
     sort_by: Any = None,
     compact: Any = True,
+    coordinate_space: Any = "object_shape",
     offset: Any = 0,
     limit: Any = 100,
     doc_name: Any = None,
@@ -41,6 +49,7 @@ def query_sub_elements(
     """Query stable Face, Edge, and Vertex topology metadata for one object."""
     if not isinstance(object_name, str) or not object_name:
         raise WalterRpcError("INVALID_REQUEST", "object_name must be a non-empty string")
+    parsed_space = validate_coordinate_space(coordinate_space)
 
     def optional_number(value: Any, name: str, *, minimum: float = 0.0) -> float | None:
         if value is None:
@@ -210,6 +219,7 @@ def query_sub_elements(
             f"Object {object_name!r} has no topology to query",
             data={"object_name": object_name, "object_type": obj.TypeId},
         )
+    query_shape = transformed_shape_copy(obj, parsed_space)
 
     def geometry_kind(item: dict[str, Any]) -> str:
         geometry = item.get("geometry", {})
@@ -237,9 +247,9 @@ def query_sub_elements(
 
     matches: list[dict[str, Any]] = []
     groups = (
-        ("face", "Face", list(getattr(shape, "Faces", []))),
-        ("edge", "Edge", list(getattr(shape, "Edges", []))),
-        ("vertex", "Vertex", list(getattr(shape, "Vertexes", []))),
+        ("face", "Face", list(getattr(query_shape, "Faces", []))),
+        ("edge", "Edge", list(getattr(query_shape, "Edges", []))),
+        ("vertex", "Vertex", list(getattr(query_shape, "Vertexes", []))),
     )
     total_raw = sum(len(elements) for kind, _prefix, elements in groups if kind in kinds)
     has_filters = any(
@@ -410,6 +420,9 @@ def query_sub_elements(
         "min_normal_alignment": alignment,
         "sort_by": sort_by,
         "compact": compact,
+        "coordinate_space": (
+            parsed_space if (parsed_space != "object_shape" or not compact) else None
+        ),
     }
     if compact:
         raw_filters = {key: value for key, value in raw_filters.items() if value is not None}
@@ -419,7 +432,7 @@ def query_sub_elements(
         "untrusted_model_metadata": True,
         "state_revision": int(state_revision),
         "object": obj_info,
-        "coordinate_space": "object_shape",
+        "coordinate_space": parsed_space,
         "filters": raw_filters,
         "total_count": total_raw if truncated_scan and not has_filters else len(matches),
         "returned_count": len(page),
@@ -470,7 +483,9 @@ def _geometry(shape: Any) -> dict[str, Any]:
     if hasattr(curve_or_surface, "Center"):
         result["center"] = compact_value(curve_or_surface.Center)
     if getattr(shape, "ShapeType", "") == "Face":
-        result["normal"] = compact_value(shape.normalAt(0.5, 0.5))
+        normal = face_normal(shape)
+        if normal is not None:
+            result["normal"] = normal
     if hasattr(shape, "Area"):
         result["area"] = float(shape.Area)
     return result
@@ -496,36 +511,132 @@ def _provenance(obj: Any) -> list[dict[str, str]]:
     return result
 
 
-def get_selection(gui: Any, *, doc_name: Any = None) -> dict[str, Any]:
+def _resolve_selection_shape(
+    obj: Any,
+    subname: str,
+    space: str,
+    *,
+    body: Any = None,
+) -> Any:
+    raw_shape = getattr(obj, "Shape", None)
+    has_copyable_shape = (
+        raw_shape is not None
+        and not getattr(raw_shape, "isNull", lambda: True)()
+        and callable(getattr(raw_shape, "copy", None))
+    )
+    if not subname:
+        if has_copyable_shape:
+            try:
+                return transformed_shape_copy(obj, space, body=body)
+            except WalterRpcError:
+                return raw_shape
+        return raw_shape
+    if "." not in subname and has_copyable_shape:
+        try:
+            base = transformed_shape_copy(obj, space, body=body)
+            return extract_sub_element_shape(base, subname)
+        except WalterRpcError:
+            pass
+    sub_shape = obj.getSubObject(subname)
+    if sub_shape is None:
+        return None
+    if space == "object_shape" or not callable(getattr(sub_shape, "copy", None)):
+        return sub_shape
+    try:
+        copied = sub_shape.copy()
+        obj_gp = global_placement(obj)
+        if space == "world" and obj_gp is not None:
+            copied.Placement = obj_gp.multiply(copied.Placement)
+            return copied
+        if space == "body_local" and body is not None:
+            body_gp = global_placement(body)
+            if body_gp is not None and obj_gp is not None:
+                copied.Placement = body_gp.inverse().multiply(
+                    obj_gp.multiply(copied.Placement)
+                )
+                return copied
+        return sub_shape
+    except Exception:
+        return sub_shape
+
+
+def get_selection(
+    gui: Any,
+    *,
+    doc_name: Any = None,
+    coordinate_space: Any = "object_shape",
+) -> dict[str, Any]:
     """Inspect native GUI selection and its subelement geometry."""
     if doc_name is not None and (not isinstance(doc_name, str) or not doc_name):
         raise WalterRpcError("INVALID_REQUEST", "doc_name must be a non-empty string")
+    parsed_space = validate_coordinate_space(coordinate_space)
     active = gui.ActiveDocument
     if doc_name is None and active is None:
         raise WalterRpcError("NO_ACTIVE_DOCUMENT", "FreeCAD GUI has no active document")
     target_name = doc_name or active.Document.Name
     selected = gui.Selection.getSelectionEx(target_name)
     items: list[dict[str, Any]] = []
+    tracked_world: list[tuple[str, Any]] = []
     for selection in selected:
         obj = selection.Object
+        body = owner_body(obj)
+        effective_space = (
+            "object_shape"
+            if parsed_space == "body_local" and body is None
+            else parsed_space
+        )
         subelements = list(selection.SubElementNames) or [""]
         for subname in subelements:
-            shape = obj.getSubObject(subname) if subname else getattr(obj, "Shape", None)
-            items.append(
-                {
-                    "Name": sanitize_model_string(obj.Name),
-                    "Label": sanitize_model_string(obj.Label),
-                    "TypeId": sanitize_model_string(obj.TypeId),
-                    "untrusted_model_metadata": True,
-                    "SubElement": sanitize_model_string(subname) if subname else None,
-                    "bounding_box": _bounding_box(shape),
-                    "geometry": _geometry(shape),
-                    "provenance": _provenance(obj),
-                }
+            shape = _resolve_selection_shape(obj, subname, effective_space, body=body)
+            world_shape = (
+                shape
+                if effective_space == "world"
+                else _resolve_selection_shape(obj, subname, "world", body=body)
             )
-    return {
+            body_local_shape = (
+                shape
+                if body is not None and effective_space == "body_local"
+                else (
+                    _resolve_selection_shape(obj, subname, "body_local", body=body)
+                    if body is not None
+                    else None
+                )
+            )
+            item: dict[str, Any] = {
+                "Name": sanitize_model_string(obj.Name),
+                "Label": sanitize_model_string(obj.Label),
+                "TypeId": sanitize_model_string(obj.TypeId),
+                "untrusted_model_metadata": True,
+                "SubElement": sanitize_model_string(subname) if subname else None,
+                "coordinate_space": effective_space,
+                "owner_body": sanitize_model_string(body.Name) if body is not None else None,
+                "bounding_box": _bounding_box(shape),
+                "geometry": _geometry(shape),
+                "provenance": _provenance(obj),
+            }
+            world_bbox = _bounding_box(world_shape)
+            if world_bbox is not None:
+                item["world_bounding_box"] = world_bbox
+            if body is not None:
+                body_local_bbox = _bounding_box(body_local_shape)
+                if body_local_bbox is not None:
+                    item["body_local_bounding_box"] = body_local_bbox
+            items.append(item)
+            label = f"{obj.Name}.{subname}" if subname else obj.Name
+            tracked_world.append((label, world_shape))
+    payload: dict[str, Any] = {
         "doc_name": sanitize_model_string(target_name),
+        "coordinate_space": parsed_space,
         "selection": items,
         "untrusted_model_metadata": True,
     }
+    if len(items) == 2:
+        (l1, s1), (l2, s2) = tracked_world
+        if (
+            s1 is not None
+            and s2 is not None
+            and callable(getattr(s1, "distToShape", None))
+        ):
+            payload["selection_distance"] = measure_shape_distance(l1, s1, l2, s2)
+    return payload
 

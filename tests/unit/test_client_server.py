@@ -691,10 +691,12 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
                 "sketch",
                 "sketch_summary",
                 "sketch_dimensions",
+                "spatial",
+                "plane_basis",
             ],
             "type": "string",
         },
-        "maxItems": 7,
+        "maxItems": 9,
         "minItems": 1,
         "type": "array",
     }
