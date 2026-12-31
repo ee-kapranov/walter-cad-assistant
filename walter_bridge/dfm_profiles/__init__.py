@@ -8,7 +8,7 @@ from typing import Any
 
 from walter_bridge.protocol import WalterRpcError
 
-PROFILES = ("sendcutsend", "jlcpcb", "pcbway")
+PROFILES = ("sendcutsend", "xometry_eu", "laserhub_eu", "ua_workshop")
 
 
 def vendor_profile(profile_name: str | None) -> dict[str, Any] | None:

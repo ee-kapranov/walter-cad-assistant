@@ -27,8 +27,8 @@ walter = "walter_mcp.launcher:main"
 include = ["knowledge*", "walter_bridge*", "walter_mcp*", "walter_tools*"]
 
 [tool.setuptools.package-data]
-walter_bridge = ["*.xml", "*.ui", "*.png", "skills/**/*", "docs/**/*"]
-knowledge = ["*.json", "domains/*.md"]
+walter_bridge = ["*.xml", "*.ui", "*.png", "dfm_profiles/*.json", "skills/**/*", "docs/**/*"]
+knowledge = ["*.json", "*.md", "domains/*.md"]
 
 [tool.setuptools.data-files]
 "share/walter-cad/skills/agents" = [

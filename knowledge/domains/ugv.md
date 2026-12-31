@@ -23,3 +23,13 @@ On-demand engineering checklist for `walter` and delegated subagents. Do not pre
 - Ensure straight-line wrench/driver access without removing unrelated subassemblies; captive nuts or threaded inserts for frequently opened hatches.
 - Provide dedicated tie-down points, lifting handles sized for gloved hands, and clean drainage channels so mud/water does not pool around bearings or fasteners.
 - Validate fastener retention (nyloc nuts, Nord-Lock washers, or threadlocker) against persistent chassis vibration.
+
+## Quick Metric Reference (ISO / DIN / EN)
+| Parameter | Baseline | Notes |
+|---|---|---|
+| Shock / drop load factor | `3–5×` static curb weight | Higher for tracked/high-speed UGV |
+| Electronics bay IP target | `IP54–IP67` | Continuous groove, `15–30%` squeeze |
+| Gasket gland fill | `< 85%` | Reserve thermal/swell volume |
+| Skid plate approach angle | `≤ 30°` | Deflect curbs/rocks without snagging |
+| Structural sheet steel | `S235JR` / `St3` (`2–4 mm`) | Coat/zinc-plate for field exposure |
+| Outdoor polymer housing | `ASA` or `PA12` (avoid bare `PLA`) | UV & impact stability |

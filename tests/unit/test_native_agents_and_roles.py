@@ -35,7 +35,16 @@ EXPECTED_AGENTS = {
     "walter-qa",
     "walter-drafter",
 }
-EXPECTED_DOMAINS = {"uav", "ugv", "robotics", "aircraft", "marine"}
+EXPECTED_DOMAINS = {
+    "uav",
+    "ugv",
+    "robotics",
+    "aircraft",
+    "marine",
+    "enclosures_electronics",
+    "mechanisms_gears",
+    "tooling_jigs",
+}
 
 
 def _parse_scalar(raw: str) -> Any:
@@ -297,6 +306,12 @@ def test_domain_engineering_profiles_present_and_high_signal() -> None:
     assert "CFD" in aircraft and "linear static" in aircraft.lower()
     marine = (DOMAINS_DIR / "marine.md").read_text(encoding="utf-8").lower()
     assert "galvanic" in marine and "o-ring" in marine
+    enclosures = (DOMAINS_DIR / "enclosures_electronics.md").read_text(encoding="utf-8")
+    assert "PCB" in enclosures and "IP65" in enclosures
+    gears = (DOMAINS_DIR / "mechanisms_gears.md").read_text(encoding="utf-8")
+    assert "DIN 6885" in gears and "GT2" in gears
+    tooling = (DOMAINS_DIR / "tooling_jigs.md").read_text(encoding="utf-8")
+    assert "3-2-1" in tooling and "DIN 179" in tooling
 
 
 def test_configure_antigravity_installs_atomically_and_preserves_other_agents(

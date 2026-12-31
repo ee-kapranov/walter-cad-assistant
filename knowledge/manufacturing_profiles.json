@@ -142,36 +142,6 @@
     "version": 1
   },
   {
-    "id": "jlcpcb-sheetmetal-bend-baseline",
-    "process": "sheetmetal",
-    "vendor_or_printer": "JLCPCB",
-    "category": "bend_rules",
-    "title": "JLCPCB sheet-metal bend baseline",
-    "values": {
-      "minimum_inside_bend_radius_mm": 0.5,
-      "minimum_hole_to_bend_edge_mm": 2.0,
-      "minimum_bend_feature_clearance_mm": 1.0,
-      "minimum_sheet_thickness_mm": 0.5
-    },
-    "notes": "Conservative initial values for quotation planning; verify the selected material and JLCPCB's current process limits before release.",
-    "version": 1
-  },
-  {
-    "id": "jlcpcb-cnc-surface-baseline",
-    "process": "cnc",
-    "vendor_or_printer": "JLCPCB",
-    "category": "surface",
-    "title": "JLCPCB CNC surface and feature baseline",
-    "values": {
-      "minimum_wall_thickness_mm": 0.8,
-      "minimum_hole_diameter_mm": 1.0,
-      "minimum_internal_corner_radius_mm": 0.5,
-      "default_finishing_allowance_mm": 0.1
-    },
-    "notes": "Conservative prequote defaults. Final tolerances, surface finish, and machinable features depend on material and current vendor capabilities.",
-    "version": 1
-  },
-  {
     "id": "general-surface-finish-baseline",
     "process": "general",
     "vendor_or_printer": "generic",
@@ -182,6 +152,746 @@
       "minimum_general_clearance_from_cosmetic_edge_mm": 1.0
     },
     "notes": "Use explicit datums, tolerances, and finish requirements in the drawing rather than relying on this planning baseline.",
+    "version": 1
+  },
+  {
+    "id": "fdm-iso-m8-fastener-baseline",
+    "process": "fdm",
+    "vendor_or_printer": "generic_fdm",
+    "category": "fasteners",
+    "title": "ISO M8 FDM hole and heat-set baseline",
+    "values": {
+      "clearance_hole_diameter_mm": 8.8,
+      "tap_drill_diameter_mm": 6.8,
+      "heat_set_insert_hole_diameter_mm": 9.8,
+      "minimum_insert_hole_depth_mm": 12.0,
+      "minimum_boss_outer_diameter_mm": 16.0
+    },
+    "notes": "ISO 273 / Ruthex-class starting dimensions for M8 fasteners in FDM parts; always validate with a same-material test coupon and steel washers.",
+    "version": 1
+  },
+  {
+    "id": "fdm-iso-m10-fastener-baseline",
+    "process": "fdm",
+    "vendor_or_printer": "generic_fdm",
+    "category": "fasteners",
+    "title": "ISO M10 FDM hole and steel-sleeve baseline",
+    "values": {
+      "clearance_hole_diameter_mm": 11.0,
+      "tap_drill_diameter_mm": 8.5,
+      "recommended_boss_outer_diameter_mm": 22.0,
+      "recommended_washer_outer_diameter_mm": 20.0,
+      "minimum_edge_distance_mm": 15.0
+    },
+    "notes": "For structural M10 joints in FDM polymers, prefer through-bolts with steel washers, compression limiters/sleeves, and DIN 985 nyloc nuts over tapped plastic.",
+    "version": 1
+  },
+  {
+    "id": "fdm-heat-set-boss-geometry",
+    "process": "fdm",
+    "vendor_or_printer": "Prusa Research (EU)",
+    "category": "fasteners",
+    "title": "Heat-set brass insert boss geometry (Ruthex/EU standard)",
+    "values": {
+      "m3_insert_od_mm": 4.6,
+      "m3_hole_diameter_mm": 4.0,
+      "m3_min_boss_od_mm": 8.6,
+      "m3_min_hole_depth_mm": 6.7,
+      "m4_hole_diameter_mm": 5.6,
+      "m4_min_boss_od_mm": 11.2,
+      "m4_min_hole_depth_mm": 9.1,
+      "m5_hole_diameter_mm": 6.3,
+      "m5_min_boss_od_mm": 12.6,
+      "m5_min_hole_depth_mm": 10.5,
+      "lead_in_chamfer_mm": 0.4,
+      "extra_blind_depth_relief_mm": 1.0
+    },
+    "notes": "Add at least 1.0 mm extra blind-hole depth beyond insert length so molten displaced polymer cannot plug the thread bore; use >= 4 perimeters around bosses.",
+    "version": 1
+  },
+  {
+    "id": "fdm-din934-hex-nut-trap-baseline",
+    "process": "fdm",
+    "vendor_or_printer": "generic_fdm",
+    "category": "fasteners",
+    "title": "DIN 934 hex nut trap pocket dimensions (FDM clearance)",
+    "values": {
+      "m3_af_nominal_mm": 5.5,
+      "m3_pocket_af_mm": 5.7,
+      "m3_pocket_depth_mm": 2.6,
+      "m4_af_nominal_mm": 7.0,
+      "m4_pocket_af_mm": 7.25,
+      "m4_pocket_depth_mm": 3.4,
+      "m5_af_nominal_mm": 8.0,
+      "m5_pocket_af_mm": 8.3,
+      "m5_pocket_depth_mm": 4.2,
+      "m6_af_nominal_mm": 10.0,
+      "m6_pocket_af_mm": 10.35,
+      "m6_pocket_depth_mm": 5.3
+    },
+    "notes": "Adds ~0.2-0.35 mm across-flats (AF) clearance for calibrated FDM printers. For DIN 985 nyloc nuts increase pocket depth by 1.2-2.0 mm.",
+    "version": 1
+  },
+  {
+    "id": "prusa-eu-fdm-04mm-baseline",
+    "process": "fdm",
+    "vendor_or_printer": "Prusa Research (EU)",
+    "category": "overhangs_bridging",
+    "title": "Prusa Research EU FDM 0.4 mm nozzle printability baseline",
+    "values": {
+      "nozzle_diameter_mm": 0.4,
+      "default_layer_height_mm": 0.2,
+      "min_wall_2_perimeters_mm": 0.9,
+      "recommended_wall_3_perimeters_mm": 1.35,
+      "max_unsupported_overhang_deg": 45.0,
+      "max_clean_bridge_span_mm": 20.0,
+      "min_vertical_pin_diameter_mm": 3.0,
+      "min_embossed_feature_width_mm": 0.6,
+      "min_embossed_height_mm": 0.5,
+      "print_in_place_xy_clearance_mm": 0.3,
+      "print_in_place_z_clearance_mm": 0.25,
+      "elephant_foot_chamfer_mm": 0.4
+    },
+    "notes": "Baseline for Prusa MK4/CORE One/XL class EU printers with 0.4 mm nozzle; tune bridging and XY clearance with a filament calibration coupon.",
+    "version": 1
+  },
+  {
+    "id": "prusa-eu-fdm-06mm-structural-baseline",
+    "process": "fdm",
+    "vendor_or_printer": "Prusa Research (EU)",
+    "category": "wall_thickness",
+    "title": "Prusa Research EU FDM 0.6 mm structural nozzle baseline",
+    "values": {
+      "nozzle_diameter_mm": 0.6,
+      "default_layer_height_mm": 0.3,
+      "min_wall_2_perimeters_mm": 1.3,
+      "recommended_wall_3_perimeters_mm": 1.95,
+      "structural_wall_4_perimeters_mm": 2.6,
+      "max_unsupported_overhang_deg": 45.0,
+      "min_boss_ligament_mm": 2.6,
+      "min_horizontal_slot_clearance_mm": 0.4,
+      "recommended_fillet_radius_mm": 1.5
+    },
+    "notes": "0.6 mm nozzles produce wider extruded lines with stronger interlayer bonding for PETG/ASA/PA-CF functional parts; keep text and fine ribs >= 0.8 mm wide.",
+    "version": 1
+  },
+  {
+    "id": "cnc-iso-metric-fasteners-m2-m5",
+    "process": "cnc",
+    "vendor_or_printer": "ISO/DIN Standard",
+    "category": "fasteners",
+    "title": "CNC ISO 273 / DIN 912 metric fasteners M2-M5",
+    "values": {
+      "m2_close_clearance_mm": 2.2,
+      "m2_medium_clearance_mm": 2.4,
+      "m2_tap_drill_mm": 1.6,
+      "m2_shcs_cbore_dia_mm": 4.3,
+      "m3_close_clearance_mm": 3.2,
+      "m3_medium_clearance_mm": 3.4,
+      "m3_tap_drill_mm": 2.5,
+      "m3_shcs_cbore_dia_mm": 6.5,
+      "m3_shcs_cbore_depth_mm": 3.3,
+      "m4_close_clearance_mm": 4.3,
+      "m4_medium_clearance_mm": 4.5,
+      "m4_tap_drill_mm": 3.3,
+      "m4_shcs_cbore_dia_mm": 8.0,
+      "m4_shcs_cbore_depth_mm": 4.4,
+      "m5_close_clearance_mm": 5.3,
+      "m5_medium_clearance_mm": 5.5,
+      "m5_tap_drill_mm": 4.2,
+      "m5_shcs_cbore_dia_mm": 10.0,
+      "m5_shcs_cbore_depth_mm": 5.4
+    },
+    "notes": "Based on ISO 273 clearance series, ISO coarse pitch tap drills, and DIN 912 / ISO 4762 socket-head cap screw counterbores.",
+    "version": 1
+  },
+  {
+    "id": "cnc-iso-metric-fasteners-m6-m10",
+    "process": "cnc",
+    "vendor_or_printer": "ISO/DIN Standard",
+    "category": "fasteners",
+    "title": "CNC ISO 273 / DIN 912 / ISO 10642 metric fasteners M6-M10",
+    "values": {
+      "m6_close_clearance_mm": 6.4,
+      "m6_medium_clearance_mm": 6.6,
+      "m6_tap_drill_mm": 5.0,
+      "m6_shcs_cbore_dia_mm": 11.0,
+      "m6_shcs_cbore_depth_mm": 6.5,
+      "m6_csk_90_dia_mm": 12.6,
+      "m8_close_clearance_mm": 8.4,
+      "m8_medium_clearance_mm": 9.0,
+      "m8_tap_drill_mm": 6.8,
+      "m8_shcs_cbore_dia_mm": 15.0,
+      "m8_shcs_cbore_depth_mm": 8.6,
+      "m8_csk_90_dia_mm": 16.9,
+      "m10_close_clearance_mm": 10.5,
+      "m10_medium_clearance_mm": 11.0,
+      "m10_tap_drill_mm": 8.5,
+      "m10_shcs_cbore_dia_mm": 18.0,
+      "m10_shcs_cbore_depth_mm": 10.6
+    },
+    "notes": "Verify counterbore tool clearance for hex keys and socket drivers. Use 90 deg ISO 10642 / DIN 7991 countersinks only when wall thickness avoids knife-edge rims.",
+    "version": 1
+  },
+  {
+    "id": "cnc-thread-engagement-and-blind-allowance",
+    "process": "cnc",
+    "vendor_or_printer": "ISO/DIN Standard",
+    "category": "fasteners",
+    "title": "Minimum thread engagement and blind-hole tap runout",
+    "values": {
+      "steel_min_engagement_factor_d": 1.0,
+      "aluminum_min_engagement_factor_d": 1.5,
+      "aluminum_preferred_engagement_factor_d": 2.0,
+      "brass_min_engagement_factor_d": 1.5,
+      "cast_iron_min_engagement_factor_d": 1.5,
+      "polymer_min_engagement_factor_d": 2.0,
+      "blind_tap_runout_factor_pitch": 3.5,
+      "max_practical_thread_depth_factor_d": 3.0
+    },
+    "notes": "In blind tapped holes, drill deeper than full thread depth by at least 3-4 thread pitches (or specify thread-milling). Engagement > 3D adds cost with minimal strength gain.",
+    "version": 1
+  },
+  {
+    "id": "cnc-iso286-bearing-and-dowel-fits",
+    "process": "cnc",
+    "vendor_or_printer": "ISO 286",
+    "category": "tolerances_fits",
+    "title": "ISO 286 nominal hole/shaft fit bands (10-18 mm reference)",
+    "values": {
+      "h7_hole_lower_um": 0,
+      "h7_hole_upper_um": 18,
+      "g6_shaft_lower_um": -17,
+      "g6_shaft_upper_um": -6,
+      "js6_shaft_lower_um": -5.5,
+      "js6_shaft_upper_um": 5.5,
+      "k6_shaft_lower_um": 1,
+      "k6_shaft_upper_um": 12,
+      "m6_shaft_lower_um": 7,
+      "m6_shaft_upper_um": 18,
+      "p6_shaft_lower_um": 18,
+      "p6_shaft_upper_um": 29
+    },
+    "notes": "Reference limits in micrometers for nominal 10-18 mm diameters (ISO 286-2). H7/g6 = sliding clearance, H7/js6 = transition/locating, H7/k6 = bearing seat, H7/m6-p6 = dowel press fit.",
+    "version": 1
+  },
+  {
+    "id": "ua-workshop-cnc-baseline",
+    "process": "cnc",
+    "vendor_or_printer": "UA Workshop (DSTU/ISO)",
+    "category": "tolerances_fits",
+    "title": "Ukrainian 3-axis CNC workshop baseline (ISO 2768-mK)",
+    "values": {
+      "general_linear_tolerance_6_30_mm": 0.2,
+      "general_linear_tolerance_30_120_mm": 0.3,
+      "min_wall_thickness_metal_mm": 1.2,
+      "min_wall_thickness_plastic_mm": 2.0,
+      "min_internal_corner_radius_mm": 2.0,
+      "preferred_internal_corner_radius_mm": 3.0,
+      "max_pocket_depth_to_tool_dia": 4.0,
+      "default_as_machined_ra_um": 3.2,
+      "min_hole_diameter_mm": 2.0
+    },
+    "notes": "Typical Ukrainian metric 3-axis CNC shop defaults using standard 4/6/8/10/12 mm carbide end mills under DSTU ISO 2768-mK. Call out tighter ISO 286 fits explicitly.",
+    "version": 1
+  },
+  {
+    "id": "xometry-eu-cnc-baseline",
+    "process": "cnc",
+    "vendor_or_printer": "Xometry Europe",
+    "category": "wall_thickness",
+    "title": "Xometry Europe CNC machining baseline",
+    "values": {
+      "min_wall_thickness_metal_mm": 0.8,
+      "recommended_wall_thickness_metal_mm": 1.5,
+      "min_wall_thickness_plastic_mm": 1.5,
+      "min_internal_corner_radius_mm": 1.0,
+      "max_cavity_depth_to_width_ratio": 4.0,
+      "min_hole_diameter_mm": 1.0,
+      "standard_tolerance_iso2768_m_mm": 0.125,
+      "default_as_machined_ra_um": 3.2
+    },
+    "notes": "Conservative EU quote-ready baseline for 3- and 5-axis CNC milling. Add explicit GD&T datums and Ra 1.6/0.8 callouts only on functional faces.",
+    "version": 1
+  },
+  {
+    "id": "weerg-eu-cnc-5axis-baseline",
+    "process": "cnc",
+    "vendor_or_printer": "Weerg (EU)",
+    "category": "surface",
+    "title": "Weerg EU 5-axis CNC surface and geometry baseline",
+    "values": {
+      "min_wall_thickness_metal_mm": 1.0,
+      "min_internal_corner_radius_mm": 1.0,
+      "recommended_internal_corner_radius_mm": 2.0,
+      "min_hole_diameter_mm": 1.5,
+      "max_hole_depth_to_diameter": 10.0,
+      "default_as_machined_ra_um": 3.2,
+      "fine_finish_ra_um": 1.6,
+      "min_chamfer_deburr_mm": 0.2
+    },
+    "notes": "Italian EU CNC service baseline; prefer 45 deg chamfers over 3D outer fillets on top edges to reduce ball-nose finishing time.",
+    "version": 1
+  },
+  {
+    "id": "cnc-plastic-pom-peek-machining-baseline",
+    "process": "cnc",
+    "vendor_or_printer": "ISO/EU Workshop",
+    "category": "wall_thickness",
+    "title": "CNC engineering plastics (POM/PA6/PEEK) baseline",
+    "values": {
+      "min_wall_thickness_mm": 1.5,
+      "recommended_wall_thickness_mm": 2.5,
+      "min_internal_corner_radius_mm": 1.5,
+      "typical_linear_tolerance_mm": 0.15,
+      "thermal_relief_allowance_mm": 0.1,
+      "min_thread_engagement_factor_d": 2.0,
+      "max_depth_to_diameter_ratio": 3.5
+    },
+    "notes": "Engineering polymers deflect under cutting force and absorb heat/moisture (especially PA6/PA12). Keep walls thicker than metals and avoid tight press fits without stress relief.",
+    "version": 1
+  },
+  {
+    "id": "ua-workshop-sheetmetal-laser-bend-baseline",
+    "process": "sheetmetal",
+    "vendor_or_printer": "UA Workshop (DSTU/ISO)",
+    "category": "bend_rules",
+    "title": "Ukrainian laser cutting & press-brake bending baseline",
+    "values": {
+      "min_sheet_thickness_mm": 0.8,
+      "max_sheet_thickness_mm": 6.0,
+      "typical_laser_kerf_mm": 0.2,
+      "min_inside_bend_radius_factor_t": 1.0,
+      "min_flange_length_factor_t": 4.0,
+      "min_hole_to_bend_factor_t": 2.5,
+      "min_hole_diameter_factor_t": 1.0,
+      "min_bend_relief_width_factor_t": 1.0,
+      "min_bend_relief_depth_factor_t": 2.0
+    },
+    "notes": "Typical UA laser/press-brake shop limits (Trumpf/Amada/Bystronic class) for S235/08kp, AISI 304, and AMg2/AMg3/5052 metric sheets. Export closed 1:1 DXF without annotations.",
+    "version": 1
+  },
+  {
+    "id": "laserhub-eu-sheetmetal-bend-baseline",
+    "process": "sheetmetal",
+    "vendor_or_printer": "Laserhub EU",
+    "category": "bend_rules",
+    "title": "Laserhub EU sheet-metal laser and bend baseline",
+    "values": {
+      "min_sheet_thickness_mm": 0.5,
+      "max_sheet_thickness_mm": 12.0,
+      "typical_laser_kerf_mm": 0.15,
+      "min_inside_bend_radius_mm": 0.8,
+      "min_flange_length_mm": 8.0,
+      "min_hole_to_bend_edge_mm": 2.5,
+      "min_bend_relief_mm": 1.2,
+      "min_slot_width_factor_t": 1.0
+    },
+    "notes": "Conservative German/EU automated sheet-metal quotation defaults for DC01/S235, 1.4301 (304), and EN AW-5052/5754. Confirm actual V-die tooling for thick plates.",
+    "version": 1
+  },
+  {
+    "id": "xometry-eu-sheetmetal-baseline",
+    "process": "sheetmetal",
+    "vendor_or_printer": "Xometry Europe",
+    "category": "bend_rules",
+    "title": "Xometry Europe sheet-metal forming baseline",
+    "values": {
+      "min_sheet_thickness_mm": 0.5,
+      "max_sheet_thickness_mm": 6.0,
+      "min_inside_bend_radius_factor_t": 1.0,
+      "min_flange_length_factor_t": 4.0,
+      "min_hole_to_bend_factor_t": 2.5,
+      "min_edge_to_hole_factor_t": 2.0,
+      "typical_angular_tolerance_deg": 1.0,
+      "typical_bend_linear_tolerance_mm": 0.3
+    },
+    "notes": "Apply generous corner relief at three-way flange intersections and provide STEP + flat DXF for automated EU fabrication quotes.",
+    "version": 1
+  },
+  {
+    "id": "sheetmetal-alloy-kfactors-en-din",
+    "process": "sheetmetal",
+    "vendor_or_printer": "DIN 6935 / EN Alloys",
+    "category": "bend_rules",
+    "title": "Metric sheet-metal alloy K-factors and min bend radii",
+    "values": {
+      "al_5052_h32_k_factor": 0.38,
+      "al_5052_h32_min_r_factor_t": 1.0,
+      "al_6061_t6_k_factor": 0.42,
+      "al_6061_t6_min_r_factor_t": 2.5,
+      "steel_s235_dc01_k_factor": 0.4,
+      "steel_s235_dc01_min_r_factor_t": 1.0,
+      "ss_304_14301_k_factor": 0.44,
+      "ss_304_14301_min_r_factor_t": 1.2
+    },
+    "notes": "Air-bending starting K-factors per DIN 6935 guidance. Avoid tight bends on Al 6061-T6 (cracks on outer radius); prefer EN AW-5052-H32 or 5754-H22 for bent brackets.",
+    "version": 1
+  },
+  {
+    "id": "sheetmetal-pem-fastener-baseline",
+    "process": "sheetmetal",
+    "vendor_or_printer": "DIN/PEM Standard",
+    "category": "fasteners",
+    "title": "Self-clinching PEM nut (CLS/S-series) hole baseline",
+    "values": {
+      "m3_mounting_hole_mm": 4.22,
+      "m3_min_edge_distance_mm": 4.8,
+      "m3_min_sheet_thickness_mm": 0.8,
+      "m4_mounting_hole_mm": 5.41,
+      "m4_min_edge_distance_mm": 6.9,
+      "m4_min_sheet_thickness_mm": 1.0,
+      "m5_mounting_hole_mm": 6.35,
+      "m5_min_edge_distance_mm": 7.1,
+      "m5_min_sheet_thickness_mm": 1.0,
+      "m6_mounting_hole_mm": 8.75,
+      "m6_min_edge_distance_mm": 8.6,
+      "m6_min_sheet_thickness_mm": 1.4
+    },
+    "notes": "Reference mounting holes for standard S/CLS self-clinching nuts; host sheet must be softer than the fastener (avoid stainless clinch nuts in hard 304 without SP series).",
+    "version": 1
+  },
+  {
+    "id": "prusa-xometry-eu-sla-baseline",
+    "process": "sla",
+    "vendor_or_printer": "Prusa Research / Xometry Europe",
+    "category": "wall_thickness",
+    "title": "EU SLA/MSLA photopolymer resin design baseline",
+    "values": {
+      "min_supported_wall_mm": 0.6,
+      "min_unsupported_wall_mm": 1.2,
+      "recommended_structural_wall_mm": 2.0,
+      "min_drain_hole_diameter_mm": 3.5,
+      "min_vent_hole_diameter_mm": 2.0,
+      "min_moving_clearance_mm": 0.3,
+      "min_press_fit_clearance_mm": 0.05,
+      "min_embossed_detail_mm": 0.25,
+      "typical_layer_height_mm": 0.05
+    },
+    "notes": "Hollow SLA parts require at least two escape/vent holes (>= 3.5 mm drain + >= 2.0 mm vent) to prevent suction cups and uncured resin entrapment.",
+    "version": 1
+  },
+  {
+    "id": "xometry-weerg-eu-mjf-pa12-baseline",
+    "process": "mjf",
+    "vendor_or_printer": "Xometry Europe / Weerg (EU)",
+    "category": "clearance",
+    "title": "EU MJF/SLS PA12 powder-bed design baseline",
+    "values": {
+      "min_wall_thickness_mm": 0.8,
+      "recommended_wall_thickness_mm": 1.5,
+      "min_escape_hole_diameter_mm": 5.0,
+      "min_moving_clearance_mm": 0.5,
+      "min_assembly_clearance_mm": 0.3,
+      "min_hole_diameter_mm": 1.5,
+      "min_embossed_detail_mm": 0.6,
+      "typical_dimensional_tolerance_mm": 0.3
+    },
+    "notes": "Leave escape holes >= 5 mm for un-sintered PA12 powder removal from internal cavities. Account for moisture absorption when sizing tight functional fits.",
+    "version": 1
+  },
+  {
+    "id": "eu-injection-molding-wall-draft-baseline",
+    "process": "injection_molding",
+    "vendor_or_printer": "Xometry Europe / ISO Tooling",
+    "category": "draft_molding",
+    "title": "Injection molding wall, draft, rib, and boss baseline",
+    "values": {
+      "min_wall_thickness_mm": 1.0,
+      "recommended_wall_abs_pc_mm": 2.5,
+      "max_wall_thickness_ratio": 1.5,
+      "min_draft_angle_polished_deg": 1.0,
+      "min_draft_angle_textured_deg": 2.0,
+      "rib_thickness_factor_t": 0.6,
+      "rib_max_height_factor_t": 3.0,
+      "boss_wall_thickness_factor_t": 0.6,
+      "internal_corner_radius_factor_t": 0.5
+    },
+    "notes": "Keep walls uniform to prevent warpage and sink marks. Add ~1 deg draft per 0.025 mm texture depth (VDI 3400) on molded cosmetic faces.",
+    "version": 1
+  },
+  {
+    "id": "eu-anodizing-and-powder-coat-allowances",
+    "process": "finishing",
+    "vendor_or_printer": "EN / ISO Finishing",
+    "category": "coating_finishing",
+    "title": "Anodizing, powder coat, and electroplating per-side buildup",
+    "values": {
+      "anodize_type2_thickness_um": 15.0,
+      "anodize_type2_buildup_per_side_um": 7.5,
+      "anodize_type3_hard_thickness_um": 50.0,
+      "anodize_type3_buildup_per_side_um": 25.0,
+      "powder_coat_per_side_min_um": 60.0,
+      "powder_coat_per_side_max_um": 120.0,
+      "zinc_plating_per_side_um": 10.0,
+      "electroless_nickel_per_side_um": 20.0,
+      "min_drain_vent_hole_mm": 3.0
+    },
+    "notes": "Holes shrink by 2x per-side buildup. Mask precision ISO 286 bearing seats, threads, and grounding pads on drawings before powder coating or hardcoat anodizing.",
+    "version": 1
+  },
+  {
+    "id": "material-al-6061-t6-fem",
+    "process": "general",
+    "vendor_or_printer": "EN AW-6061-T6 / ISO",
+    "category": "materials",
+    "title": "Aluminum 6061-T6 (EN AW-6061-T6) FEM properties",
+    "values": {
+      "youngs_modulus_mpa": 68900,
+      "poisson_ratio": 0.33,
+      "density_kg_m3": 2700,
+      "yield_strength_mpa": 276,
+      "uts_mpa": 310,
+      "thermal_conductivity_w_mk": 167,
+      "max_service_temp_c": 150
+    },
+    "notes": "Standard CNC structural aluminum. Good machinability and anodizing; avoid tight cold bending (use 5052-H32 for bent sheetmetal).",
+    "version": 1
+  },
+  {
+    "id": "material-al-7075-t6-fem",
+    "process": "general",
+    "vendor_or_printer": "EN AW-7075-T6 / ISO",
+    "category": "materials",
+    "title": "Aluminum 7075-T6 (EN AW-7075-T6) FEM properties",
+    "values": {
+      "youngs_modulus_mpa": 71700,
+      "poisson_ratio": 0.33,
+      "density_kg_m3": 2810,
+      "yield_strength_mpa": 503,
+      "uts_mpa": 572,
+      "thermal_conductivity_w_mk": 130,
+      "max_service_temp_c": 120
+    },
+    "notes": "High-strength aerospace/UAV alloy; lower corrosion resistance and weldability than 6061. Protect surfaces with anodizing or chromate/primer in marine environments.",
+    "version": 1
+  },
+  {
+    "id": "material-al-5052-h32-fem",
+    "process": "general",
+    "vendor_or_printer": "EN AW-5052-H32 / ISO",
+    "category": "materials",
+    "title": "Aluminum 5052-H32 (EN AW-5052-H32) FEM properties",
+    "values": {
+      "youngs_modulus_mpa": 70300,
+      "poisson_ratio": 0.33,
+      "density_kg_m3": 2680,
+      "yield_strength_mpa": 193,
+      "uts_mpa": 228,
+      "thermal_conductivity_w_mk": 138,
+      "max_service_temp_c": 150
+    },
+    "notes": "Preferred sheet-metal aluminum alloy for bending, welding, and marine salt-spray resistance. Alternative in EU/UA stock: EN AW-5754 / AMg3.",
+    "version": 1
+  },
+  {
+    "id": "material-steel-s235-1018-fem",
+    "process": "general",
+    "vendor_or_printer": "EN 10025 S235JR / DSTU",
+    "category": "materials",
+    "title": "Structural mild steel S235JR / St3 / 1018 FEM properties",
+    "values": {
+      "youngs_modulus_mpa": 210000,
+      "poisson_ratio": 0.3,
+      "density_kg_m3": 7850,
+      "yield_strength_mpa": 235,
+      "uts_mpa": 360,
+      "thermal_conductivity_w_mk": 54,
+      "max_service_temp_c": 300
+    },
+    "notes": "Common UA/EU welded frame and laser-cut sheet steel (DSTU St3 / EN S235JR). Requires paint, zinc plating, or powder coat for corrosion protection.",
+    "version": 1
+  },
+  {
+    "id": "material-steel-4140-qt-fem",
+    "process": "general",
+    "vendor_or_printer": "EN 42CrMo4 / AISI 4140",
+    "category": "materials",
+    "title": "Alloy steel 4140 Q&T (42CrMo4 / 40Kh-class) FEM properties",
+    "values": {
+      "youngs_modulus_mpa": 205000,
+      "poisson_ratio": 0.29,
+      "density_kg_m3": 7850,
+      "yield_strength_mpa": 655,
+      "uts_mpa": 850,
+      "thermal_conductivity_w_mk": 42,
+      "max_service_temp_c": 350
+    },
+    "notes": "High-strength shaft, pin, and gearbox alloy; actual yield varies strongly with temper hardness (HRC 28-40). Confirm heat-treat condition on the drawing.",
+    "version": 1
+  },
+  {
+    "id": "material-ss-304-14301-fem",
+    "process": "general",
+    "vendor_or_printer": "EN 1.4301 / AISI 304",
+    "category": "materials",
+    "title": "Stainless steel 304 (EN 1.4301) FEM properties",
+    "values": {
+      "youngs_modulus_mpa": 193000,
+      "poisson_ratio": 0.29,
+      "density_kg_m3": 8000,
+      "yield_strength_mpa": 215,
+      "uts_mpa": 505,
+      "thermal_conductivity_w_mk": 16.2,
+      "max_service_temp_c": 400
+    },
+    "notes": "General corrosion-resistant sheet and machined stainless steel; work-hardens quickly during drilling/tapping. Isolate from aluminum in wet service.",
+    "version": 1
+  },
+  {
+    "id": "material-ss-316l-14404-fem",
+    "process": "general",
+    "vendor_or_printer": "EN 1.4404 / AISI 316L",
+    "category": "materials",
+    "title": "Marine stainless steel 316L (EN 1.4404) FEM properties",
+    "values": {
+      "youngs_modulus_mpa": 193000,
+      "poisson_ratio": 0.29,
+      "density_kg_m3": 8000,
+      "yield_strength_mpa": 205,
+      "uts_mpa": 500,
+      "thermal_conductivity_w_mk": 15.0,
+      "max_service_temp_c": 400
+    },
+    "notes": "Preferred chloride/marine stainless grade over 304; still vulnerable to crevice corrosion in stagnant seawater. Use anti-seize on 316L threads to avoid galling.",
+    "version": 1
+  },
+  {
+    "id": "material-ti-6al-4v-grade5-fem",
+    "process": "general",
+    "vendor_or_printer": "ISO Ti-6Al-4V Grade 5",
+    "category": "materials",
+    "title": "Titanium Grade 5 (Ti-6Al-4V) FEM properties",
+    "values": {
+      "youngs_modulus_mpa": 113800,
+      "poisson_ratio": 0.34,
+      "density_kg_m3": 4430,
+      "yield_strength_mpa": 880,
+      "uts_mpa": 950,
+      "thermal_conductivity_w_mk": 6.7,
+      "max_service_temp_c": 315
+    },
+    "notes": "Excellent strength-to-weight and galvanic compatibility with carbon fiber; high machining cost and low stiffness relative to steel.",
+    "version": 1
+  },
+  {
+    "id": "material-brass-c360-cw614n-fem",
+    "process": "general",
+    "vendor_or_printer": "EN CW614N / C360 Brass",
+    "category": "materials",
+    "title": "Free-machining brass CW614N (C360) FEM properties",
+    "values": {
+      "youngs_modulus_mpa": 97000,
+      "poisson_ratio": 0.31,
+      "density_kg_m3": 8490,
+      "yield_strength_mpa": 310,
+      "uts_mpa": 400,
+      "thermal_conductivity_w_mk": 115,
+      "max_service_temp_c": 200
+    },
+    "notes": "Used for heat-set inserts, bushings, pneumatic fittings, and low-friction sleeves. Avoid direct uninsulated contact with aluminum in marine exposure.",
+    "version": 1
+  },
+  {
+    "id": "material-fdm-pla-baseline",
+    "process": "fdm",
+    "vendor_or_printer": "generic_fdm",
+    "category": "materials",
+    "title": "FDM PLA isotropic planning & Z-anisotropy baseline",
+    "values": {
+      "youngs_modulus_mpa": 3100,
+      "poisson_ratio": 0.36,
+      "density_kg_m3": 1240,
+      "yield_strength_xy_mpa": 45,
+      "z_strength_knockdown_factor": 0.55,
+      "hdt_temp_c": 55
+    },
+    "notes": "Brittle with low HDT (~55 C) and strong creep under sustained load or bolt preload; use for prototypes, jigs, and unloaded fixtures only.",
+    "version": 1
+  },
+  {
+    "id": "material-fdm-petg-baseline",
+    "process": "fdm",
+    "vendor_or_printer": "generic_fdm",
+    "category": "materials",
+    "title": "FDM PETG isotropic planning & Z-anisotropy baseline",
+    "values": {
+      "youngs_modulus_mpa": 2100,
+      "poisson_ratio": 0.38,
+      "density_kg_m3": 1270,
+      "yield_strength_xy_mpa": 38,
+      "z_strength_knockdown_factor": 0.6,
+      "hdt_temp_c": 70
+    },
+    "notes": "Good toughness, chemical resistance, and interlayer bonding for functional brackets and indoor/mild-outdoor enclosures. Lower stiffness than PLA.",
+    "version": 1
+  },
+  {
+    "id": "material-fdm-asa-abs-baseline",
+    "process": "fdm",
+    "vendor_or_printer": "generic_fdm",
+    "category": "materials",
+    "title": "FDM ASA/ABS outdoor engineering planning baseline",
+    "values": {
+      "youngs_modulus_mpa": 2050,
+      "poisson_ratio": 0.35,
+      "density_kg_m3": 1070,
+      "yield_strength_xy_mpa": 35,
+      "z_strength_knockdown_factor": 0.55,
+      "hdt_temp_c": 95
+    },
+    "notes": "Prefer ASA over ABS for outdoor UV exposure (UGV, UAV, marine). Print in an enclosed chamber to minimize warping and delamination.",
+    "version": 1
+  },
+  {
+    "id": "material-fdm-pa6-cf-baseline",
+    "process": "fdm",
+    "vendor_or_printer": "generic_fdm",
+    "category": "materials",
+    "title": "FDM PA6-CF (carbon-fiber nylon) planning baseline",
+    "values": {
+      "youngs_modulus_mpa": 5200,
+      "poisson_ratio": 0.36,
+      "density_kg_m3": 1180,
+      "yield_strength_xy_mpa": 68,
+      "z_strength_knockdown_factor": 0.45,
+      "hdt_temp_c": 160
+    },
+    "notes": "High stiffness in XY but markedly weaker in Z interlayer tension; dry before printing and account for moisture conditioning reducing stiffness while raising toughness.",
+    "version": 1
+  },
+  {
+    "id": "material-mjf-pa12-baseline",
+    "process": "mjf",
+    "vendor_or_printer": "Xometry Europe / Weerg (EU)",
+    "category": "materials",
+    "title": "MJF/SLS PA12 powder-bed nylon FEM baseline",
+    "values": {
+      "youngs_modulus_mpa": 1700,
+      "poisson_ratio": 0.38,
+      "density_kg_m3": 1010,
+      "yield_strength_mpa": 45,
+      "z_strength_knockdown_factor": 0.88,
+      "hdt_temp_c": 100
+    },
+    "notes": "Near-isotropic polymer suited for complex housings, manifolds, and low-volume EU production. Consider moisture absorption for precision fits.",
+    "version": 1
+  },
+  {
+    "id": "material-cnc-pom-delrin-baseline",
+    "process": "cnc",
+    "vendor_or_printer": "ISO/EU Workshop",
+    "category": "materials",
+    "title": "CNC POM-C / Delrin acetal engineering baseline",
+    "values": {
+      "youngs_modulus_mpa": 2800,
+      "poisson_ratio": 0.35,
+      "density_kg_m3": 1410,
+      "yield_strength_mpa": 65,
+      "uts_mpa": 68,
+      "hdt_temp_c": 110
+    },
+    "notes": "Low friction, low moisture absorption, crisp machinability for gears, bushings, rollers, and sliding blocks. Poor adhesive bonding — use mechanical retention.",
     "version": 1
   }
 ]

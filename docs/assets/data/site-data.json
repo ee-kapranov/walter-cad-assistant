@@ -10,8 +10,8 @@
   "counts": {
     "mcp_tools": 76,
     "reusable_tools": 14,
-    "adrs": 83,
-    "unit_tests": 602,
+    "adrs": 84,
+    "unit_tests": 621,
     "headless_tests": 92,
     "gui_scripts": 13,
     "e2e_scripts": 4
@@ -2658,13 +2658,28 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0085",
+      "href": "adr/0085-ua-eu-engineering-knowledge-and-markdown-fts5.md",
+      "title": "UA/EU Engineering Knowledge Expansion and Markdown FTS5 Indexing",
+      "status": "Accepted",
+      "date": "2026-12-31",
+      "affected_modules": [
+        "knowledge",
+        "walter_bridge",
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 602,
-    "unit_test_functions": 450,
+    "unit_tests": 621,
+    "unit_test_functions": 452,
     "unit_test_files": 43,
     "headless_tests": 92,
     "headless_test_files": 19,

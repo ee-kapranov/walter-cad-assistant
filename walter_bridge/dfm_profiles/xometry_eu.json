@@ -1,0 +1,12 @@
+{
+  "display_name": "Xometry Europe",
+  "supported_processes": ["cnc", "sheet_metal", "fdm", "sla", "mjf", "injection_molding"],
+  "rules": {
+    "min_feature_size_mm": 0.8,
+    "min_wall_thickness_mm": 0.8,
+    "min_bend_radius_mm": 0.5,
+    "min_flange_length_mm": 6.0,
+    "min_bend_relief_mm": 1.0,
+    "closed_contour_required": true
+  }
+}

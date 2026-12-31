@@ -23,9 +23,31 @@ GOLDEN_RECIPES_PATH = Path(__file__).with_name("golden_recipes.json")
 FDM_STL_SLICE_QA_PATH = Path(__file__).with_name("fdm_stl_slice_qa.md")
 ANTI_PATTERN_PATH = Path(__file__).with_name("anti_patterns.json")
 LESSONS_FILENAME = "lessons_learned.json"
-PROCESSES = frozenset({"fdm", "cnc", "sheetmetal", "general"})
+PROCESSES = frozenset(
+    {
+        "fdm",
+        "cnc",
+        "sheetmetal",
+        "sla",
+        "mjf",
+        "injection_molding",
+        "finishing",
+        "general",
+    }
+)
 CATEGORIES = frozenset(
-    {"clearance", "fasteners", "wall_thickness", "bend_rules", "surface"}
+    {
+        "clearance",
+        "fasteners",
+        "wall_thickness",
+        "bend_rules",
+        "surface",
+        "materials",
+        "tolerances_fits",
+        "overhangs_bridging",
+        "draft_molding",
+        "coating_finishing",
+    }
 )
 KNOWLEDGE_KINDS = frozenset(
     {
@@ -34,6 +56,8 @@ KNOWLEDGE_KINDS = frozenset(
         "golden_recipe",
         "knowledge_card",
         "lesson",
+        "reference_doc",
+        "domain_profile",
         "project_memory",
         "verification_result",
         "project_handoff",
@@ -423,6 +447,7 @@ class EngineeringKnowledgeIndex:
         golden_recipes_path: str | Path | None = None,
         knowledge_cards: tuple[tuple[str, str, str, str | Path], ...] | None = None,
         lessons_path: str | Path | None = None,
+        knowledge_docs_dir: str | Path | None = None,
         project_dir: str | Path | None = None,
         document_path: str | Path | None = None,
         scope: str = "global",
@@ -448,6 +473,11 @@ class EngineeringKnowledgeIndex:
             if knowledge_cards is not None
             else BUNDLED_KNOWLEDGE_CARDS
         )
+        self.knowledge_docs_dir = (
+            Path(knowledge_docs_dir)
+            if knowledge_docs_dir
+            else Path(__file__).resolve().parent
+        ).resolve()
         self.lessons_path = (
             Path(lessons_path).resolve() if lessons_path else default_lessons_path()
         )
@@ -514,6 +544,7 @@ class EngineeringKnowledgeIndex:
                 *self._golden_recipe_rows(),
                 *self._knowledge_card_rows(),
                 *self._lesson_rows(),
+                *self._bundled_markdown_rows(),
             ]
             if self.scope == "project":
                 rows.extend(
@@ -615,6 +646,7 @@ class EngineeringKnowledgeIndex:
                            WHEN kind = 'project_memory' THEN 0
                            WHEN kind = 'verification_result' THEN 1
                            WHEN kind = 'project_handoff' THEN 2
+                           WHEN kind IN ('reference_doc', 'domain_profile') THEN 4
                            ELSE 3
                        END AS priority,
                        bm25(knowledge) AS score
@@ -809,6 +841,82 @@ class EngineeringKnowledgeIndex:
                     data=data,
                 )
             )
+        return rows
+
+    @staticmethod
+    def _infer_markdown_process(filename: str) -> str:
+        lower = filename.casefold()
+        for prefix, process in (
+            ("fdm_", "fdm"),
+            ("cnc_", "cnc"),
+            ("sheetmetal_", "sheetmetal"),
+            ("sla_", "sla"),
+            ("mjf_", "mjf"),
+            ("dfm_finishing_", "finishing"),
+        ):
+            if lower.startswith(prefix):
+                return process
+        return "general"
+
+    def _bundled_markdown_rows(self) -> list[tuple[Any, ...]]:
+        rows: list[tuple[Any, ...]] = []
+        knowledge_card_paths = {
+            path.resolve() for _, _, _, path in self.knowledge_cards
+        }
+        sources = (
+            (self.knowledge_docs_dir, "reference_doc", ""),
+            (self.knowledge_docs_dir / "domains", "domain_profile", "domains/"),
+        )
+        for directory, kind, entry_prefix in sources:
+            if not directory.exists():
+                continue
+            if directory.is_symlink() or not directory.is_dir():
+                raise EngineeringKnowledgeError(
+                    f"Knowledge markdown directory is invalid: {directory}"
+                )
+            for path in sorted(directory.glob("*.md")):
+                if path.resolve() in knowledge_card_paths:
+                    continue
+                if path.is_symlink() or not path.is_file():
+                    raise EngineeringKnowledgeError(
+                        f"Knowledge document must be a regular non-symlink file: {path}"
+                    )
+                if path.stat().st_size > _MAX_LESSONS_BYTES:
+                    raise EngineeringKnowledgeError(
+                        f"Knowledge document exceeds the 2 MiB safety limit: {path}"
+                    )
+                try:
+                    content = path.read_text(encoding="utf-8")
+                except (OSError, UnicodeError) as exc:
+                    raise EngineeringKnowledgeError(
+                        f"Cannot read knowledge document {path}: {exc}"
+                    ) from exc
+                title = path.stem.replace("_", " ").replace("-", " ")
+                for line in content.splitlines():
+                    stripped = line.strip()
+                    if stripped.startswith("# "):
+                        heading = stripped[2:].strip()
+                        if heading:
+                            title = heading
+                        break
+                source_file = self._bundled_source_name(path)
+                data = {
+                    "title": title,
+                    "path": source_file,
+                    "content": content,
+                }
+                rows.append(
+                    self._row(
+                        kind=kind,
+                        process=self._infer_markdown_process(path.name),
+                        category="",
+                        source_file=source_file,
+                        entry_id=f"{entry_prefix}{path.stem}",
+                        version=1,
+                        title=title,
+                        data=data,
+                    )
+                )
         return rows
 
     def _lesson_rows(self) -> list[tuple[Any, ...]]:

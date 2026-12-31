@@ -210,5 +210,334 @@
     "physics_reason": "Raster images hide sub-millimeter mesh defects and non-manifold vertices behind pixel resolution and inflate prompt size; deterministic 2D contour metrics report exact coordinates and clearances directly.",
     "recommended_default": "Use run_reusable_tool(tool_id='stl_slice_inspector', ...) with render_anomalous_png=false first to check contour counts, open/non-manifold breaks, self-intersections, section bounds, and estimated min wall/bridge thickness across X/Y/Z or custom planes. Enable render_anomalous_png=true only to save PNG paths for flagged anomalous slices. Keep capture_viewport mandatory for 3D design intent, overhang/support orientation review, and final visual QA, and keep audit_geometry (BOPCheck), audit_dfm, and slice_for_3d_printing (OrcaSlicer) as separate required gates (see knowledge/fdm_stl_slice_qa.md).",
     "severity": "warning"
+  },
+  {
+    "id": "fdm-bottom-edge-fillet-overhang",
+    "process": "fdm",
+    "triggers": [
+      "(?=.*\\b(?:bottom|build plate|bed|first layer|нижн\\w*|стол\\w*|підошв\\w*)\\b)(?=.*\\b(?:fillet|fillets|round(?:ed)? edge|скруглен\\w*|галтел\\w*)\\b).*",
+      "(?=.*\\b(?:fillet|round(?:ed)? edge|скруглен\\w*)\\b)(?=.*\\b(?:bed contact|on the bed|bottom face|на столі|нижній грані)\\b).*"
+    ],
+    "risk": "A curved fillet on the bottom edge touching the build plate creates steep overhangs near 70-90 degrees on the first layers, causing curling, drooping, and rough edges.",
+    "physics_reason": "A tangent fillet starts nearly horizontal at the bed plane where extruded lines have minimal overlap with the previous layer and curl upward as they cool.",
+    "recommended_default": "Use a 45-degree chamfer (0.4-1.5 mm) on bottom bed-contact edges, or combine a small lower 45-degree chamfer with an upper fillet so every overhang stays <= 45 degrees.",
+    "severity": "warning"
+  },
+  {
+    "id": "fdm-horizontal-hole-teardrop-sag",
+    "process": "fdm",
+    "triggers": [
+      "(?=.*\\b(?:horizontal|side|lateral|горизонтальн\\w*|бічн\\w*)\\b)(?=.*\\b(?:hole|bore|channel|отвір\\w*|отвор\\w*|канал\\w*)\\b)(?=.*\\b(?:round|circular|sag|droop|support[- ]?free|кругли\\w*|провис\\w*|без підтримок)\\b).*",
+      "(?=.*\\b(?:horizontal hole|горизонтальний отвір)\\b)(?=.*\\b(?:fdm|print|printed|друк\\w*|bearings?|shaft|підшипник\\w*|вал\\w*)\\b).*"
+    ],
+    "risk": "A round horizontal hole printed without supports flattens or sags at the top crown, reducing vertical diameter and binding shafts, pins, or fasteners.",
+    "physics_reason": "As layer profiles approach the top of a circular arch, overhang angle increases toward 90 degrees and unsupported extruded bridges droop into the bore.",
+    "recommended_default": "Convert unsupported horizontal holes (especially >= 5 mm) to a 45-degree teardrop profile or flattened-arch hex/diamond top, or add radial clearance and ream/drill to size after printing.",
+    "severity": "warning"
+  },
+  {
+    "id": "fdm-floating-counterbore-bridge",
+    "process": "fdm",
+    "triggers": [
+      "(?=.*\\b(?:counterbore|cbore|hex pocket|nut pocket|цековк\\w*|кишен\\w* під гайк\\w*)\\b)(?=.*\\b(?:floating|mid[- ]?air|underside|bottom|overhang|висяч\\w*|знизу|нависа\\w*)\\b).*",
+      "(?=.*\\b(?:counterbore|cbore|цековк\\w*)\\b)(?=.*\\b(?:no support|without support|support[- ]?free|без підтримок)\\b).*"
+    ],
+    "risk": "An underside counterbore stepping inward to a smaller through-hole prints the inner perimeter in mid-air, creating spaghetti loops and ruined bolt seats.",
+    "physics_reason": "FDM slicers cannot bridge a circular hole perimeter without a straight supporting span underneath it.",
+    "recommended_default": "Add a sequential two-layer staggered bridge (0.2-0.4 mm thick sacrificial diaphragm) or a 0.2 mm sacrificial bridge membrane that is drilled out after printing, or orient the counterbore facing upward.",
+    "severity": "critical"
+  },
+  {
+    "id": "fdm-thin-vertical-pin-shear",
+    "process": "fdm",
+    "triggers": [
+      "(?=.*\\b(?:vertical|upright|z[- ]?axis|вертикальн\\w*)\\b)(?=.*\\b(?:pin|post|peg|stud|boss|штифт\\w*|шпильк\\w*|виступ\\w*|стійк\\w*)\\b)(?=.*\\b(?:thin|small|shear|snap|break|тонк\\w*|мал\\w*|зріз\\w*|злам\\w*)\\b).*",
+      "(?=.*\\b(?:alignment pin|locating pin|напрямн\\w* штифт\\w*)\\b)(?=.*\\b(?:fdm|printed|3d[- ]?print|надрукова\\w*)\\b).*"
+    ],
+    "risk": "A thin vertical printed pin or peg easily snaps off at its root along inter-layer bonds under shear or accidental side impact.",
+    "physics_reason": "Small circular cross-sections have weak inter-layer adhesion area, high aspect ratio bending stress, and minimal heat dissipation time per layer.",
+    "recommended_default": "Replace thin printed pins (< 5 mm diameter) with pressed steel dowel pins (ISO 2338/8734), captive screws, or separate horizontally printed pegs inserted into reinforced pockets; always add root fillets.",
+    "severity": "critical"
+  },
+  {
+    "id": "fdm-small-printed-threads",
+    "process": "fdm",
+    "triggers": [
+      "(?=.*\\b(?:printed|3d[- ]?print(?:ed)?|modeled|надрукова\\w*|модельн\\w*)\\b)(?=.*\\b(?:thread|threads|threaded|різьб\\w*)\\b)(?=.*\\b(?:m2|m3|m4|m5|fine|small|дрібн\\w*|мал\\w*)\\b).*"
+    ],
+    "risk": "Directly printed metric threads smaller than M6 bind, strip quickly under preload, and lose dimensional accuracy after a few assembly cycles.",
+    "physics_reason": "Standard 0.2 mm layer heights and 0.4 mm nozzle widths cannot resolve fine 0.4-0.8 mm thread pitches cleanly, leaving stair-stepped flanks with weak shear capacity.",
+    "recommended_default": "For M2-M6 fasteners in FDM parts, use heat-set brass inserts (Ruthex/EU standard) or captive DIN 934/DIN 985 hex nut pockets instead of printed threads. Reserve modeled threads for >= M10-M12 coarse custom forms.",
+    "severity": "warning"
+  },
+  {
+    "id": "fdm-heatset-shallow-blind-hole",
+    "process": "fdm",
+    "triggers": [
+      "(?=.*\\b(?:heat[- ]?set|brass insert|insert|теплов\\w* вставк\\w*|латун\\w* вставк\\w*)\\b)(?=.*\\b(?:shallow|blind hole|exact length|plug|bottom out|мілк\\w*|глух\\w* отвір\\w*|точн\\w* глибин\\w*|забива\\w*)\\b).*"
+    ],
+    "risk": "A blind heat-set insert hole matching only the insert length traps molten displaced plastic at the bottom, blocking the screw or lifting the insert crooked.",
+    "physics_reason": "When pressing a heated knurled insert into polymer, displaced molten filament flows ahead of the nose into the bore and hardens over the internal thread exit.",
+    "recommended_default": "Add at least 1.0-1.5 mm extra blind depth beyond the insert length (and a 0.4 mm lead-in chamfer) as polymer relief space, or use a through-hole where geometry permits.",
+    "severity": "warning"
+  },
+  {
+    "id": "fdm-missing-elephant-foot-chamfer",
+    "process": "fdm",
+    "triggers": [
+      "(?=.*\\b(?:elephant[- ]?foot|first[- ]?layer squish|слоняч\\w* ног\\w*|перши\\w* шар\\w*)\\b)(?=.*\\b(?:fit|mating|clearance|chamfer|hole|посадк\\w*|зазор\\w*|фаск\\w*|отвір\\w*)\\b).*"
+    ],
+    "risk": "Mating edges and precision holes touching the build plate flare outward/inward on the first layer, causing tight assembly interference and scraped bores.",
+    "physics_reason": "First-layer bed squish and warm build-plate thermal compression widen lower perimeters by 0.1-0.3 mm relative to nominal CAD geometry.",
+    "recommended_default": "Add a 0.4-0.6 mm x 45-degree chamfer on bottom mating edges and bed-contact hole entrances in CAD, and verify slicer elephant-foot compensation.",
+    "severity": "warning"
+  },
+  {
+    "id": "cnc-three-axis-inaccessible-undercut",
+    "process": "cnc",
+    "triggers": [
+      "(?=.*\\b(?:3[- ]?axis|three[- ]?axis|standard cnc|3[- ]?осьов\\w*)\\b)(?=.*\\b(?:undercut|t[- ]?slot|internal groove|overhang|піднутрен\\w*|т[- ]?паз\\w*|внутрішн\\w* канавк\\w*)\\b).*"
+    ],
+    "risk": "An internal undercut or negative-draft pocket cannot be machined in a standard 3-axis setup with a straight end mill, driving costly special tooling or 5-axis fixtures.",
+    "physics_reason": "A cylindrical cutter approaching along Z cannot remove material shadowed by an overhanging wall above it without colliding the shank or holder.",
+    "recommended_default": "Redesign the undercut as open-access 2.5D geometry from top/bottom setups, split into bolted plates, or explicitly specify a standard T-slot/lollipop cutter or 5-axis/EDM process on the quote.",
+    "severity": "critical"
+  },
+  {
+    "id": "cnc-tall-thin-wall-chatter",
+    "process": "cnc",
+    "triggers": [
+      "(?=.*\\b(?:tall|high|deep|висок\\w*|глибок\\w*)\\b)(?=.*\\b(?:thin wall|thin rib|fin|тонк\\w* стінк\\w*|тонк\\w* ребр\\w*)\\b)(?=.*\\b(?:cnc|mill|milling|chatter|deflect|фрезер\\w*|вібрац\\w*|дребезг\\w*)\\b).*",
+      "(?=.*\\b(?:wall|стінк\\w*)\\b)(?=.*\\b(?:h\\s*/\\s*t|height[- ]?to[- ]?thickness|aspect ratio)\\b).*"
+    ],
+    "risk": "A tall thin CNC wall (height-to-thickness > 8-10) deflects and chatters during milling, degrading dimensional tolerance and surface finish or snapping the cutter.",
+    "physics_reason": "Low lateral bending stiffness lets radial cutting forces push the wall away from the end mill, inducing self-excited regenerative chatter and taper.",
+    "recommended_default": "Keep metal wall thickness >= 1.5 mm (>= 2.5 mm plastics) and height-to-thickness <= 6-8; add stiffening ribs, step the wall thicker at the base, or plan stepped roughing/finishing passes.",
+    "severity": "critical"
+  },
+  {
+    "id": "cnc-external-top-fillet-instead-of-chamfer",
+    "process": "cnc",
+    "triggers": [
+      "(?=.*\\b(?:cnc|milled|machined|фрезер\\w*)\\b)(?=.*\\b(?:external|outer|top|upper|зовнішн\\w*|верхн\\w*)\\b)(?=.*\\b(?:fillet|round edge|скруглен\\w*|галтел\\w*)\\b)(?=.*\\b(?:cost|expensive|chamfer|deburr|вартіст\\w*|фаск\\w*|знятт\\w* фаск\\w*)\\b).*"
+    ],
+    "risk": "Cosmetic 3D fillets on horizontal upper or outer CNC edges require slow ball-nose 3D surfacing passes and significantly raise machining cost.",
+    "physics_reason": "Standard flat end mills cut vertical walls cleanly, while top-edge radiusing forces small step-over multi-pass ball-nose toolpaths with visible scallop marks.",
+    "recommended_default": "Use 45-degree chamfers (0.2-1.0 mm) on external top edges so a chamfer mill finishes them in one fast contour pass; reserve 3D fillets for fatigue-critical or ergonomic grips.",
+    "severity": "warning"
+  },
+  {
+    "id": "cnc-blind-hole-full-depth-thread",
+    "process": "cnc",
+    "triggers": [
+      "(?=.*\\b(?:blind|глух\\w*)\\b)(?=.*\\b(?:tap|tapped|thread|threaded|різьб\\w*|мітчик\\w*)\\b)(?=.*\\b(?:full depth|bottom|no runout|до дна|на всю глибин\\w*|без вибігу)\\b).*"
+    ],
+    "risk": "Specifying full-form threads to the very bottom of a blind drilled hole causes tap breakage or incomplete engagement when the bolt bottoms out.",
+    "physics_reason": "Cut taps carry a 2-5 pitch chamfered lead section (plug/spiral-point taps) that cannot form full threads right up to the drill point.",
+    "recommended_default": "Drill the blind tap hole at least 3-4 thread pitches deeper than the required full thread depth (plus drill-point cone), or explicitly call out thread-milling/bottoming tap on the drawing.",
+    "severity": "critical"
+  },
+  {
+    "id": "cnc-deep-pocket-small-corner-radius",
+    "process": "cnc",
+    "triggers": [
+      "(?=.*\\b(?:deep pocket|deep cavity|глибок\\w* кишен\\w*)\\b)(?=.*\\b(?:small|tiny|1\\s*mm|0\\.5\\s*mm|мал\\w*)\\b)(?=.*\\b(?:radius|corner|fillet|радіус\\w*|кут\\w*)\\b).*",
+      "(?=.*\\b(?:pocket|кишен\\w*)\\b)(?=.*\\b(?:r\\s*<\\s*depth|corner radius)\\b).*"
+    ],
+    "risk": "A small internal corner radius inside a deep CNC pocket forces a slender long-reach end mill that deflects, chatters, and breaks easily.",
+    "physics_reason": "End-mill bending stiffness scales with the fourth power of diameter and inversely with the cube of stickout, so pocket depth/diameter ratios above 4x destabilize cutting.",
+    "recommended_default": "Make internal pocket corner radii at least 1/3 of pocket depth (and slightly larger than the chosen standard metric cutter radius, e.g., R3.2 for a 6 mm end mill) or shallow the pocket.",
+    "severity": "critical"
+  },
+  {
+    "id": "cnc-excessive-setups-missing-datum",
+    "process": "cnc",
+    "triggers": [
+      "(?=.*\\b(?:cnc|machining|milling|фрезер\\w*)\\b)(?=.*\\b(?:many setups|multiple setups|4\\+ setups|5 setups|no datum|missing datum|багат\\w* переустанов\\w*|без баз\\w*|немає баз\\w*)\\b).*"
+    ],
+    "risk": "Features skewed across arbitrary angles or lacking flat clamping faces force extra setups, custom soft jaws, and cumulative datum alignment errors.",
+    "physics_reason": "Every manual re-clamp re-zeros the workpiece coordinate system and increases tolerance stack-up between features machined in separate setups.",
+    "recommended_default": "Align holes and pockets orthogonally to the fewest practical principal faces (ideally 1-2 setups), retain parallel flat vise clamping lands, and define A/B/C datums explicitly.",
+    "severity": "warning"
+  },
+  {
+    "id": "sheetmetal-al6061-tight-bend-crack",
+    "process": "sheetmetal",
+    "triggers": [
+      "(?=.*\\b(?:6061|6061[- ]?t6|en aw[- ]?6061|д16т)\\b)(?=.*\\b(?:bend|bent|flange|sheet[- ]?metal|гнут\\w*|згин\\w*|відгин\\w*|листов\\w*)\\b).*"
+    ],
+    "risk": "Cold-bending 6061-T6 aluminum sheet at a tight inside radius cracks or fractures along the outer bend fiber.",
+    "physics_reason": "Precipitation-hardened 6061-T6 has low elongation at break compared with 5xxx-series alloys, so tensile strain at small R/t exceeds its fracture limit.",
+    "recommended_default": "Switch bent sheet-metal brackets to EN AW-5052-H32 or 5754-H22 (UA: AMg2/AMg3) with R >= 1.0t, or if 6061-T6 is mandatory increase inside bend radius to R >= 2.5-3.0t and align bend perpendicular to rolling grain.",
+    "severity": "critical"
+  },
+  {
+    "id": "sheetmetal-short-flange-v-die",
+    "process": "sheetmetal",
+    "triggers": [
+      "(?=.*\\b(?:short flange|tiny flange|narrow flange|коротк\\w* полиц\\w*|коротк\\w* відгин\\w*)\\b)(?=.*\\b(?:bend|press brake|v[- ]?die|sheet[- ]?metal|гнут\\w*|згин\\w*|матриц\\w*)\\b).*",
+      "(?=.*\\b(?:flange|відгин\\w*|полиц\\w*)\\b)(?=.*\\b(?:<\\s*4\\s*t|too short|закоротк\\w*)\\b).*"
+    ],
+    "risk": "A flange shorter than the press-brake V-die span slips into the die opening during air bending, causing distorted angles, gouges, or part ejection hazards.",
+    "physics_reason": "Press-brake air bending requires stable two-shoulder support across a V-die opening typically sized at 6-8x sheet thickness.",
+    "recommended_default": "Size minimum flange length to >= 4 x t + inside bend radius (and verify actual shop V-die tooling, typically >= 8-10 mm on standard UA/EU brakes), or leave sacrificial bend stock trimmed after forming.",
+    "severity": "critical"
+  },
+  {
+    "id": "sheetmetal-missing-corner-relief",
+    "process": "sheetmetal",
+    "triggers": [
+      "(?=.*\\b(?:corner relief|intersection|two bends|three[- ]?way|кутов\\w* розвантаж\\w*|стик\\w* згинів)\\b)(?=.*\\b(?:missing|no|without|tear|bulge|overlap|без|відсутн\\w*|рве|перетин\\w*)\\b).*"
+    ],
+    "risk": "Adjacent intersecting sheet-metal flanges without corner relief collide, tear, or fold over each other during forming and unfold validation.",
+    "physics_reason": "Two orthogonal bend zones share material at the vertex; without a cutout, plastic deformation bunches excess stock and cracks the corner seam.",
+    "recommended_default": "Add circular, rectangular, or obround corner relief cutouts (radius/width >= t, extending past the bend tangent lines) and confirm zero flange overlap in unfold_sheetmetal.",
+    "severity": "critical"
+  },
+  {
+    "id": "sheetmetal-slot-parallel-close-to-bend",
+    "process": "sheetmetal",
+    "triggers": [
+      "(?=.*\\b(?:slot|cutout|elongated hole|проріз\\w*|паз\\w*|виріз\\w*)\\b)(?=.*\\b(?:parallel|near|close to|next to|поруч|близько|паралельно)\\b)(?=.*\\b(?:bend|згин\\w*|ліні\\w* згину)\\b).*"
+    ],
+    "risk": "An elongated slot placed parallel and close to a bend line buckles the flange edge, shifts the bend line into the slot, and warps part geometry.",
+    "physics_reason": "A parallel slot dramatically reduces local bending stiffness compared with a round hole, pulling forming strain unevenly into the cutout.",
+    "recommended_default": "Keep parallel slots at least >= 4 x t + bend radius from the bend tangent line (more than round holes), or reorient the slot perpendicular to the bend if functional layout permits.",
+    "severity": "warning"
+  },
+  {
+    "id": "sla-hollow-part-missing-drain-vent",
+    "process": "sla",
+    "triggers": [
+      "(?=.*\\b(?:sla|msla|resin|смол\\w*|фотополімер\\w*)\\b)(?=.*\\b(?:hollow|closed|enclosed|cavity|порожн\\w*|замкнен\\w*)\\b)(?=.*\\b(?:no drain|missing drain|without hole|suction cup|без отвор\\w*|без дренаж\\w*|присоск\\w*)\\b).*"
+    ],
+    "risk": "A hollow SLA/MSLA part lacking drain and vent holes traps uncured toxic resin inside and generates suction-cup forces that tear prints off the FEP/supports.",
+    "physics_reason": "A sealed cavity acts like a syringe plunger during every peel cycle and keeps internal liquid resin pressurized by thermal expansion and off-gassing until the cured shell cracks.",
+    "recommended_default": "Add at least two holes to every hollow cavity: a >= 3.5 mm drain hole near the build-plate side and a >= 2.0 mm vent hole at the opposite high point for IPA washing and UV curing.",
+    "severity": "critical"
+  },
+  {
+    "id": "mjf-enclosed-cavity-no-escape-hole",
+    "process": "mjf",
+    "triggers": [
+      "(?=.*\\b(?:mjf|sls|powder[- ]?bed|pa12|порошков\\w*|спікан\\w*)\\b)(?=.*\\b(?:hollow|closed|enclosed|cavity|порожн\\w*|замкнен\\w*)\\b)(?=.*\\b(?:no escape|no hole|trapped powder|без отвор\\w*|порошок|замкнен\\w*)\\b).*"
+    ],
+    "risk": "An enclosed MJF/SLS cavity with no escape holes permanently traps un-sintered PA12 powder inside, adding unplanned weight and risking powder leakage if breached.",
+    "physics_reason": "Powder-bed fusion builds parts embedded inside loose powder cakes; internal voids can only be emptied through open paths large enough for bead-blasting/air jets.",
+    "recommended_default": "Place at least two escape holes >= 5.0 mm in diameter (preferably >= 8 mm for complex internal ducts) at opposite ends of every hollow volume to enable full powder evacuation.",
+    "severity": "critical"
+  },
+  {
+    "id": "injection-molding-zero-draft-wall",
+    "process": "injection_molding",
+    "triggers": [
+      "(?=.*\\b(?:injection mold(?:ing|ed)?|molded|литьт\\w* під тиском|пресс[- ]?форм\\w*)\\b)(?=.*\\b(?:zero draft|0\\s*deg(?:ree)? draft|no draft|vertical wall|нульов\\w* ухил\\w*|без ухилу)\\b).*"
+    ],
+    "risk": "Molded walls with zero draft angle seize onto the steel core during cooling, leaving heavy drag marks, stuck parts, or broken ejector pins.",
+    "physics_reason": "Thermal shrinkage clamps plastic tightly onto vertical mold cores; without taper, static friction resists ejection across the entire pull stroke.",
+    "recommended_default": "Apply >= 1.0 deg draft per side on polished vertical walls and >= 2.0 deg (plus ~1 deg per 0.025 mm VDI texture depth) on textured surfaces, aligned with the mold pull direction.",
+    "severity": "critical"
+  },
+  {
+    "id": "injection-molding-thick-rib-sink-marks",
+    "process": "injection_molding",
+    "triggers": [
+      "(?=.*\\b(?:injection mold(?:ing|ed)?|molded|литьт\\w* під тиском)\\b)(?=.*\\b(?:thick rib|thick wall|sink mark|void|товст\\w* ребр\\w*|утяжин\\w*)\\b).*"
+    ],
+    "risk": "Ribs or junctions thicker than 0.6 x nominal wall thickness create cosmetic sink marks on the opposite show face and internal cooling voids.",
+    "physics_reason": "Thick thermal masses cool more slowly than thin adjoining walls, so interior volumetric shrinkage pulls the outer skin inward into dimples or cracks.",
+    "recommended_default": "Size rib and boss base wall thickness to 0.5-0.6 x nominal wall thickness t, limit rib height to <= 3 x t, and core out thick intersections with uniform wall transitions.",
+    "severity": "warning"
+  },
+  {
+    "id": "finishing-coating-thickness-fit-interference",
+    "process": "finishing",
+    "triggers": [
+      "(?=.*\\b(?:powder[- ]?coat|anodiz\\w*|hard[- ]?coat|plat(?:ing|ed)|zinc|nickel|порошков\\w* фарб\\w*|анодуван\\w*|гальван\\w*|цинкуван\\w*)\\b)(?=.*\\b(?:fit|bearing|dowel|thread|tolerance|hole|mating|посадк\\w*|підшипник\\w*|різьб\\w*|допуск\\w*|отвір\\w*)\\b).*"
+    ],
+    "risk": "Uncompensated coating buildup shrinks bores, fouls ISO 286 bearing/dowel fits, and seizes tapped threads after finishing.",
+    "physics_reason": "Each surface grows outward by coating thickness (e.g., 60-120 um per side for powder coat, ~25 um for Type III hardcoat anodize), narrowing internal diameters by 2x that amount.",
+    "recommended_default": "Explicitly call out masking on bearing seats, threads, dowel holes, and electrical grounding pads on the drawing, or pre-compensate mating CAD dimensions for the 2x per-side coating buildup.",
+    "severity": "critical"
+  },
+  {
+    "id": "finishing-trapped-blind-pocket-plating-drain",
+    "process": "finishing",
+    "triggers": [
+      "(?=.*\\b(?:anodiz\\w*|plat(?:ing|ed)|electroplat\\w*|powder[- ]?coat|анодуван\\w*|гальван\\w*|покритт\\w*)\\b)(?=.*\\b(?:blind|hollow|tube|pocket|drain|vent|trap|глух\\w*|порожн\\w*|труб\\w*|дренаж\\w*|відведен\\w*)\\b).*"
+    ],
+    "risk": "Closed tubes, hollow weldments, or tight blind crevices trap acidic plating/anodizing baths that weep out later and cause corrosion or coating failure.",
+    "physics_reason": "Air pockets block chemical exchange in dip tanks, while surface tension prevents viscous fluids from rinsing out of narrow dead-end geometries.",
+    "recommended_default": "Add drain/vent holes >= 3 mm at top and bottom of hollow sections for dip-tank flow and specify rack/hanging contact points away from cosmetic faces.",
+    "severity": "warning"
+  },
+  {
+    "id": "general-fastener-missing-tool-access",
+    "process": "general",
+    "triggers": [
+      "(?=.*\\b(?:wrench|hex key|allen key|socket|driver|screwdriver|ключ\\w*|шестигранник\\w*|головк\\w*|викрутк\\w*)\\b)(?=.*\\b(?:access|clearance|blocked|reach|cannot|can't|доступ\\w*|немає|заблокова\\w*|дістати)\\b).*",
+      "(?=.*\\b(?:bolt|screw|nut|болт\\w*|гвинт\\w*|гайк\\w*)\\b)(?=.*\\b(?:no tool access|tool clearance|доступ інструмент\\w*)\\b).*"
+    ],
+    "risk": "A fastener positioned directly behind a wall, rib, or flange cannot be tightened or serviced with a standard hex key, socket, or wrench.",
+    "physics_reason": "Real fasteners require straight-line axial engagement plus radial clearance for tool OD, swing arc, and operator fingers or torque drivers.",
+    "recommended_default": "Verify straight-line driver/socket clearance (and wrench swing arc) in the CAD assembly before freeze; add access holes or switch to captive nuts/outer-accessible bolts where cramped.",
+    "severity": "critical"
+  },
+  {
+    "id": "general-overconstrained-dual-dowel-assembly",
+    "process": "general",
+    "triggers": [
+      "(?=.*\\b(?:two|dual|2|два|двох|пара)\\b)(?=.*\\b(?:dowel|pin|locating pin|штифт\\w*)\\b)(?=.*\\b(?:round hole|press fit|over[- ]?constrain|bind|jam|кругли\\w* отвір\\w*|перев'яза\\w*|заклиню\\w*)\\b).*"
+    ],
+    "risk": "Locating two rigid parts with two tight round dowel holes causes binding or assembly failure when center-to-center tolerances diverge.",
+    "physics_reason": "Hole center distances vary between mating parts; constraining both pins in X and Y creates kinematic over-constraint instead of allowing manufacturing tolerance absorption.",
+    "recommended_default": "Use the classic round-pin + diamond-pin (or slotted hole) datum scheme: primary pin locates X and Y, secondary diamond pin or slot constrains only rotation about the primary pin.",
+    "severity": "warning"
+  },
+  {
+    "id": "general-insufficient-thread-engagement",
+    "process": "general",
+    "triggers": [
+      "(?=.*\\b(?:thread engagement|engaged threads?|вкручуван\\w* різьб\\w*|глибин\\w* різьб\\w*)\\b)(?=.*\\b(?:short|shallow|strip|thin|0\\.[0-9]\\s*d|less than|коротк\\w*|мало|зрив\\w*|недостатн\\w*)\\b).*"
+    ],
+    "risk": "Short thread engagement strips internal threads before the bolt reaches target clamp preload, risking sudden joint loss under vibration or shock.",
+    "physics_reason": "Internal thread shear strength scales linearly with engaged length and host material shear strength, requiring longer engagement in softer metals and polymers.",
+    "recommended_default": "Maintain minimum full thread engagement of >= 1.0 x D in steel, >= 1.5-2.0 x D in aluminum/brass, and >= 2.0 x D (or brass heat-set inserts / steel nuts) in engineering polymers.",
+    "severity": "critical"
+  },
+  {
+    "id": "general-galvanic-corrosion-dissimilar-metals",
+    "process": "general",
+    "triggers": [
+      "(?=.*\\b(?:galvanic|dissimilar metal|гальванічн\\w*|різнорідн\\w* метал\\w*)\\b)(?=.*\\b(?:aluminum|aluminium|steel|stainless|carbon fiber|brass|copper|алюміні\\w*|нерж\\w*|вуглепластик\\w*|латун\\w*|мідь)\\b).*",
+      "(?=.*\\b(?:carbon fiber|stainless|304|316)\\b)(?=.*\\b(?:aluminum|aluminium|алюміні\\w*)\\b)(?=.*\\b(?:marine|salt|wet|outdoor|sea|морськ\\w*|сіль|волог\\w*)\\b).*"
+    ],
+    "risk": "Direct electrical contact between aluminum and stainless steel, brass, copper, or bare carbon fiber in wet/salt environments accelerates galvanic corrosion of the aluminum.",
+    "physics_reason": "Electrolyte bridges dissimilar electrochemical potentials, turning the more anodic metal (aluminum) into a sacrificial anode that pits and weakens around fasteners.",
+    "recommended_default": "Break the conductive path with anodizing/hardcoat, thin G10/PTFE/nylon insulating washers and sleeves, or marine bedding sealant; match compatible pairs (Ti-6Al-4V with carbon fiber, 316L with 316L).",
+    "severity": "critical"
+  },
+  {
+    "id": "general-freecad-tnp-face-sketch-early-fillet",
+    "process": "general",
+    "triggers": [
+      "(?=.*\\b(?:facen|edgen|generated face|topological naming|tnp|згенерован\\w* гран\\w*)\\b)(?=.*\\b(?:attach|sketch|datum|bind|early fillet|прив'я\\w*|ескіз\\w*|скруглен\\w*)\\b).*",
+      "(?=.*\\b(?:fillet|chamfer|фаск\\w*|скруглен\\w*)\\b)(?=.*\\b(?:before|early|middle of tree|перед|ранн\\w*|всередині дерева)\\b)(?=.*\\b(?:pad|pocket|hole|pattern|видав\\w*|кишен\\w*|отвір\\w*)\\b).*"
+    ],
+    "risk": "Attaching sketches to generated FaceN/EdgeN references or placing Fillet/Chamfer early in a PartDesign body triggers brittle Topological Naming Problem (TNP) breakages when upstream parameters change.",
+    "physics_reason": "Recomputing upstream sketches or features reorders B-Rep face and edge indices, silently jumping downstream sketches or dress-ups onto wrong faces or failing recompute.",
+    "recommended_default": "Attach sketches to Origin planes or VarSet-driven DatumPlanes referencing Origin planes (never generated FaceN/EdgeN), and keep cosmetic Fillet/Chamfer features as the final leaf operations of the Body.",
+    "severity": "warning"
+  },
+  {
+    "id": "general-fem-point-load-corner-singularity",
+    "process": "general",
+    "triggers": [
+      "(?=.*\\b(?:fem|fea|calculix|von mises|stress|мке|напружен\\w*)\\b)(?=.*\\b(?:singularity|point load|sharp corner|peak stress|infinite|сингулярн\\w*|точков\\w* навантаж\\w*|гостр\\w* кут\\w*)\\b).*"
+    ],
+    "risk": "Reading peak Von Mises stress from a sharp re-entrant corner or single vertex/point load produces mesh-dependent artificial spikes that misrepresent real part safety factor.",
+    "physics_reason": "In linear elastic theory, stress diverges to infinity as element size approaches zero at a zero-radius corner or zero-area point force.",
+    "recommended_default": "Model realistic load-bearing faces (washer/pad areas) and fillets before meshing, verify mesh convergence across 2-3 refinements (skipping unphysical corner nodes), and evaluate stresses away from singularities.",
+    "severity": "warning"
   }
 ]

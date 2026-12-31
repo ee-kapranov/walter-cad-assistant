@@ -148,7 +148,13 @@ def _group_dfm_violations(
 def audit_dfm(
     object_names: Annotated[list[str], Field(min_length=1)],
     process: Literal["fdm", "sheet_metal", "cnc", "injection_molding"] = "fdm",
-    vendor_profile: Literal["sendcutsend", "jlcpcb", "pcbway"] | None = None,
+    vendor_profile: Literal[
+        "sendcutsend",
+        "xometry_eu",
+        "laserhub_eu",
+        "ua_workshop",
+    ]
+    | None = None,
     min_wall_thickness: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 0.8,
     max_overhang_angle: Annotated[
         float,

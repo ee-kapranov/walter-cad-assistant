@@ -24,3 +24,13 @@ On-demand engineering checklist for `walter` and delegated subagents. Do not pre
 ## Inspection & Verification Priorities
 - Check arm-root stress concentrations, prop-disc clearance, fastener thread engagement (`≥ 1.5D` steel, `≥ 2.0D` aluminum), and battery strap retention / sharp-edge protection.
 - Flag battery/wire chafing edges; require `R ≥ 1.0 mm` chamfers or grommets at cable pass-throughs.
+
+## Quick Metric Reference (ISO / EN)
+| Interface / Parameter | Typical Value | Notes |
+|---|---|---|
+| FC/ESC mounting patterns | `20×20 mm` (M2/M3), `30.5×30.5 mm` (M3) | Silicone grommet isolation |
+| Motor bolt circles | `12×12`, `16×16`, `19×19`, `25×25 mm` | Verify stator winding screw depth |
+| Prop-tip radial clearance | `≥ 5–10 mm` | To arms, masts, antennas, cables |
+| CF plate edge distance | `≥ 2.0D` (`2.5D` bearing-critical) | Use metal clamp plates / bushings |
+| Fastener grade / retention | `10.9`/`12.9` steel or `Ti-6Al-4V` + blue locker | Nyloc DIN 985 on vibration joints |
+| Printed arm/mount orientation | Layers parallel to bend/tension axis | Avoid Z-tension on snaps/roots |
