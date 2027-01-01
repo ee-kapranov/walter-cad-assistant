@@ -286,3 +286,6 @@ run:28
 
 ### walter_tools/tools/modeling/fdm_insert_boss.py (17.2 KB, 502 lines)
 run:198
+
+### walter_tools/tools/modeling/parametric_helix_thread.py (24.8 KB, 733 lines)
+run:285

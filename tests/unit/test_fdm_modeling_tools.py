@@ -14,9 +14,10 @@ _ROOT = Path(__file__).resolve().parents[2]
 _TOOLS_DIR = _ROOT / "walter_tools"
 _BOSS_PATH = _TOOLS_DIR / "tools" / "modeling" / "fdm_insert_boss.py"
 _NUT_PATH = _TOOLS_DIR / "tools" / "modeling" / "captive_nut_pocket.py"
+_HELIX_PATH = _TOOLS_DIR / "tools" / "modeling" / "parametric_helix_thread.py"
 
 
-@pytest.mark.parametrize("tool_path", [_BOSS_PATH, _NUT_PATH])
+@pytest.mark.parametrize("tool_path", [_BOSS_PATH, _NUT_PATH, _HELIX_PATH])
 def test_fdm_modeling_tools_pass_ast_gate(tool_path: Path) -> None:
     source = tool_path.read_text(encoding="utf-8")
     validate_tool_source(source, filename=str(tool_path))
@@ -29,6 +30,7 @@ def test_registry_entries_and_sha256_match_disk() -> None:
     for tool_id, path in (
         ("fdm_insert_boss", _BOSS_PATH),
         ("captive_nut_pocket", _NUT_PATH),
+        ("parametric_helix_thread", _HELIX_PATH),
     ):
         assert tool_id in by_id
         entry = by_id[tool_id]
@@ -48,6 +50,9 @@ def test_registry_entries_and_sha256_match_disk() -> None:
         ("din934", "captive_nut_pocket"),
         ("din562", "captive_nut_pocket"),
         ("sacrificial-bridge", "captive_nut_pocket"),
+        ("helix", "parametric_helix_thread"),
+        ("thread", "parametric_helix_thread"),
+        ("trapezoidal", "parametric_helix_thread"),
     ],
 )
 def test_search_reusable_tools_finds_fdm_modeling_tools(
@@ -159,4 +164,72 @@ def test_captive_nut_pocket_schema_validation() -> None:
     ):
         with pytest.raises(WalterRpcError) as exc_info:
             validate_params(bad_params, schema, tool_id="captive_nut_pocket")
+        assert exc_info.value.error_code == "INVALID_REQUEST"
+
+
+def test_parametric_helix_thread_schema_validation() -> None:
+    registry = json.loads((_TOOLS_DIR / "registry.json").read_text(encoding="utf-8"))
+    schema = next(
+        entry["parameters"]
+        for entry in registry["tools"]
+        if entry["id"] == "parametric_helix_thread"
+    )
+
+    validate_params(
+        {
+            "body_name": "Body",
+            "thread_type": "external",
+            "thread_size": "M16",
+            "pitch_mm": 2.0,
+            "length_mm": 12.0,
+            "crest_flat_mm": 0.4,
+            "turn_gap_mm": 0.06,
+            "flank_angle_deg": 45.0,
+            "clearance_mm": 0.0,
+            "phase_angle_deg": 15.0,
+            "center": [0.0, 0.0],
+        },
+        schema,
+        tool_id="parametric_helix_thread",
+    )
+
+    for bad_params in (
+        {
+            "body_name": "Body",
+            "thread_type": "tapered",
+            "length_mm": 10.0,
+        },
+        {
+            "body_name": "Body",
+            "thread_type": "external",
+            "thread_size": "M3",
+            "length_mm": 10.0,
+        },
+        {
+            "body_name": "Body",
+            "thread_type": "external",
+            "pitch_mm": 0.8,
+            "length_mm": 10.0,
+        },
+        {
+            "body_name": "Body",
+            "thread_type": "internal",
+            "turn_gap_mm": 0.01,
+            "length_mm": 10.0,
+        },
+        {
+            "body_name": "Body",
+            "thread_type": "external",
+            "nominal_diameter_mm": 40.0,
+            "length_mm": 10.0,
+        },
+        {
+            "body_name": "Body",
+            "thread_type": "external",
+            "flank_angle_deg": 75.0,
+            "length_mm": 10.0,
+        },
+    ):
+        with pytest.raises(WalterRpcError) as exc_info:
+            validate_params(bad_params, schema, tool_id="parametric_helix_thread")
         assert exc_info.value.error_code == "INVALID_REQUEST"

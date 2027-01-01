@@ -9,10 +9,10 @@
   },
   "counts": {
     "mcp_tools": 76,
-    "reusable_tools": 13,
+    "reusable_tools": 14,
     "adrs": 83,
-    "unit_tests": 444,
-    "headless_tests": 87,
+    "unit_tests": 445,
+    "headless_tests": 92,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
@@ -1523,6 +1523,31 @@
         "center",
         "thread_size"
       ]
+    },
+    {
+      "id": "parametric_helix_thread",
+      "category": "modeling",
+      "description": "Create native FDM helix threads (M6-M30, pitch >= 1.25 mm) with seam guard.",
+      "tags": [
+        "fdm",
+        "thread",
+        "helix",
+        "trapezoidal"
+      ],
+      "test_status": "passing",
+      "verified_freecad_version": "26.3.0",
+      "native_objects_created": [
+        "App::VarSet",
+        "PartDesign::Plane",
+        "Sketcher::SketchObject",
+        "PartDesign::AdditiveHelix",
+        "PartDesign::SubtractiveHelix"
+      ],
+      "required_params": [
+        "body_name",
+        "thread_type",
+        "length_mm"
+      ]
     }
   ],
   "adrs": [
@@ -2637,11 +2662,11 @@
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 444,
-    "unit_test_functions": 444,
+    "unit_tests": 445,
+    "unit_test_functions": 445,
     "unit_test_files": 43,
-    "headless_tests": 87,
-    "headless_test_files": 18,
+    "headless_tests": 92,
+    "headless_test_files": 19,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",
       "tests/gui/run_phase5_launch_smoke.py",
