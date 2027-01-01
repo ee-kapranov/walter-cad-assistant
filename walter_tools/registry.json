@@ -1598,6 +1598,284 @@
       "verified_freecad_version": "26.3.0",
       "module": "walter_tools.tools.modeling.captive_nut_pocket",
       "entrypoint": "run"
+    },
+    {
+      "id": "parametric_helix_thread",
+      "version": "1.0.0",
+      "category": "modeling",
+      "description": "Create native FDM helix threads (M6-M30, pitch >= 1.25 mm) with seam guard.",
+      "tags": [
+        "fdm",
+        "thread",
+        "helix",
+        "trapezoidal"
+      ],
+      "min_freecad_version": "1.0",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "body_name",
+          "thread_type",
+          "length_mm"
+        ],
+        "properties": {
+          "body_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "thread_type": {
+            "type": "string",
+            "enum": [
+              "external",
+              "internal"
+            ]
+          },
+          "length_mm": {
+            "type": "number",
+            "minimum": 1.25
+          },
+          "thread_size": {
+            "type": "string",
+            "enum": [
+              "M6",
+              "M8",
+              "M10",
+              "M12",
+              "M14",
+              "M16",
+              "M18",
+              "M20",
+              "M22",
+              "M24",
+              "M27",
+              "M30"
+            ]
+          },
+          "nominal_diameter_mm": {
+            "type": "number",
+            "minimum": 6.0,
+            "maximum": 30.0
+          },
+          "pitch_mm": {
+            "type": "number",
+            "minimum": 1.25
+          },
+          "crest_flat_mm": {
+            "type": "number",
+            "minimum": 0.2
+          },
+          "turn_gap_mm": {
+            "type": "number",
+            "minimum": 0.04
+          },
+          "flank_angle_deg": {
+            "type": "number",
+            "minimum": 15.0,
+            "maximum": 60.0
+          },
+          "clearance_mm": {
+            "type": "number",
+            "minimum": 0.0
+          },
+          "phase_angle_deg": {
+            "type": "number"
+          },
+          "center": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "number"
+            }
+          },
+          "z_start_mm": {
+            "type": "number"
+          },
+          "left_handed": {
+            "type": "boolean"
+          },
+          "reversed": {
+            "type": "boolean"
+          },
+          "extend_ends": {
+            "type": "boolean"
+          },
+          "root_overlap_mm": {
+            "type": "number",
+            "minimum": 0.05,
+            "maximum": 1.0
+          },
+          "varset_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "plane_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sketch_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "feature_name": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "returns": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "body_name",
+          "varset_name",
+          "plane_name",
+          "sketch_name",
+          "feature_name",
+          "created_features",
+          "thread_type",
+          "thread_size",
+          "nominal_diameter_mm",
+          "pitch_mm",
+          "length_mm",
+          "sweep_height_mm",
+          "major_diameter_mm",
+          "minor_diameter_mm",
+          "thread_depth_mm",
+          "crest_flat_mm",
+          "turn_gap_mm",
+          "flank_angle_deg",
+          "clearance_mm",
+          "requested_phase_deg",
+          "effective_phase_deg",
+          "seam_offset_applied",
+          "left_handed",
+          "reversed",
+          "extend_ends",
+          "fully_constrained",
+          "bop_valid",
+          "warnings"
+        ],
+        "properties": {
+          "body_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "varset_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "plane_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sketch_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "feature_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "created_features": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "thread_type": {
+            "type": "string",
+            "enum": [
+              "external",
+              "internal"
+            ]
+          },
+          "thread_size": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nominal_diameter_mm": {
+            "type": "number"
+          },
+          "pitch_mm": {
+            "type": "number"
+          },
+          "length_mm": {
+            "type": "number"
+          },
+          "sweep_height_mm": {
+            "type": "number"
+          },
+          "major_diameter_mm": {
+            "type": "number"
+          },
+          "minor_diameter_mm": {
+            "type": "number"
+          },
+          "thread_depth_mm": {
+            "type": "number"
+          },
+          "crest_flat_mm": {
+            "type": "number"
+          },
+          "turn_gap_mm": {
+            "type": "number"
+          },
+          "flank_angle_deg": {
+            "type": "number"
+          },
+          "clearance_mm": {
+            "type": "number"
+          },
+          "requested_phase_deg": {
+            "type": "number"
+          },
+          "effective_phase_deg": {
+            "type": "number"
+          },
+          "seam_offset_applied": {
+            "type": "boolean"
+          },
+          "left_handed": {
+            "type": "boolean"
+          },
+          "reversed": {
+            "type": "boolean"
+          },
+          "extend_ends": {
+            "type": "boolean"
+          },
+          "fully_constrained": {
+            "type": "boolean"
+          },
+          "bop_valid": {
+            "type": "boolean"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "native_objects_created": [
+        "App::VarSet",
+        "PartDesign::Plane",
+        "Sketcher::SketchObject",
+        "PartDesign::AdditiveHelix",
+        "PartDesign::SubtractiveHelix"
+      ],
+      "usage_count": 0,
+      "test_status": "passing",
+      "source_sha256": "f856ac7a44106fdfed9bc35fdb5d05fb8da056be5eaf025bdc98b8575cb82677",
+      "verified_at": "2027-01-01T00:00:00+00:00",
+      "verified_freecad_version": "26.3.0",
+      "module": "walter_tools.tools.modeling.parametric_helix_thread",
+      "entrypoint": "run"
     }
   ]
 }
