@@ -851,6 +851,21 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "source_doc_name"
         not in tools["add_assembly_component"].input_schema["required"]
     )
+    assert (
+        "replace_link_name" in tools["add_assembly_component"].input_schema["properties"]
+    )
+    assert (
+        "replace_link_name"
+        not in tools["add_assembly_component"].input_schema["required"]
+    )
+    assert tools["add_assembly_component"].input_schema["properties"]["strict_joints"] == {
+        "default": True,
+        "title": "Strict Joints",
+        "type": "boolean",
+    }
+    assert (
+        "strict_joints" not in tools["add_assembly_component"].input_schema["required"]
+    )
     countersunk = tools["add_countersunk_hole_pattern"].input_schema
     assert countersunk["properties"]["centers"]["minItems"] == 1
     assert countersunk["properties"]["allow_generated_face"]["default"] is False
@@ -1064,11 +1079,27 @@ def test_mcp_cross_document_link_tools_forward_source_doc_and_hash_syntax(
         object_name="StopperRightLink",
         doc_name="Assembly_v2",
     ) == {"ok": True}
+    assert add_assembly_component_tool(
+        "PcbStopperV2#Body",
+        12,
+        assembly_name="Assembly",
+        replace_link_name="StopperLink",
+        strict_joints=True,
+        doc_name="Assembly_v2",
+    ) == {"ok": True}
+    assert add_assembly_component_tool(
+        "PcbStopperV3#Body",
+        13,
+        assembly_name="Assembly",
+        replace_link_name="StopperLink",
+        strict_joints=False,
+        doc_name="Assembly_v2",
+    ) == {"ok": True}
     assert set_object_property_tool(
         "StopperLink",
         "LinkedObject",
         "reference",
-        12,
+        14,
         references=[{"object_name": "Body", "source_doc_name": "PcbStopperLeft"}],
         doc_name="Assembly_v2",
     ) == {"ok": True}
@@ -1076,7 +1107,7 @@ def test_mcp_cross_document_link_tools_forward_source_doc_and_hash_syntax(
         "StopperRightLink",
         "LinkedObject",
         "reference",
-        13,
+        15,
         references=[{"object_name": "PcbStopperRight#Body"}],
         doc_name="Assembly_v2",
     ) == {"ok": True}
@@ -1090,6 +1121,7 @@ def test_mcp_cross_document_link_tools_forward_source_doc_and_hash_syntax(
                 "component_name": "Body",
                 "object_name": "StopperLink",
                 "source_doc_name": "PcbStopperLeft",
+                "strict_joints": True,
                 "doc_name": "Assembly_v2",
             },
         ),
@@ -1100,13 +1132,38 @@ def test_mcp_cross_document_link_tools_forward_source_doc_and_hash_syntax(
                 "assembly_name": "Assembly",
                 "component_name": "PcbStopperRight#Body",
                 "object_name": "StopperRightLink",
+                "strict_joints": True,
+                "doc_name": "Assembly_v2",
+            },
+        ),
+        (
+            "add_assembly_component",
+            {
+                "expected_revision": 12,
+                "assembly_name": "Assembly",
+                "component_name": "PcbStopperV2#Body",
+                "object_name": "ComponentLink",
+                "replace_link_name": "StopperLink",
+                "strict_joints": True,
+                "doc_name": "Assembly_v2",
+            },
+        ),
+        (
+            "add_assembly_component",
+            {
+                "expected_revision": 13,
+                "assembly_name": "Assembly",
+                "component_name": "PcbStopperV3#Body",
+                "object_name": "ComponentLink",
+                "replace_link_name": "StopperLink",
+                "strict_joints": False,
                 "doc_name": "Assembly_v2",
             },
         ),
         (
             "set_object_property",
             {
-                "expected_revision": 12,
+                "expected_revision": 14,
                 "object_name": "StopperLink",
                 "property_name": "LinkedObject",
                 "mode": "reference",
@@ -1119,7 +1176,7 @@ def test_mcp_cross_document_link_tools_forward_source_doc_and_hash_syntax(
         (
             "set_object_property",
             {
-                "expected_revision": 13,
+                "expected_revision": 15,
                 "object_name": "StopperRightLink",
                 "property_name": "LinkedObject",
                 "mode": "reference",

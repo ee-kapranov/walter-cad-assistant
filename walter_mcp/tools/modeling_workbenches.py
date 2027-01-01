@@ -44,9 +44,11 @@ def add_assembly_component(
     object_name: str = "ComponentLink",
     label: str | None = None,
     source_doc_name: str | None = None,
+    replace_link_name: str | None = None,
+    strict_joints: bool = True,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
-    """Link a component into an Assembly (same-doc or via source_doc_name / DocName#ObjectName)."""
+    """Link a component into an Assembly or safely replace an existing link."""
     return _srv.client.call(
         "add_assembly_component",
         _params(
@@ -56,6 +58,8 @@ def add_assembly_component(
             object_name=object_name,
             label=label,
             source_doc_name=source_doc_name,
+            replace_link_name=replace_link_name,
+            strict_joints=strict_joints,
             doc_name=doc_name,
         ),
     )
