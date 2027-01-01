@@ -40,6 +40,12 @@ description: Create or change parametric FreeCAD bodies, VarSets, fully constrai
     never create a duplicate Body for an edit. If duplicate or empty Body and
     `App::VarSet` clutter is reported, recommend the existing
     `cleanup_model_tree` RPC before adding geometry.
+12. **Golden recipes.** For recurring FDM features (heat-set or press-fit
+    inserts, captive nut pockets, sacrificial bridges, printed helix threads,
+    material fit clearances) and skeleton assembly workflows, consult
+    `search_engineering_knowledge(..., kind="golden_recipe")` before selecting
+    dimensions or `walter_tools` parameters; keep numeric lookup tables solely
+    in `knowledge/`.
 
 ## Multi-File Parametric Project Architecture
 

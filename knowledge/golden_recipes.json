@@ -1,0 +1,528 @@
+[
+  {
+    "id": "fdm-heat-set-inserts-m2-m6",
+    "process": "fdm",
+    "category": "fasteners",
+    "title": "FDM M2-M6 Brass Heat-Set Insert Bosses (Ruthex / CNC Kitchen / Voron)",
+    "when_to_use": "Reusable metal threads in FDM-printed enclosures, brackets, and serviceable mounts for M2, M2.5, M3, M4, M5, or M6 screws.",
+    "parameters": {
+      "m2_bore_dxh_mm": "3.2x4.5",
+      "m2_5_bore_dxh_mm": "4.0x6.5",
+      "m3_ruthex_bore_dxh_mm": "4.0x6.7",
+      "m3_voron_bore_dxh_mm": "4.7x6.0",
+      "m4_bore_dxh_mm": "5.6x9.1",
+      "m5_bore_dxh_mm": "6.4x10.5",
+      "m6_bore_dxh_mm": "8.0x13.7",
+      "min_radial_wall_m2_m2_5_mm": 1.2,
+      "min_radial_wall_m3_m6_mm": 1.6,
+      "lead_in_chamfer_deg": 90,
+      "lead_in_chamfer_range_mm": "0.3-0.6"
+    },
+    "workflow": [
+      "Select insert standard (ruthex, cnc_kitchen, or voron) and thread size M2-M6.",
+      "Invoke fdm_insert_boss to create the VarSet-driven native boss, bore, and lead-in chamfer.",
+      "Keep boss radial wall >= 1.2 mm for M2-M2.5 and >= 1.6 mm for M3-M6 to prevent hoop splitting.",
+      "Verify bore depth exceeds insert length by ~0.5 mm so molten plastic clears the bottom."
+    ],
+    "tools": [
+      "fdm_insert_boss",
+      "audit_geometry",
+      "audit_dfm"
+    ],
+    "verification": "BOPCheck valid, audit_dfm(process='fdm') reports zero wall-thickness violations, and test coupon holds torque without cracking.",
+    "tags": [
+      "fdm",
+      "heat-set",
+      "insert",
+      "m2",
+      "m3",
+      "m4",
+      "m5",
+      "m6",
+      "ruthex",
+      "voron",
+      "boss"
+    ],
+    "version": 1
+  },
+  {
+    "id": "fdm-press-fit-inserts-and-bosses",
+    "process": "fdm",
+    "category": "fasteners",
+    "title": "FDM Press-Fit Threaded Insert Bosses (M2-M6)",
+    "when_to_use": "Cold-pressed knurled inserts where soldering-iron access is restricted or low-temperature filament prevents thermal staking.",
+    "parameters": {
+      "insert_standard": "press_fit",
+      "m2_bore_dxh_mm": "3.5x4.0",
+      "m2_5_bore_dxh_mm": "4.2x5.0",
+      "m3_bore_dxh_mm": "4.5x5.5",
+      "m4_bore_dxh_mm": "6.0x7.5",
+      "m5_bore_dxh_mm": "7.0x9.0",
+      "m6_bore_dxh_mm": "8.5x11.5",
+      "min_radial_wall_m3_m6_mm": 1.6,
+      "lead_in_chamfer_range_mm": "0.25-0.5"
+    },
+    "workflow": [
+      "Invoke fdm_insert_boss with insert_standard='press_fit' and the target metric size.",
+      "Maintain >= 1.2 mm radial wall for M2-M2.5 and >= 1.6 mm for M3-M6 against press-in hoop stress.",
+      "Keep the lead-in chamfer centered on the entry face to guide straight arbor alignment."
+    ],
+    "tools": [
+      "fdm_insert_boss",
+      "audit_geometry",
+      "audit_dfm"
+    ],
+    "verification": "BOPCheck valid and audit_dfm(process='fdm') passes wall-thickness checks; confirm arbor press fit on a calibration coupon.",
+    "tags": [
+      "fdm",
+      "press-fit",
+      "insert",
+      "boss",
+      "m3",
+      "cold-press",
+      "fasteners"
+    ],
+    "version": 1
+  },
+  {
+    "id": "fdm-captive-nut-pockets-and-sacrificial-bridges",
+    "process": "fdm",
+    "category": "fasteners",
+    "title": "FDM Captive Nut Pockets (DIN 934 Hex / DIN 562 Square)",
+    "when_to_use": "High-pullout metric bolted joints in FDM prints using embedded or side-loaded hex or square nuts without heat-set tooling.",
+    "parameters": {
+      "standards": "hex_din934, square_din562",
+      "sizes": "M2-M8",
+      "m3_across_flats_mm": 5.5,
+      "m3_hex_thickness_mm": 2.4,
+      "m3_square_thickness_mm": 1.8,
+      "pocket_modes": "drop_in, side_slot",
+      "sacrificial_bridge_mm": 0.2
+    },
+    "workflow": [
+      "Choose DIN 934 hex or DIN 562 square nut standard and M2-M8 size.",
+      "Invoke captive_nut_pocket in drop_in or side_slot mode driven by App::VarSet.",
+      "Enable sacrificial_bridge_mm=0.2 for horizontal overhanging bolt bores to print support-free, then pierce with the screw or drill."
+    ],
+    "tools": [
+      "captive_nut_pocket",
+      "audit_geometry",
+      "audit_dfm"
+    ],
+    "verification": "BOPCheck valid, audit_dfm(process='fdm') passes perimeter wall checks, and nut slides cleanly into the pocket without rotating under torque.",
+    "tags": [
+      "fdm",
+      "captive-nut",
+      "din934",
+      "din562",
+      "hex",
+      "square",
+      "m3",
+      "sacrificial-bridge"
+    ],
+    "version": 1
+  },
+  {
+    "id": "fdm-printed-helix-threads",
+    "process": "fdm",
+    "category": "fasteners",
+    "title": "FDM Printed Parametric Helix Threads (M6-M30)",
+    "when_to_use": "Tool-free threaded caps, jars, cable glands, and large removable plugs printed directly without metal inserts.",
+    "parameters": {
+      "size_range": "M6-M30",
+      "min_pitch_mm": 1.25,
+      "min_crest_flat_mm": 0.2,
+      "max_recommended_flank_deg": 45,
+      "mating_clearance_mm": 0.25,
+      "min_turn_gap_mm": 0.04,
+      "seam_offset_deg": 15
+    },
+    "workflow": [
+      "Use coarse pitch >= 1.25 mm and truncated crest flat >= 0.2 mm suited to a 0.4 mm nozzle.",
+      "Keep flank angle <= 45 deg from vertical for support-free printing on the Z axis.",
+      "Invoke parametric_helix_thread with clearance_mm=0.25 on the mating pair; the tool enforces turn_gap_mm >= 0.04 mm and offsets the profile 15 deg from the 0/180 deg seam edge."
+    ],
+    "tools": [
+      "parametric_helix_thread",
+      "stl_slice_inspector",
+      "audit_geometry"
+    ],
+    "verification": "BOPCheck valid for male and female threads, zero interference at clearance_mm=0.25, and stl_slice_inspector reports 0 open breaks and 0 self-intersections across 20 Z slices.",
+    "tags": [
+      "fdm",
+      "printed",
+      "helix",
+      "thread",
+      "trapezoidal",
+      "m6",
+      "m20",
+      "m30",
+      "seam"
+    ],
+    "version": 1
+  },
+  {
+    "id": "fdm-fit-clearances-pla-petg-abs",
+    "process": "fdm",
+    "category": "clearance",
+    "title": "FDM Radial Fit Clearances for PLA, PETG, and ABS/ASA",
+    "when_to_use": "Selecting nominal radial clearance per mating side before modeling printed joints, sliding covers, pins, or housings.",
+    "parameters": {
+      "press_tight_radial_mm": "0.05-0.15",
+      "snug_slide_radial_mm": "0.20-0.30",
+      "loose_hinge_radial_mm": "0.35-0.50",
+      "petg_ooze_extra_radial_mm": 0.05,
+      "abs_asa_shrinkage_pct": "0.5-0.8",
+      "elephant_foot_chamfer_mm": "0.3-0.4"
+    },
+    "workflow": [
+      "Choose baseline radial clearance for the target fit class (press, snug/slide, or loose/hinge).",
+      "Add +0.05 mm radial margin for PETG stringing/ooze and compensate 0.5-0.8% shrinkage on large ABS/ASA spans.",
+      "Add a 0.3-0.4 mm bottom-edge chamfer to prevent first-layer elephant foot from binding mating parts."
+    ],
+    "tools": [
+      "audit_geometry",
+      "assembly_clearance_matrix",
+      "create_varset"
+    ],
+    "verification": "Store clearances in App::VarSet; verify actual assembly gaps with audit_geometry(measure_pairs=...) or assembly_clearance_matrix before exporting.",
+    "tags": [
+      "fdm",
+      "pla",
+      "petg",
+      "abs",
+      "asa",
+      "clearance",
+      "tolerance",
+      "shrinkage",
+      "fit"
+    ],
+    "version": 1
+  },
+  {
+    "id": "fdm-enclosure-lip-groove-and-snap-fit",
+    "process": "fdm",
+    "category": "clearance",
+    "title": "FDM Two-Piece Enclosure Lip/Groove and Cantilever Snap-Fits",
+    "when_to_use": "Screwless or dust-resistant split housings combining aligned perimeter seams with compliant snap latches.",
+    "parameters": {
+      "mating_clearance_radial_mm": "0.20-0.30",
+      "recommended_wall_mm": 2.0,
+      "flex_plane": "XY",
+      "lead_in_chamfer_deg": 45
+    },
+    "workflow": [
+      "Build the perimeter alignment seam with enclosure_lip_and_groove using 0.20-0.30 mm radial mating clearance.",
+      "Add compliant latches with cantilever_snap_fit oriented so beam bending occurs within XY layers rather than peeling Z layers.",
+      "Verify mating seam and latch deflection clearance before printing."
+    ],
+    "tools": [
+      "enclosure_lip_and_groove",
+      "cantilever_snap_fit",
+      "audit_geometry"
+    ],
+    "verification": "BOPCheck valid for both halves, zero unintended overlap in assembled position, and snap beams print flat or along XY bending axes.",
+    "tags": [
+      "fdm",
+      "enclosure",
+      "lip",
+      "groove",
+      "snap-fit",
+      "cantilever",
+      "latch",
+      "clearance"
+    ],
+    "version": 1
+  },
+  {
+    "id": "fdm-countersunk-screw-pattern",
+    "process": "fdm",
+    "category": "fasteners",
+    "title": "FDM Conical Countersunk Fastener Pattern (ISO 90 / ANSI 82)",
+    "when_to_use": "Flush flat-head socket or machine screw arrays in brackets, panels, and lids using native conical holes.",
+    "parameters": {
+      "hole_cut_type": "countersink",
+      "iso_included_angle_deg": 90,
+      "ansi_included_angle_deg": 82,
+      "min_cylindrical_land_mm": 1.2,
+      "through_all_supported": true
+    },
+    "workflow": [
+      "Place hole centers in an Origin-plane or datum-bound sketch driven by App::VarSet parameters.",
+      "Invoke add_countersunk_hole_pattern with hole_cut_type='countersink', matching ISO 90 deg or ANSI 82 deg screw angle, and through_all/reversed as needed.",
+      "Keep at least 1.2 mm of cylindrical wall below the conical seat so the screw head does not crush through thin plates."
+    ],
+    "tools": [
+      "add_countersunk_hole_pattern",
+      "audit_geometry",
+      "audit_dfm"
+    ],
+    "verification": "Native PartDesign::Hole conical seat verified by BOPCheck, VarSet sweep recomputes cleanly, and no thin edge splitting near part borders.",
+    "tags": [
+      "fdm",
+      "countersink",
+      "flat-head",
+      "iso",
+      "ansi",
+      "hole-pattern",
+      "fasteners"
+    ],
+    "version": 1
+  },
+  {
+    "id": "fdm-sacrificial-bridges-and-teardrop-holes",
+    "process": "fdm",
+    "category": "wall_thickness",
+    "title": "FDM Support-Free Sacrificial Bridges and Teardrop Holes",
+    "when_to_use": "Stepped vertical holes, counterbores, and horizontal bores that must print cleanly without removable support material.",
+    "parameters": {
+      "sacrificial_bridge_mm": 0.2,
+      "layer_height_mm": 0.2,
+      "teardrop_roof_angle_deg": 45,
+      "max_unsupported_bridge_mm": "15-20"
+    },
+    "workflow": [
+      "Insert a single-layer 0.2 mm sacrificial bridge membrane across stepped counterbore or nut-pocket openings printed face-down.",
+      "Replace circular horizontal bores with a 45 deg teardrop roof arch to eliminate sagging crowns.",
+      "Limit unsupported straight bridges to <= 15-20 mm; trim the sacrificial membrane after printing with the bolt or a chamfer tool."
+    ],
+    "tools": [
+      "captive_nut_pocket",
+      "audit_dfm",
+      "stl_slice_inspector"
+    ],
+    "verification": "Inspect overhang zones with audit_dfm(process='fdm') and confirm the single-layer membrane resolves as continuous contours in stl_slice_inspector.",
+    "tags": [
+      "fdm",
+      "sacrificial",
+      "bridge",
+      "membrane",
+      "teardrop",
+      "overhang",
+      "support-free"
+    ],
+    "version": 1
+  },
+  {
+    "id": "fdm-wall-perimeter-multiples",
+    "process": "fdm",
+    "category": "wall_thickness",
+    "title": "FDM Structural Wall Sizing by Nozzle Perimeter Multiples",
+    "when_to_use": "Dimensioning enclosure shells, ribs, and load-bearing webs for a standard 0.4 mm nozzle without slow gap-fill voids.",
+    "parameters": {
+      "nozzle_mm": 0.4,
+      "line_width_mm": "0.42-0.45",
+      "wall_4_perimeters_mm": 1.6,
+      "wall_5_perimeters_mm": 2.0,
+      "wall_6_perimeters_mm": 2.4,
+      "min_structural_wall_mm": 1.6
+    },
+    "workflow": [
+      "Size thin shells and ribs as integer multiples of the slicer extrusion line width (typically 1.6, 2.0, or 2.4 mm for a 0.4 mm nozzle).",
+      "Store target wall thickness in App::VarSet so structural edits stay consistent across features.",
+      "Run wall_thickness_analyzer and audit_dfm(process='fdm') to catch accidental thin webs below 1.6 mm."
+    ],
+    "tools": [
+      "wall_thickness_analyzer",
+      "audit_dfm",
+      "slice_for_3d_printing"
+    ],
+    "verification": "audit_dfm(process='fdm') passes min_wall_thickness and OrcaSlicer Z-band preview shows clean perimeter loops without erratic gap-fill.",
+    "tags": [
+      "fdm",
+      "wall",
+      "thickness",
+      "perimeter",
+      "nozzle",
+      "line-width",
+      "rib"
+    ],
+    "version": 1
+  },
+  {
+    "id": "fdm-stl-3mf-slice-qa-vs-orcaslicer",
+    "process": "fdm",
+    "category": "wall_thickness",
+    "title": "FDM Two-Stage STL/3MF Slice QA vs OrcaSlicer and Viewport",
+    "when_to_use": "Token-efficient pre-print mesh slice verification on exported STL or 3MF files before slicing toolpaths or spending vision tokens.",
+    "parameters": {
+      "render_anomalous_png": false,
+      "max_open_breaks": 0,
+      "max_non_manifold_junctions": 0,
+      "max_self_intersections": 0,
+      "record_verification": true
+    },
+    "workflow": [
+      "Export a verified STL or 3MF via export_manufacturing.",
+      "Run stl_slice_inspector with render_anomalous_png=false for fast JSON contour, break, self-intersection, and min-wall checks; enable PNG output only when anomalous_slice_count > 0.",
+      "Run slice_for_3d_printing (OrcaSlicer) for real toolpaths, filament mass, print time, and Z-band statistics.",
+      "Run capture_viewport for final 3D form, orientation, and overhang visual confirmation."
+    ],
+    "tools": [
+      "export_manufacturing",
+      "stl_slice_inspector",
+      "slice_for_3d_printing",
+      "capture_viewport"
+    ],
+    "verification": "Zero open breaks, non-manifold junctions, or self-intersections in stl_slice_inspector, valid OrcaSlicer summary, and logged result in walter_docs/VERIFICATION.md.",
+    "tags": [
+      "fdm",
+      "stl",
+      "3mf",
+      "slice",
+      "orcaslicer",
+      "slice-qa",
+      "mesh",
+      "viewport"
+    ],
+    "version": 1
+  },
+  {
+    "id": "general-skeleton-assembly-00-master",
+    "process": "general",
+    "category": "clearance",
+    "title": "Top-Down Multi-File Skeleton Assembly (00_master -> 03_assemblies)",
+    "when_to_use": "Multi-part products (typically 5+ parts) requiring shared parametric interfaces, acyclic cross-document links, and stable assembly joints.",
+    "parameters": {
+      "params_doc": "00_master/00_params.FCStd",
+      "skeleton_doc": "00_master/00_skeleton.FCStd",
+      "parts_dir": "01_parts/",
+      "subassemblies_dir": "02_subassemblies/",
+      "assemblies_dir": "03_assemblies/",
+      "graph_policy": "unidirectional_acyclic"
+    },
+    "workflow": [
+      "Put shared dimensions, envelopes, and clearances in one global App::VarSet inside 00_master/00_params.FCStd.",
+      "Place only stable interface planes, axes, and datum points in 00_master/00_skeleton.FCStd.",
+      "Model one PartDesign::Body per file in 01_parts/ referencing skeleton geometry via SubShapeBinder.",
+      "Assemble App::Link instances in 03_assemblies/ using stable LCS references via add_assembly_joint and check clearances with assembly_clearance_matrix."
+    ],
+    "tools": [
+      "create_assembly",
+      "add_assembly_component",
+      "add_assembly_joint",
+      "assembly_clearance_matrix",
+      "audit_geometry"
+    ],
+    "verification": "No circular cross-document dependencies, zero unexpected interference, and all joints solve cleanly without PartialDoc errors.",
+    "tags": [
+      "general",
+      "skeleton",
+      "assembly",
+      "00_master",
+      "multi-file",
+      "subshapebinder",
+      "lcs",
+      "app-link"
+    ],
+    "version": 1
+  },
+  {
+    "id": "general-pattern-mirror-multitransform",
+    "process": "general",
+    "category": "surface",
+    "title": "Native PartDesign Pattern, Mirror, and MultiTransform",
+    "when_to_use": "Repeating holes, ribs, bosses, or symmetrical features without duplicating sketch geometry or breaking parametric counts.",
+    "parameters": {
+      "pattern_types": "linear, polar, mirrored, multitransform",
+      "supports_original_names_list": true,
+      "supports_reversed": true,
+      "supports_occurrences_expression": true
+    },
+    "workflow": [
+      "Model one clean base feature and bind pattern count/spacing to App::VarSet expressions.",
+      "Invoke add_pattern with linear, polar, mirrored, or multitransform and pass original_names for multi-feature transforms.",
+      "Use reversed and occurrences_expression rather than manual sketch copies."
+    ],
+    "tools": [
+      "add_pattern",
+      "audit_geometry"
+    ],
+    "verification": "Single valid solid after recompute, BOPCheck valid, and changing the VarSet occurrence count updates the Body cleanly.",
+    "tags": [
+      "general",
+      "pattern",
+      "mirror",
+      "mirrored",
+      "linear",
+      "polar",
+      "multitransform",
+      "varset"
+    ],
+    "version": 1
+  },
+  {
+    "id": "general-spatial-sensors-and-measurement",
+    "process": "general",
+    "category": "clearance",
+    "title": "Exact Spatial Coordinate Frames and Distance Measurement",
+    "when_to_use": "Reading transformed part locations, sketch plane bases, trimmed-face normals, or exact face-to-face distances without relying on screenshots.",
+    "parameters": {
+      "default_coordinate_space": "object_shape",
+      "supported_coordinate_spaces": "object_shape, body_local, world",
+      "distance_tolerance_mm": 0.0001,
+      "read_only": true
+    },
+    "workflow": [
+      "Query query_document or query_sub_elements with coordinate_space='body_local' or 'world' when a Body is rotated inside App::Part or Assembly.",
+      "Read plane_basis and trimmed-face normals directly before creating offset datums or joints.",
+      "Use audit_geometry(measure_pairs=...) or get_selection selection_distance for exact distToShape clearances."
+    ],
+    "tools": [
+      "query_document",
+      "query_sub_elements",
+      "get_selection",
+      "audit_geometry"
+    ],
+    "verification": "state_revision remains unchanged (read-only) and distToShape measurements match expected tolerance within 1e-4 mm.",
+    "tags": [
+      "general",
+      "spatial",
+      "coordinate-space",
+      "plane-basis",
+      "trimmed-normal",
+      "distance",
+      "disttoshape"
+    ],
+    "version": 1
+  },
+  {
+    "id": "general-verified-export-and-dfm-gate",
+    "process": "general",
+    "category": "surface",
+    "title": "Verified Manufacturing Export and DFM Release Gate",
+    "when_to_use": "Before handing off any STEP, 3MF, STL, or DXF deliverable for fabrication, quoting, or 3D printing.",
+    "parameters": {
+      "supported_formats": "STEP, 3MF, STL, DXF",
+      "require_round_trip": true,
+      "log_to_verification_md": true
+    },
+    "workflow": [
+      "Run audit_geometry to confirm BOPCheck validity and zero unintended assembly interference.",
+      "Run audit_dfm with the target process (fdm, cnc, or sheetmetal) and explicit numeric thresholds.",
+      "Export via export_manufacturing with round-trip verification enabled.",
+      "For FDM deliverables, run stl_slice_inspector and slice_for_3d_printing; confirm results are recorded in walter_docs/VERIFICATION.md via record_verification_result if not auto-logged."
+    ],
+    "tools": [
+      "audit_geometry",
+      "audit_dfm",
+      "export_manufacturing",
+      "stl_slice_inspector",
+      "slice_for_3d_printing",
+      "record_verification_result"
+    ],
+    "verification": "All geometry, DFM, and round-trip export checks pass at the latest state_revision with recorded provenance in walter_docs/VERIFICATION.md.",
+    "tags": [
+      "general",
+      "export",
+      "dfm",
+      "step",
+      "3mf",
+      "stl",
+      "dxf",
+      "verification",
+      "round-trip"
+    ],
+    "version": 1
+  }
+]

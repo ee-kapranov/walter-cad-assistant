@@ -19,11 +19,29 @@ from uuid import uuid4
 from knowledge.anti_patterns import load_antipattern_catalog
 
 MANUFACTURING_PROFILES_PATH = Path(__file__).with_name("manufacturing_profiles.json")
+GOLDEN_RECIPES_PATH = Path(__file__).with_name("golden_recipes.json")
+FDM_STL_SLICE_QA_PATH = Path(__file__).with_name("fdm_stl_slice_qa.md")
 ANTI_PATTERN_PATH = Path(__file__).with_name("anti_patterns.json")
 LESSONS_FILENAME = "lessons_learned.json"
 PROCESSES = frozenset({"fdm", "cnc", "sheetmetal", "general"})
 CATEGORIES = frozenset(
     {"clearance", "fasteners", "wall_thickness", "bend_rules", "surface"}
+)
+KNOWLEDGE_KINDS = frozenset(
+    {
+        "anti_pattern",
+        "manufacturing_profile",
+        "golden_recipe",
+        "knowledge_card",
+        "lesson",
+        "project_memory",
+        "verification_result",
+        "project_handoff",
+        "project_doc",
+    }
+)
+BUNDLED_KNOWLEDGE_CARDS: tuple[tuple[str, str, str, Path], ...] = (
+    ("fdm-stl-slice-qa", "fdm", "", FDM_STL_SLICE_QA_PATH),
 )
 PROFILE_FIELDS = frozenset(
     {
@@ -34,6 +52,21 @@ PROFILE_FIELDS = frozenset(
         "title",
         "values",
         "notes",
+        "version",
+    }
+)
+GOLDEN_RECIPE_FIELDS = frozenset(
+    {
+        "id",
+        "process",
+        "category",
+        "title",
+        "when_to_use",
+        "parameters",
+        "workflow",
+        "tools",
+        "verification",
+        "tags",
         "version",
     }
 )
@@ -187,6 +220,149 @@ def load_manufacturing_profiles(
     return profiles
 
 
+def _require_string_list(
+    entry: dict[str, Any],
+    field: str,
+    identifier: str,
+    *,
+    max_items: int,
+    max_length: int = _MAX_TEXT_LENGTH,
+) -> list[str]:
+    value = entry[field]
+    if not isinstance(value, list) or not 1 <= len(value) <= max_items:
+        raise EngineeringKnowledgeError(
+            f"Golden recipe {identifier!r} field {field!r} must be a list "
+            f"of 1 to {max_items} non-empty strings"
+        )
+    cleaned: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip() or len(item.strip()) > max_length:
+            raise EngineeringKnowledgeError(
+                f"Golden recipe {identifier!r} field {field!r} entries must be "
+                f"non-empty strings of at most {max_length} characters"
+            )
+        cleaned.append(item.strip())
+    return cleaned
+
+
+def _validate_recipe_parameters(
+    value: Any,
+    identifier: str,
+) -> dict[str, str | int | float | bool]:
+    if not isinstance(value, dict) or not value:
+        raise EngineeringKnowledgeError(
+            f"Golden recipe {identifier!r} field 'parameters' must be a non-empty object"
+        )
+    validated: dict[str, str | int | float | bool] = {}
+    for key, item in value.items():
+        if not isinstance(key, str) or not key.strip():
+            raise EngineeringKnowledgeError(
+                f"Golden recipe {identifier!r} has an invalid parameter key"
+            )
+        if isinstance(item, bool):
+            validated[key] = item
+        elif isinstance(item, (int, float)):
+            if not math.isfinite(item):
+                raise EngineeringKnowledgeError(
+                    f"Golden recipe {identifier!r} parameter {key!r} must be finite"
+                )
+            validated[key] = item
+        elif isinstance(item, str) and item.strip() and len(item.strip()) <= _MAX_TEXT_LENGTH:
+            validated[key] = item.strip()
+        else:
+            raise EngineeringKnowledgeError(
+                f"Golden recipe {identifier!r} parameter {key!r} must be a finite "
+                "number, boolean, or non-empty string"
+            )
+    return validated
+
+
+def load_golden_recipes(
+    path: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    """Load and strictly validate the deterministic golden recipes catalog."""
+    catalog_path = Path(path) if path is not None else GOLDEN_RECIPES_PATH
+    try:
+        raw = json.loads(catalog_path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise EngineeringKnowledgeError(
+            f"Golden recipes catalog not found: {catalog_path}"
+        ) from exc
+    except json.JSONDecodeError as exc:
+        raise EngineeringKnowledgeError(
+            f"Invalid golden recipes JSON: {catalog_path}: {exc}"
+        ) from exc
+    if not isinstance(raw, list) or not raw:
+        raise EngineeringKnowledgeError(
+            "Golden recipes catalog must be a non-empty JSON array"
+        )
+
+    identifiers: set[str] = set()
+    recipes: list[dict[str, Any]] = []
+    for index, raw_entry in enumerate(raw):
+        if not isinstance(raw_entry, dict):
+            raise EngineeringKnowledgeError(
+                f"Golden recipe entry {index} must be a JSON object"
+            )
+        fields = set(raw_entry)
+        if fields != GOLDEN_RECIPE_FIELDS:
+            raise EngineeringKnowledgeError(
+                f"Golden recipe entry {index} fields differ from schema; "
+                f"missing={sorted(GOLDEN_RECIPE_FIELDS - fields)}, "
+                f"unexpected={sorted(fields - GOLDEN_RECIPE_FIELDS)}"
+            )
+        identifier = raw_entry["id"]
+        if not isinstance(identifier, str) or not _IDENTIFIER_PATTERN.fullmatch(identifier):
+            raise EngineeringKnowledgeError(
+                f"Golden recipe entry {index} has an invalid id"
+            )
+        if identifier in identifiers:
+            raise EngineeringKnowledgeError(
+                f"Duplicate golden recipe id: {identifier}"
+            )
+        identifiers.add(identifier)
+        if raw_entry["process"] not in PROCESSES:
+            raise EngineeringKnowledgeError(
+                f"Golden recipe {identifier!r} has invalid process"
+            )
+        if raw_entry["category"] not in CATEGORIES:
+            raise EngineeringKnowledgeError(
+                f"Golden recipe {identifier!r} has invalid category"
+            )
+        if (
+            isinstance(raw_entry["version"], bool)
+            or not isinstance(raw_entry["version"], int)
+            or raw_entry["version"] < 1
+        ):
+            raise EngineeringKnowledgeError(
+                f"Golden recipe {identifier!r} version must be a positive integer"
+            )
+        recipes.append(
+            {
+                "id": identifier,
+                "process": raw_entry["process"],
+                "category": raw_entry["category"],
+                "title": _require_string(raw_entry, "title", identifier),
+                "when_to_use": _require_string(raw_entry, "when_to_use", identifier),
+                "parameters": _validate_recipe_parameters(
+                    raw_entry["parameters"], identifier
+                ),
+                "workflow": _require_string_list(
+                    raw_entry, "workflow", identifier, max_items=8
+                ),
+                "tools": _require_string_list(
+                    raw_entry, "tools", identifier, max_items=8, max_length=120
+                ),
+                "verification": _require_string(raw_entry, "verification", identifier),
+                "tags": _require_string_list(
+                    raw_entry, "tags", identifier, max_items=16, max_length=80
+                ),
+                "version": raw_entry["version"],
+            }
+        )
+    return recipes
+
+
 def default_lessons_path() -> Path:
     """Return the path for the user-local lessons store."""
     configured_root = os.environ.get("XDG_CONFIG_HOME")
@@ -244,6 +420,8 @@ class EngineeringKnowledgeIndex:
         *,
         anti_patterns_path: str | Path | None = None,
         manufacturing_profiles_path: str | Path | None = None,
+        golden_recipes_path: str | Path | None = None,
+        knowledge_cards: tuple[tuple[str, str, str, str | Path], ...] | None = None,
         lessons_path: str | Path | None = None,
         project_dir: str | Path | None = None,
         document_path: str | Path | None = None,
@@ -259,6 +437,17 @@ class EngineeringKnowledgeIndex:
             if manufacturing_profiles_path
             else MANUFACTURING_PROFILES_PATH
         ).resolve()
+        self.golden_recipes_path = (
+            Path(golden_recipes_path) if golden_recipes_path else GOLDEN_RECIPES_PATH
+        ).resolve()
+        self.knowledge_cards: tuple[tuple[str, str, str, Path], ...] = (
+            tuple(
+                (entry_id, process, category, Path(raw_path).resolve())
+                for entry_id, process, category, raw_path in knowledge_cards
+            )
+            if knowledge_cards is not None
+            else BUNDLED_KNOWLEDGE_CARDS
+        )
         self.lessons_path = (
             Path(lessons_path).resolve() if lessons_path else default_lessons_path()
         )
@@ -322,6 +511,8 @@ class EngineeringKnowledgeIndex:
             rows = [
                 *self._anti_pattern_rows(),
                 *self._manufacturing_profile_rows(),
+                *self._golden_recipe_rows(),
+                *self._knowledge_card_rows(),
                 *self._lesson_rows(),
             ]
             if self.scope == "project":
@@ -362,6 +553,7 @@ class EngineeringKnowledgeIndex:
         category: str | None = None,
         limit: int = 5,
         document_ref: str | None = None,
+        kind: str | None = None,
     ) -> list[dict[str, Any]]:
         """Return BM25-ranked structured knowledge with exact provenance."""
         if not isinstance(query, str) or not query.strip():
@@ -375,6 +567,10 @@ class EngineeringKnowledgeIndex:
         if category is not None and category not in CATEGORIES:
             raise EngineeringKnowledgeError(
                 f"category must be one of: {', '.join(sorted(CATEGORIES))}"
+            )
+        if kind is not None and kind not in KNOWLEDGE_KINDS:
+            raise EngineeringKnowledgeError(
+                f"kind must be one of: {', '.join(sorted(KNOWLEDGE_KINDS))}"
             )
         if document_ref is not None:
             from walter_bridge.project import normalize_document_ref
@@ -404,6 +600,9 @@ class EngineeringKnowledgeIndex:
         if category is not None:
             clauses.append("category = ?")
             parameters.append(category)
+        if kind is not None:
+            clauses.append("kind = ?")
+            parameters.append(kind)
         if document_ref is not None:
             clauses.append("document_ref = ?")
             parameters.append(document_ref)
@@ -547,6 +746,70 @@ class EngineeringKnowledgeIndex:
             )
             for entry in profiles
         ]
+
+    def _golden_recipe_rows(self) -> list[tuple[Any, ...]]:
+        recipes = load_golden_recipes(self.golden_recipes_path)
+        source_file = self._bundled_source_name(self.golden_recipes_path)
+        return [
+            self._row(
+                kind="golden_recipe",
+                process=entry["process"],
+                category=entry["category"],
+                source_file=source_file,
+                entry_id=entry["id"],
+                version=entry["version"],
+                title=entry["title"],
+                data=entry,
+            )
+            for entry in recipes
+        ]
+
+    def _knowledge_card_rows(self) -> list[tuple[Any, ...]]:
+        rows: list[tuple[Any, ...]] = []
+        for entry_id, process, category, raw_path in self.knowledge_cards:
+            path = Path(raw_path)
+            if path.is_symlink() or not path.is_file():
+                raise EngineeringKnowledgeError(
+                    f"Knowledge card must be a regular non-symlink file: {path}"
+                )
+            if path.stat().st_size > _MAX_LESSONS_BYTES:
+                raise EngineeringKnowledgeError(
+                    f"Knowledge card exceeds the 2 MiB safety limit: {path}"
+                )
+            try:
+                content = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeError) as exc:
+                raise EngineeringKnowledgeError(
+                    f"Cannot read knowledge card {path}: {exc}"
+                ) from exc
+            title = entry_id.replace("-", " ")
+            for line in content.splitlines():
+                if line.startswith("# "):
+                    heading = line[2:].strip()
+                    if heading:
+                        title = heading
+                    break
+            source_file = self._bundled_source_name(path)
+            data = {
+                "id": entry_id,
+                "title": title,
+                "process": process,
+                "source_file": source_file,
+                "content": content,
+            }
+            rows.append(
+                self._row(
+                    kind="knowledge_card",
+                    process=process,
+                    category=category,
+                    source_file=source_file,
+                    entry_id=entry_id,
+                    version=1,
+                    title=title,
+                    data=data,
+                )
+            )
+        return rows
 
     def _lesson_rows(self) -> list[tuple[Any, ...]]:
         return [
@@ -809,6 +1072,7 @@ def search_engineering_knowledge(
     document_path: str | Path | None = None,
     document_ref: str | None = None,
     scope: str = "global",
+    kind: str | None = None,
 ) -> list[dict[str, Any]]:
     """Search global knowledge and, when requested, one project's visible memory."""
     with EngineeringKnowledgeIndex(
@@ -822,6 +1086,7 @@ def search_engineering_knowledge(
             category=category,
             limit=limit,
             document_ref=document_ref,
+            kind=kind,
         )
 
 
