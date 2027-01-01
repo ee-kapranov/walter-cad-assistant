@@ -81,6 +81,11 @@ description: Run native FEM, FDM, SheetMetal, CNC, injection-molding, robotics, 
     `part_ref` and `state_revision` (`audit_dfm`, `run_fem_analysis`, and
     `export_manufacturing` auto-record; use `record_verification_result` for
     additional checks).
+22. Before choosing FDM slice QA vs OrcaSlicer checks or final release gates,
+    consult `search_engineering_knowledge(..., kind="golden_recipe")` and
+    `kind="knowledge_card"` (e.g., `fdm-stl-3mf-slice-qa-vs-orcaslicer`,
+    `fdm-stl-slice-qa`, `general-verified-export-and-dfm-gate`) rather than
+    duplicating numeric tables or QA rules in prompts.
 
 This skill does not define revision handling, geometry construction, visual QA
 framing, TechDraw, semantic snapshots, or tool-registry promotion.

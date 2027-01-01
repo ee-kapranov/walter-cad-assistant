@@ -9,11 +9,14 @@ import pytest
 
 from knowledge.index import (
     CATEGORIES,
+    GOLDEN_RECIPE_FIELDS,
+    GOLDEN_RECIPES_PATH,
     MANUFACTURING_PROFILES_PATH,
     PROCESSES,
     PROFILE_FIELDS,
     EngineeringKnowledgeError,
     EngineeringKnowledgeIndex,
+    load_golden_recipes,
     load_manufacturing_profiles,
 )
 
@@ -349,3 +352,161 @@ def test_design_alignment_consults_local_knowledge_without_blurring_ownership() 
     assert alignment.index("`search_engineering_knowledge`") < alignment.index(
         "3. **Compact plan and sign-off.**"
     )
+
+
+def test_golden_recipes_match_exact_schema() -> None:
+    root = Path(__file__).resolve().parents[2]
+    recipes = load_golden_recipes()
+    assert 12 <= len(recipes) <= 15
+    assert len(recipes) == 14
+    assert len({entry["id"] for entry in recipes}) == len(recipes)
+    assert all(set(entry) == GOLDEN_RECIPE_FIELDS for entry in recipes)
+    assert all(entry["process"] in PROCESSES for entry in recipes)
+    assert all(entry["category"] in CATEGORIES for entry in recipes)
+    assert all(entry["version"] >= 1 for entry in recipes)
+
+    registry = json.loads(
+        (root / "walter_tools" / "registry.json").read_text(encoding="utf-8")
+    )
+    reusable_tool_ids = {tool["id"] for tool in registry["tools"]}
+    from walter_mcp.toolsets import resolve_toolsets
+
+    mcp_tool_names = resolve_toolsets("all")
+    known_tools = reusable_tool_ids | mcp_tool_names
+
+    for entry in recipes:
+        assert entry["parameters"]
+        assert entry["workflow"]
+        assert entry["tools"]
+        assert entry["tags"]
+        assert set(entry["tools"]).issubset(known_tools), (
+            f"Recipe {entry['id']!r} references unknown tools: "
+            f"{sorted(set(entry['tools']) - known_tools)}"
+        )
+
+
+def test_golden_recipe_validation_rejects_invalid_fields(tmp_path: Path) -> None:
+    raw = json.loads(GOLDEN_RECIPES_PATH.read_text(encoding="utf-8"))
+    raw[0]["unexpected"] = 1
+    bad_field_path = tmp_path / "recipes_unexpected.json"
+    bad_field_path.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(EngineeringKnowledgeError, match="unexpected"):
+        load_golden_recipes(bad_field_path)
+
+    raw_non_finite = json.loads(GOLDEN_RECIPES_PATH.read_text(encoding="utf-8"))
+    raw_non_finite[0]["parameters"]["bad"] = float("nan")
+    bad_num_path = tmp_path / "recipes_nan.json"
+    bad_num_path.write_text(
+        json.dumps(raw_non_finite, allow_nan=True), encoding="utf-8"
+    )
+    with pytest.raises(EngineeringKnowledgeError, match="finite"):
+        load_golden_recipes(bad_num_path)
+
+    with (
+        EngineeringKnowledgeIndex(
+            lessons_path=tmp_path / "walter-cad" / "lessons_learned.json"
+        ) as index,
+        pytest.raises(EngineeringKnowledgeError, match="kind must be one of"),
+    ):
+        index.search("heat-set insert", kind="unknown")
+
+
+def test_fts5_golden_recipes_and_knowledge_card_queries(tmp_path: Path) -> None:
+    with EngineeringKnowledgeIndex(
+        lessons_path=tmp_path / "walter-cad" / "lessons_learned.json"
+    ) as index:
+        insert_hit = index.search(
+            "heat-set insert M3",
+            kind="golden_recipe",
+            limit=5,
+        )[0]
+        stl_recipe = index.search(
+            "STL slice",
+            kind="golden_recipe",
+            limit=5,
+        )[0]
+        stl_card = index.search(
+            "STL slice",
+            kind="knowledge_card",
+            limit=5,
+        )[0]
+        stl_all = index.search("STL slice", limit=10)
+        skeleton_hit = index.search(
+            "skeleton assembly",
+            kind="golden_recipe",
+            limit=5,
+        )[0]
+        helix_hit = index.search(
+            "printed helix thread",
+            kind="golden_recipe",
+            limit=5,
+        )[0]
+        bridge_hit = index.search(
+            "sacrificial bridge",
+            kind="golden_recipe",
+            limit=5,
+        )[0]
+        fit_hit = index.search(
+            "PLA PETG ABS clearance",
+            kind="golden_recipe",
+            limit=5,
+        )[0]
+
+    assert insert_hit["entry_id"] == "fdm-heat-set-inserts-m2-m6"
+    assert insert_hit["kind"] == "golden_recipe"
+    assert insert_hit["source_file"] == "knowledge/golden_recipes.json"
+
+    assert stl_recipe["entry_id"] == "fdm-stl-3mf-slice-qa-vs-orcaslicer"
+    assert stl_recipe["kind"] == "golden_recipe"
+    assert stl_recipe["source_file"] == "knowledge/golden_recipes.json"
+
+    assert stl_card["entry_id"] == "fdm-stl-slice-qa"
+    assert stl_card["kind"] == "knowledge_card"
+    assert stl_card["source_file"] == "knowledge/fdm_stl_slice_qa.md"
+
+    assert {"golden_recipe", "knowledge_card"}.issubset(
+        {item["kind"] for item in stl_all}
+    )
+
+    assert skeleton_hit["entry_id"] == "general-skeleton-assembly-00-master"
+    assert skeleton_hit["source_file"] == "knowledge/golden_recipes.json"
+    assert helix_hit["entry_id"] == "fdm-printed-helix-threads"
+    assert bridge_hit["entry_id"] in {
+        "fdm-sacrificial-bridges-and-teardrop-holes",
+        "fdm-captive-nut-pockets-and-sacrificial-bridges",
+    }
+    assert fit_hit["entry_id"] == "fdm-fit-clearances-pla-petg-abs"
+
+
+def test_mcp_search_engineering_knowledge_exposes_kind_filter() -> None:
+    from walter_mcp.server import server
+    from walter_mcp.toolsets import toolset_membership
+
+    tools = {tool.name: tool for tool in asyncio.run(server.list_tools())}
+    schema = tools["search_engineering_knowledge"].input_schema
+    assert schema["required"] == ["query"]
+    kind_prop = schema["properties"]["kind"]
+    assert "golden_recipe" in json.dumps(kind_prop)
+    assert "knowledge_card" in json.dumps(kind_prop)
+    assert len(toolset_membership()["local"]) == 16
+
+
+def test_skills_reference_golden_recipes_without_duplicating_tables() -> None:
+    root = Path(__file__).resolve().parents[2]
+    dfm_skill = (root / "skills" / "walter-analysis-dfm" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    modeling_skill = (
+        root / "skills" / "walter-native-modeling" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+
+    for text in (dfm_skill, modeling_skill):
+        assert "search_engineering_knowledge" in text
+        assert "golden_recipe" in text
+        for forbidden_table_value in (
+            "ruthex",
+            "4.0x6.7",
+            "sacrificial_bridge_mm",
+            "turn_gap_mm",
+        ):
+            assert forbidden_table_value not in text.casefold()

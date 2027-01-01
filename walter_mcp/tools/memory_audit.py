@@ -508,6 +508,18 @@ def search_engineering_knowledge(
     document_path: Annotated[str | None, Field(min_length=1)] = None,
     document_ref: Annotated[str | None, Field(min_length=1)] = None,
     scope: Literal["global", "project"] = "global",
+    kind: Literal[
+        "anti_pattern",
+        "manufacturing_profile",
+        "golden_recipe",
+        "knowledge_card",
+        "lesson",
+        "project_memory",
+        "verification_result",
+        "project_handoff",
+        "project_doc",
+    ]
+    | None = None,
 ) -> list[dict[str, Any]]:
     """Search global knowledge and optional visible project memory with provenance."""
     if scope == "project" and project_dir is None and document_path is None:
@@ -527,6 +539,7 @@ def search_engineering_knowledge(
         document_path=document_path,
         document_ref=document_ref,
         scope=scope,
+        kind=kind,
     )
 
 
