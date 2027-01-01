@@ -347,7 +347,12 @@ def render_outputs(data: dict[str, Any]) -> tuple[str, str]:
     """Render formatted JSON and compact ES-module JS payloads."""
     json_text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     compact_data = {
-        **data,
+        "project": {
+            "protocol_version": data["project"]["protocol_version"],
+            "freecad_version": data["project"]["freecad_version"],
+        },
+        "counts": data["counts"],
+        "mcp_categories": data["mcp_categories"],
         "mcp_tools": [
             [
                 tool["name"],

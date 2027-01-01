@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from walter_bridge.analysis import DEFAULT_INTERFERENCE_THRESHOLD
+from walter_bridge.documents import is_partial_document
 from walter_bridge.inspector import (
     object_summary,
     resolve_object_reference,
@@ -404,6 +406,513 @@ def _connector(document: Any, value: Any, index: int) -> Any:
     return obj, [sub_element, vertex]
 
 
+def _shape_is_valid(shape: Any) -> bool:
+    if shape is None:
+        return False
+    is_null = getattr(shape, "isNull", None)
+    if callable(is_null):
+        try:
+            if is_null():
+                return False
+        except (AttributeError, RuntimeError):
+            return False
+    return True
+
+
+def _assembly_joint_objects(assembly: Any) -> list[Any]:
+    joints: list[Any] = []
+    seen: set[str] = set()
+    for child in getattr(assembly, "OutList", []):
+        if getattr(child, "TypeId", "") != "Assembly::JointGroup":
+            continue
+        members = getattr(child, "Group", None) or getattr(child, "OutList", [])
+        for member in members:
+            name = getattr(member, "Name", None)
+            if not isinstance(name, str) or name in seen:
+                continue
+            seen.add(name)
+            joints.append(member)
+    return joints
+
+
+def _normalize_sub_elements(raw: Any) -> list[str]:
+    if isinstance(raw, str):
+        return [raw] if raw else []
+    if isinstance(raw, (list, tuple)):
+        return [item for item in raw if isinstance(item, str) and item]
+    return []
+
+
+def _reference_targets_link(ref: Any, link: Any) -> tuple[bool, list[str]]:
+    if not isinstance(ref, (tuple, list)) or len(ref) != 2:
+        return False, []
+    ref_obj, raw_subs = ref[0], ref[1]
+    subs = _normalize_sub_elements(raw_subs)
+    link_name = getattr(link, "Name", "")
+    prefix = f"{link_name}."
+    if ref_obj is link or getattr(ref_obj, "Name", None) == link_name:
+        cleaned = [sub[len(prefix) :] if sub.startswith(prefix) else sub for sub in subs]
+        return True, cleaned
+    suffixes: list[str] = []
+    for sub in subs:
+        if prefix in sub:
+            suffix = sub.split(prefix, 1)[1]
+            if suffix:
+                suffixes.append(suffix)
+    if suffixes:
+        return True, suffixes
+    return False, []
+
+
+def _dependent_joints(assembly: Any, link: Any) -> list[dict[str, Any]]:
+    link_name = getattr(link, "Name", "")
+    dependent: list[dict[str, Any]] = []
+    for joint in _assembly_joint_objects(assembly):
+        ground_obj = getattr(joint, "ObjectToGround", None)
+        grounded = ground_obj is link or (
+            ground_obj is not None and getattr(ground_obj, "Name", None) == link_name
+        )
+        matched_slots: list[str] = []
+        if grounded:
+            matched_slots.append("ObjectToGround")
+        for slot in ("Reference1", "Reference2"):
+            targets, _subs = _reference_targets_link(getattr(joint, slot, None), link)
+            if targets:
+                matched_slots.append(slot)
+        if not matched_slots:
+            continue
+        joint_type = str(getattr(joint, "JointType", "Grounded" if grounded else ""))
+        dependent.append(
+            {
+                "joint": joint,
+                "name": joint.Name,
+                "label": sanitize_model_string(getattr(joint, "Label", joint.Name)),
+                "joint_type": joint_type,
+                "grounded": grounded,
+                "matched_slots": matched_slots,
+            }
+        )
+    return dependent
+
+
+def _validate_joint_references(entry: dict[str, Any], link: Any) -> list[dict[str, Any]]:
+    joint = entry["joint"]
+    link_name = getattr(link, "Name", "")
+    broken: list[dict[str, Any]] = []
+    if entry["grounded"]:
+        ground_obj = getattr(joint, "ObjectToGround", None)
+        if ground_obj is not link and getattr(ground_obj, "Name", None) != link_name:
+            broken.append(
+                {
+                    "reference_slot": "ObjectToGround",
+                    "object_name": link_name,
+                    "sub_element": "",
+                    "reason": "invalid_grounded_link",
+                    "detail": f"Grounded joint no longer references {link_name!r}",
+                }
+            )
+        elif not _shape_is_valid(getattr(link, "Shape", None)):
+            broken.append(
+                {
+                    "reference_slot": "ObjectToGround",
+                    "object_name": link_name,
+                    "sub_element": "",
+                    "reason": "invalid_grounded_link",
+                    "detail": f"Grounded link {link_name!r} has no valid Shape",
+                }
+            )
+        return broken
+
+    for slot in ("Reference1", "Reference2"):
+        ref = getattr(joint, slot, None)
+        if not isinstance(ref, (tuple, list)) or len(ref) != 2:
+            broken.append(
+                {
+                    "reference_slot": slot,
+                    "object_name": link_name,
+                    "sub_element": "",
+                    "reason": "missing_reference",
+                    "detail": f"{slot} is empty",
+                }
+            )
+            continue
+        ref_obj, raw_subs = ref[0], ref[1]
+        if ref_obj is link or getattr(ref_obj, "Name", None) == link_name:
+            target_obj = link
+            sub_names = _normalize_sub_elements(raw_subs)
+        else:
+            targets_link, suffixes = _reference_targets_link(ref, link)
+            if targets_link:
+                target_obj = link
+                sub_names = suffixes
+            else:
+                target_obj = ref_obj
+                sub_names = _normalize_sub_elements(raw_subs)
+        target_name = getattr(target_obj, "Name", "") if target_obj is not None else ""
+        target_shape = getattr(target_obj, "Shape", None) if target_obj is not None else None
+        if target_obj is None or not _shape_is_valid(target_shape):
+            broken.append(
+                {
+                    "reference_slot": slot,
+                    "object_name": target_name,
+                    "sub_element": "",
+                    "reason": "invalid_shape",
+                    "detail": f"Reference target {target_name!r} has no valid Shape",
+                }
+            )
+            continue
+        deduped_subs = list(dict.fromkeys(sub_names))
+        for sub_name in deduped_subs:
+            detail: str | None = None
+            elem: Any = None
+            try:
+                elem = target_shape.getElement(sub_name)
+            except (AttributeError, IndexError, KeyError, RuntimeError, ValueError) as exc:
+                if (
+                    "." in sub_name
+                    and target_name
+                    and sub_name.startswith(f"{target_name}.")
+                ):
+                    fallback_sub = sub_name.rsplit(".", 1)[-1]
+                    try:
+                        elem = target_shape.getElement(fallback_sub)
+                    except (
+                        AttributeError,
+                        IndexError,
+                        KeyError,
+                        RuntimeError,
+                        ValueError,
+                    ) as fallback_exc:
+                        detail = str(fallback_exc)
+                else:
+                    detail = str(exc)
+            if detail is None:
+                if elem is None:
+                    detail = f"getElement({sub_name!r}) returned None"
+                else:
+                    elem_is_null = getattr(elem, "isNull", None)
+                    if callable(elem_is_null):
+                        try:
+                            if elem_is_null():
+                                detail = f"Element {sub_name!r} is null"
+                        except (AttributeError, RuntimeError) as exc:
+                            detail = str(exc)
+            if detail is not None:
+                broken.append(
+                    {
+                        "reference_slot": slot,
+                        "object_name": target_name,
+                        "sub_element": sub_name,
+                        "reason": "missing_sub_element",
+                        "detail": sanitize_model_string(detail),
+                    }
+                )
+    return broken
+
+
+def _assembly_link_interferences(
+    assembly: Any,
+    link: Any,
+    threshold: float = DEFAULT_INTERFERENCE_THRESHOLD,
+) -> dict[str, float]:
+    link_shape = getattr(link, "Shape", None)
+    if not _shape_is_valid(link_shape) or not getattr(link_shape, "Solids", None):
+        return {}
+    link_name = getattr(link, "Name", "")
+    seen: set[str] = set()
+    interferences: dict[str, float] = {}
+    for child in getattr(assembly, "OutList", []):
+        child_name = getattr(child, "Name", None)
+        if (
+            child is link
+            or not isinstance(child_name, str)
+            or child_name == link_name
+            or child_name in seen
+        ):
+            continue
+        if getattr(child, "TypeId", "") != "App::Link":
+            continue
+        if getattr(child, "LinkedObject", None) is None:
+            continue
+        seen.add(child_name)
+        other_shape = getattr(child, "Shape", None)
+        if not _shape_is_valid(other_shape) or not getattr(other_shape, "Solids", None):
+            continue
+        try:
+            common_volume = float(link_shape.common(other_shape).Volume)
+        except Exception:
+            continue
+        if math.isfinite(common_volume) and common_volume > threshold:
+            interferences[child_name] = common_volume
+    return interferences
+
+
+def _joint_state_strings(joint: Any) -> list[str]:
+    return [str(state) for state in getattr(joint, "State", [])]
+
+
+def _replace_assembly_component(
+    document: Any,
+    assembly: Any,
+    source_document: Any,
+    component: Any,
+    params: dict[str, Any],
+    *,
+    replace_link_name: Any,
+    strict_joints: bool,
+) -> dict[str, Any]:
+    if not isinstance(replace_link_name, str) or not replace_link_name.strip():
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "replace_link_name must be a non-empty string",
+        )
+    target_link_name = replace_link_name.strip()
+    link = _object(document, target_link_name)
+    if getattr(link, "TypeId", "") != "App::Link":
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Object {link.Name!r} is not an App::Link",
+            data={"object_type": getattr(link, "TypeId", "")},
+        )
+    assembly_members = list(getattr(assembly, "OutList", [])) + list(
+        getattr(assembly, "Group", [])
+    )
+    if not any(
+        child is link or getattr(child, "Name", None) == link.Name
+        for child in assembly_members
+    ):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Link {link.Name!r} is not a member of assembly {assembly.Name!r}",
+            data={
+                "assembly_name": assembly.Name,
+                "replace_link_name": link.Name,
+            },
+        )
+
+    previous_component = getattr(link, "LinkedObject", None)
+    previous_doc = getattr(previous_component, "Document", None)
+    previous_source_doc_name = (
+        sanitize_model_string(previous_doc.Name)
+        if previous_doc is not None
+        else sanitize_model_string(document.Name)
+        if previous_component is not None
+        else None
+    )
+    previous_label = getattr(link, "Label", link.Name)
+
+    dependent = _dependent_joints(assembly, link)
+    interferences_before = _assembly_link_interferences(assembly, link)
+
+    try:
+        link.LinkedObject = component
+    except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"Could not link component {component.Name!r} from document "
+            f"{source_document.Name!r}: {sanitize_model_string(exc)}",
+            data={
+                "assembly_name": assembly.Name,
+                "replace_link_name": link.Name,
+                "component_name": component.Name,
+                "source_doc_name": source_document.Name,
+                "reason": sanitize_model_string(exc),
+            },
+        ) from exc
+
+    if params.get("label") is not None:
+        link.Label = _name(params, "label", component.Label)
+
+    recompute = getattr(document, "recompute", None)
+    if callable(recompute):
+        recompute()
+
+    broken_joints: list[dict[str, Any]] = []
+    broken_by_name: dict[str, dict[str, Any]] = {}
+    for entry in dependent:
+        joint = entry["joint"]
+        broken_refs = _validate_joint_references(entry, link)
+        if not broken_refs and not entry["grounded"]:
+            proxy = getattr(joint, "Proxy", None)
+            update_jcs = getattr(proxy, "updateJCSPlacements", None)
+            if callable(update_jcs):
+                try:
+                    update_jcs(joint)
+                except Exception as exc:
+                    broken_refs.append(
+                        {
+                            "reference_slot": "JCS",
+                            "object_name": link.Name,
+                            "sub_element": "",
+                            "reason": "jcs_update_failed",
+                            "detail": sanitize_model_string(exc),
+                        }
+                    )
+        if broken_refs:
+            record = {
+                "joint_name": entry["name"],
+                "joint_label": entry["label"],
+                "joint_type": entry["joint_type"],
+                "broken_references": broken_refs,
+                "state": _joint_state_strings(joint),
+            }
+            broken_joints.append(record)
+            broken_by_name[entry["name"]] = record
+
+    kinematic_dependent = [entry for entry in dependent if not entry["grounded"]]
+    solver = getattr(assembly, "solve", None)
+    solver_invoked = False
+    solver_code: int | None = None
+    solver_message = "Assembly object does not expose a callable solve() method"
+
+    if not kinematic_dependent:
+        solver_message = "No dependent kinematic joints to solve"
+    elif broken_joints and strict_joints:
+        solver_message = "Skipped solver because dependent joint references are invalid"
+    elif callable(solver):
+        if not broken_joints:
+            if callable(recompute):
+                recompute()
+            solver_code = int(solver(False))
+            if callable(recompute):
+                recompute()
+            solver_invoked = True
+            solver_message = _assembly_solver_message(solver_code)
+        else:
+            try:
+                solver_code = int(solver(False))
+                solver_invoked = True
+                solver_message = _assembly_solver_message(solver_code)
+            except Exception as exc:
+                solver_message = f"Assembly solver failed: {sanitize_model_string(exc)}"
+
+    if solver_invoked:
+        for entry in dependent:
+            joint = entry["joint"]
+            states = _joint_state_strings(joint)
+            has_error = any(
+                state.casefold() in {"error", "invalid"} for state in states
+            )
+            if has_error and entry["name"] not in broken_by_name:
+                record = {
+                    "joint_name": entry["name"],
+                    "joint_label": entry["label"],
+                    "joint_type": entry["joint_type"],
+                    "broken_references": [
+                        {
+                            "reference_slot": entry["matched_slots"][0],
+                            "object_name": link.Name,
+                            "sub_element": "",
+                            "reason": "joint_error_state",
+                            "detail": f"Joint state after solve: {states}",
+                        }
+                    ],
+                    "state": states,
+                }
+                broken_joints.append(record)
+                broken_by_name[entry["name"]] = record
+
+    interferences_after = _assembly_link_interferences(assembly, link)
+    all_interferences = [
+        {
+            "first": link.Name,
+            "second": peer_name,
+            "common_volume": volume,
+            "interference_threshold": DEFAULT_INTERFERENCE_THRESHOLD,
+            "classification": "collision",
+        }
+        for peer_name, volume in sorted(interferences_after.items())
+    ]
+    new_interferences = [
+        item for item in all_interferences if item["second"] not in interferences_before
+    ]
+    dependent_joint_summary = [
+        {
+            "joint_name": entry["name"],
+            "joint_label": entry["label"],
+            "joint_type": entry["joint_type"],
+            "grounded": entry["grounded"],
+            "matched_slots": entry["matched_slots"],
+        }
+        for entry in dependent
+    ]
+    solver_payload = {
+        "requested": bool(kinematic_dependent) and not (broken_joints and strict_joints),
+        "return_code": solver_code,
+        "solved": solver_code == 0 if solver_invoked else None,
+        "status": (
+            "solved"
+            if solver_invoked and solver_code == 0
+            else "failed"
+            if solver_invoked
+            else "not_invoked"
+        ),
+        "message": solver_message,
+    }
+
+    failed = (
+        bool(broken_joints)
+        or (solver_invoked and solver_code != 0)
+        or bool(new_interferences)
+    )
+    if strict_joints and failed:
+        link.LinkedObject = previous_component
+        link.Label = previous_label
+        reasons: list[str] = []
+        if broken_joints:
+            reasons.append(f"{len(broken_joints)} broken joint(s)")
+        if solver_invoked and solver_code != 0:
+            reasons.append(f"solver failed ({solver_code}: {solver_message})")
+        if new_interferences:
+            reasons.append(f"{len(new_interferences)} new interference(s)")
+        raise WalterRpcError(
+            "VERIFICATION_FAILED",
+            f"Replacing {link.Name!r} with {component.Name!r} failed validation "
+            f"({', '.join(reasons)}); transaction rolled back",
+            data={
+                "assembly_name": assembly.Name,
+                "replace_link_name": link.Name,
+                "component_name": component.Name,
+                "source_doc_name": sanitize_model_string(source_document.Name),
+                "previous_component_name": (
+                    previous_component.Name if previous_component is not None else None
+                ),
+                "previous_source_doc_name": previous_source_doc_name,
+                "strict_joints": True,
+                "rolled_back": True,
+                "dependent_joints": dependent_joint_summary,
+                "broken_joints": broken_joints,
+                "solver": solver_payload,
+                "new_interferences": new_interferences,
+            },
+        )
+
+    return {
+        "assembly": object_summary(assembly, include_visibility=False),
+        "component": object_summary(component, include_visibility=False),
+        "link": object_summary(link, include_visibility=False),
+        "source_doc_name": sanitize_model_string(source_document.Name),
+        "external_link": source_document is not document,
+        "replaced": True,
+        "replace_link_name": link.Name,
+        "strict_joints": strict_joints,
+        "previous_component": (
+            object_summary(previous_component, include_visibility=False)
+            if previous_component is not None
+            else None
+        ),
+        "previous_source_doc_name": previous_source_doc_name,
+        "dependent_joints": dependent_joint_summary,
+        "broken_joints": broken_joints,
+        "joints_valid": not broken_joints and (not solver_invoked or solver_code == 0),
+        "solver_invoked": solver_invoked,
+        "solver": solver_payload,
+        "new_interferences": new_interferences,
+        "interferences": all_interferences,
+        "has_new_interference": bool(new_interferences),
+    }
+
+
 def add_assembly_component(
     document: Any,
     params: dict[str, Any],
@@ -411,6 +920,26 @@ def add_assembly_component(
     app: Any = None,
 ) -> dict[str, Any]:
     _require_assembly()
+    if is_partial_document(document):
+        raise WalterRpcError(
+            "PARTIAL_DOCUMENT",
+            (
+                f"Document {document.Name!r} is partially loaded (PartialDoc) "
+                "and cannot be edited; call open_document or activate_document first"
+            ),
+            data={
+                "doc_name": document.Name,
+                "file_path": str(getattr(document, "FileName", "") or ""),
+                "recommended_rpc": "open_document",
+                "role": "target_document",
+            },
+        )
+    strict_joints = params.get("strict_joints", True)
+    if not isinstance(strict_joints, bool):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "strict_joints must be a boolean",
+        )
     assembly = _object(document, _name(params, "assembly_name", "Assembly"))
     if not assembly.isDerivedFrom("Assembly::AssemblyObject"):
         raise WalterRpcError(
@@ -424,8 +953,34 @@ def add_assembly_component(
         app=app,
         source_doc_name=params.get("source_doc_name"),
     )
+    if is_partial_document(source_document):
+        raise WalterRpcError(
+            "PARTIAL_DOCUMENT",
+            (
+                f"Source document {source_document.Name!r} is partially loaded "
+                "(PartialDoc); call open_document or activate_document to load it "
+                "fully before linking or replacing"
+            ),
+            data={
+                "doc_name": source_document.Name,
+                "file_path": str(getattr(source_document, "FileName", "") or ""),
+                "recommended_rpc": "open_document",
+                "role": "source_document",
+            },
+        )
     if source_document is not document:
         validate_cross_document_link(document, source_document)
+    replace_link_name = params.get("replace_link_name")
+    if replace_link_name is not None:
+        return _replace_assembly_component(
+            document,
+            assembly,
+            source_document,
+            component,
+            params,
+            replace_link_name=replace_link_name,
+            strict_joints=strict_joints,
+        )
     object_name = _name(params, "object_name", f"{component.Name}Link")
     if document.getObject(object_name) is not None:
         raise WalterRpcError("INVALID_REQUEST", f"Object {object_name!r} already exists")

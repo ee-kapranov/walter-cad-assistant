@@ -10,9 +10,9 @@
   "counts": {
     "mcp_tools": 76,
     "reusable_tools": 14,
-    "adrs": 83,
-    "unit_tests": 602,
-    "headless_tests": 92,
+    "adrs": 84,
+    "unit_tests": 452,
+    "headless_tests": 95,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
@@ -1039,7 +1039,7 @@
     {
       "name": "add_assembly_component",
       "category": "Assembly & SheetMetal",
-      "description": "Link a component into an Assembly (same-doc or via source_doc_name / DocName#ObjectName).",
+      "description": "Link a component into an Assembly or safely replace an existing link.",
       "required_params": [
         "component_name",
         "expected_revision"
@@ -1049,6 +1049,8 @@
         "object_name",
         "label",
         "source_doc_name",
+        "replace_link_name",
+        "strict_joints",
         "doc_name"
       ]
     },
@@ -2658,15 +2660,28 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0084",
+      "href": "adr/0084-safe-assembly-component-replacement.md",
+      "title": "Safe Assembly Component Replacement with Joint Validation and Rollback",
+      "status": "Accepted",
+      "date": "2027-01-01",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 602,
-    "unit_test_functions": 450,
+    "unit_tests": 452,
+    "unit_test_functions": 452,
     "unit_test_files": 43,
-    "headless_tests": 92,
+    "headless_tests": 95,
     "headless_test_files": 19,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",

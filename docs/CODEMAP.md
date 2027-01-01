@@ -14,8 +14,8 @@ EngineeringKnowledgeError:86, ensure_project_memory_scaffold:90, load_manufactur
 ### scripts/build_release_bundle.py (3.8 KB, 123 lines)
 run:14, project_version:30, verify_release_source:39, build_release_bundle:56, main:83
 
-### scripts/build_site.py (16.4 KB, 460 lines)
-iter_mcp_tool_paths:127, extract_mcp_tools:137, extract_reusable_tools:177, extract_adrs:198, extract_verification_metrics:272, build_site_data:305, render_outputs:346, parse_args:398, main:417
+### scripts/build_site.py (16.7 KB, 465 lines)
+iter_mcp_tool_paths:127, extract_mcp_tools:137, extract_reusable_tools:177, extract_adrs:198, extract_verification_metrics:272, build_site_data:305, render_outputs:346, parse_args:403, main:422
 
 ### scripts/bump_versions.py (12.8 KB, 381 lines)
 project_version:16, bump_semver:25, replace_once:37, bump_project:46, bump_kind_from_changes:121, changelog_entries:161, write_changelog:237, main:261
@@ -152,8 +152,8 @@ AgentStatus:38(set:50, idle:82, snapshot:85)
 ### walter_bridge/viewport.py (27.0 KB, 753 lines)
 capture_viewport:461
 
-### walter_bridge/workbenches.py (37.6 KB, 997 lines)
-get_workbench_capabilities:201, create_assembly:351, add_assembly_component:407, add_assembly_joint:457, add_sheetmetal_base_wall:685, add_sheetmetal_bend:743, unfold_sheetmetal:792, add_fastener:879, add_fastener_to_holes:903, execute_workbench:984
+### walter_bridge/workbenches.py (58.5 KB, 1552 lines)
+get_workbench_capabilities:203, create_assembly:353, add_assembly_component:916, add_assembly_joint:1012, add_sheetmetal_base_wall:1240, add_sheetmetal_bend:1298, unfold_sheetmetal:1347, add_fastener:1434, add_fastener_to_holes:1458, execute_workbench:1539
 
 ### walter_bridge/worker.py (14.7 KB, 415 lines)
 resolve_freecadcmd:24, sanitized_worker_environment:46, BackgroundJob:64(start:106, cancel:135, wait:146, snapshot:150), BackgroundWorker:318(start_python_job:326, status:382, cancel:387, cleanup_finished:395, release:401, cancel_all:410)
@@ -218,8 +218,8 @@ get_mcp_audit_summary:34, query_mcp_audit:50, get_mcp_result:111, query_mcp_resu
 ### walter_mcp/tools/modeling.py (18.6 KB, 594 lines)
 create_box:22, resize_box:50, create_body:74, attach_reference_image:94, create_varset:129, set_parameter:151, set_object_property:175, create_sketch:202, add_sketch_geometry_and_constraints:230, add_datum_plane:252, add_pad:284, add_pocket:312, add_revolution:340, add_loft:370, SecondaryPatternSpec:403, add_pattern:421, add_dressup:477, add_countersunk_hole_pattern:509, cleanup_model_tree:570
 
-### walter_mcp/tools/modeling_workbenches.py (7.5 KB, 248 lines)
-create_assembly:18, add_assembly_component:40, add_assembly_joint:66, add_sheetmetal_base_wall:97, add_sheetmetal_bend:133, unfold_sheetmetal:169, add_fastener:193, add_fastener_to_holes:219
+### walter_mcp/tools/modeling_workbenches.py (7.7 KB, 252 lines)
+create_assembly:18, add_assembly_component:40, add_assembly_joint:70, add_sheetmetal_base_wall:101, add_sheetmetal_bend:137, unfold_sheetmetal:173, add_fastener:197, add_fastener_to_holes:223
 
 ### walter_mcp/tools/query.py (7.9 KB, 264 lines)
 inspect_document:21, query_document:52, query_sub_elements:186
