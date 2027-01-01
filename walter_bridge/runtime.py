@@ -362,9 +362,33 @@ def oscar_mcp_command(config: dict[str, Any] | None = None) -> Path | None:
     return Path(resolved).resolve() if resolved else None
 
 
+def _format_agent_label(item: dict[str, Any]) -> str | None:
+    for key in ("agent_name", "agent_role"):
+        value = item.get(key)
+        if isinstance(value, str):
+            stripped = value.strip()
+            if stripped:
+                return stripped
+    return None
+
+
+def _agent_tooltip_suffix(item: dict[str, Any]) -> str:
+    agent = _format_agent_label(item)
+    if agent is None:
+        return ""
+    role = item.get("agent_role")
+    suffix = f", agent={agent}"
+    if isinstance(role, str) and role.strip() and role.strip() != agent:
+        suffix += f", role={role.strip()}"
+    return suffix
+
+
 def format_ai_activity(item: dict[str, Any]) -> tuple[str, str]:
     """Render a write transaction as user-facing panel text and a debug tooltip."""
     method = str(item.get("method", "unknown"))
+    agent = _format_agent_label(item)
+    agent_badge = f" [{agent}]" if agent is not None else ""
+    agent_tooltip = _agent_tooltip_suffix(item)
     summary = item.get("summary")
     normalized_summary = (
         " ".join(str(summary).split())[:120] if isinstance(summary, str) else ""
@@ -385,20 +409,23 @@ def format_ai_activity(item: dict[str, Any]) -> tuple[str, str]:
         minutes, seconds = divmod(round(float(duration) / 1000), 60)
         duration_text = f"{minutes}m {seconds}s"
     if item.get("status") == "committed":
-        text = f"Applied: {label} · {duration_text} · Ctrl+Z available"
+        text = f"Applied{agent_badge}: {label} · {duration_text} · Ctrl+Z available"
         revision = item.get("state_revision")
         tooltip = f"{method}: committed"
         if revision is not None:
             tooltip += f", state_revision={revision}"
-        return text, f"{tooltip}, duration={duration_text}"
+        return text, f"{tooltip}, duration={duration_text}{agent_tooltip}"
 
     error_code = str(item.get("error_code", "INTERNAL_ERROR"))
     reason = AI_ACTIVITY_ERROR_LABELS.get(
         error_code,
         error_code.replace("_", " ").capitalize(),
     )
-    text = f"Not applied: {label} · {reason}"
-    return text, f"{method}: aborted, error_code={error_code}, duration={duration_text}"
+    text = f"Not applied{agent_badge}: {label} · {reason}"
+    return (
+        text,
+        f"{method}: aborted, error_code={error_code}, duration={duration_text}{agent_tooltip}",
+    )
 
 
 def recent_ai_activity(
@@ -436,11 +463,14 @@ def format_active_ai_activity(requests: list[dict[str, Any]]) -> tuple[str, str]
         method.replace("_", " ").capitalize(),
     )
     state = "Working"
+    agent = _format_agent_label(current)
+    agent_badge = f" [{agent}]" if agent is not None else ""
+    agent_tooltip = _agent_tooltip_suffix(current)
     count = len(requests)
     suffix = f" (+{count - 1} queued)" if count > 1 else ""
     return (
-        f"AI agent: {state} — {label}{suffix}",
-        f"{current.get('status', 'unknown')}: {method}; active requests={count}",
+        f"AI agent: {state}{agent_badge} — {label}{suffix}",
+        f"{current.get('status', 'unknown')}: {method}; active requests={count}{agent_tooltip}",
     )
 
 

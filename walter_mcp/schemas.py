@@ -24,6 +24,8 @@ class BridgeHelloResponse(_StrictModel):
     state_revision: int = Field(ge=0)
     agent_status: dict[str, Any] | None = None
     session_mode: Literal["read_only", "write"] = "write"
+    agent_role: str | None = None
+    agent_name: str | None = None
 
 
 class RequestStatusResponse(_StrictModel):

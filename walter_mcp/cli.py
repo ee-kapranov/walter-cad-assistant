@@ -16,7 +16,11 @@ from walter_bridge.banner import write_banner
 from walter_bridge.runtime import ensure_bridge_token
 from walter_mcp.doctor import format_doctor, lmstudio_config_path, run_doctor
 from walter_mcp.help import WalterHelpFormatter
-from walter_mcp.toolsets import get_role_profile, parse_toolsets
+from walter_mcp.toolsets import (
+    get_role_profile,
+    normalize_agent_identifier,
+    parse_toolsets,
+)
 
 SUPPORTED_CLIENTS = (
     "antigravity",
@@ -304,6 +308,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Role profile identifier that restricts MCP access",
     )
     parser.add_argument(
+        "--agent-name",
+        metavar="NAME",
+        help="Display identifier of the calling agent or subagent (for example: walter-builder)",
+    )
+    parser.add_argument(
         "--pair-bridge",
         action="store_true",
         help="Generate the local bridge pairing token and exit",
@@ -448,6 +457,25 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 1
         os.environ["WALTER_MCP_ROLE"] = role.role_id
+    agent_name = args.agent_name or os.environ.get("WALTER_AGENT_NAME")
+    if agent_name is not None:
+        try:
+            normalized_agent_name = normalize_agent_identifier(agent_name)
+        except ValueError as exc:
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "error_code": "INVALID_AGENT_NAME",
+                        "message": str(exc),
+                    },
+                    separators=(",", ":"),
+                ),
+                file=sys.stderr,
+            )
+            return 1
+        if normalized_agent_name is not None:
+            os.environ["WALTER_AGENT_NAME"] = normalized_agent_name
     if args.action == "doctor":
         write_banner(
             sys.stdout,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import re
 import secrets
 import socketserver
 import threading
@@ -31,6 +32,26 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 43871
 DISPATCH_TIMEOUT_SECONDS = 60.0
 CREATE_DOCUMENT_DISPATCH_TIMEOUT_SECONDS = 185.0
+_AGENT_IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def _validate_agent_identifier(value: Any, field_name: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"walter.hello {field_name} must be a valid identifier",
+            data={field_name: value},
+        )
+    stripped = value.strip()
+    if not _AGENT_IDENTIFIER_RE.match(stripped):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"walter.hello {field_name} must be a valid identifier",
+            data={field_name: value},
+        )
+    return stripped
 
 
 class WalterRequestHandler(socketserver.StreamRequestHandler):
@@ -40,6 +61,8 @@ class WalterRequestHandler(socketserver.StreamRequestHandler):
 
     def handle(self) -> None:
         session_mode = "write"
+        agent_role: str | None = None
+        agent_name: str | None = None
         handshake_complete = False
         while True:
             frame = self.rfile.readline(MAX_FRAME_BYTES + 2)
@@ -77,12 +100,41 @@ class WalterRequestHandler(socketserver.StreamRequestHandler):
                             "walter.hello session_mode must be 'read_only' or 'write'",
                             data={"session_mode": requested_mode},
                         )
+                    requested_role = _validate_agent_identifier(
+                        request.params.get("agent_role"),
+                        "agent_role",
+                    )
+                    requested_name = _validate_agent_identifier(
+                        request.params.get("agent_name"),
+                        "agent_name",
+                    )
                     if handshake_complete and requested_mode != session_mode:
                         raise WalterRpcError(
                             "INVALID_REQUEST",
                             "Bridge session_mode cannot change after walter.hello",
                             data={"session_mode": requested_mode},
                         )
+                    if handshake_complete and (
+                        (
+                            "agent_role" in request.params
+                            and requested_role != agent_role
+                        )
+                        or (
+                            "agent_name" in request.params
+                            and requested_name != agent_name
+                        )
+                    ):
+                        raise WalterRpcError(
+                            "INVALID_REQUEST",
+                            "Bridge agent identity cannot change after walter.hello",
+                            data={
+                                "agent_role": requested_role,
+                                "agent_name": requested_name,
+                            },
+                        )
+                    if not handshake_complete:
+                        agent_role = requested_role
+                        agent_name = requested_name
                     session_mode = requested_mode
                     handshake_complete = True
                 elif not handshake_complete:
@@ -96,10 +148,15 @@ class WalterRequestHandler(socketserver.StreamRequestHandler):
                         request.params.get("request_id")
                     )
                 else:
+                    submit_kwargs: dict[str, Any] = {"session_mode": session_mode}
+                    if agent_role is not None:
+                        submit_kwargs["agent_role"] = agent_role
+                    if agent_name is not None:
+                        submit_kwargs["agent_name"] = agent_name
                     future = self.server.dispatcher.submit(
                         request.method,
                         request.params,
-                        session_mode=session_mode,
+                        **submit_kwargs,
                     )
                     try:
                         dispatch_timeout = (
@@ -126,6 +183,8 @@ class WalterRequestHandler(socketserver.StreamRequestHandler):
                     result = {
                         **result,
                         "session_mode": session_mode,
+                        **({"agent_role": agent_role} if agent_role is not None else {}),
+                        **({"agent_name": agent_name} if agent_name is not None else {}),
                         **(
                             {"supported_methods": supported_methods}
                             if isinstance(supported_methods, list)

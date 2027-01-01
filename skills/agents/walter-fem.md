@@ -18,6 +18,7 @@ mcpServers:
       - analyst_fem
     env:
       WALTER_BRIDGE_PORT: "__WALTER_BRIDGE_PORT__"
+      WALTER_AGENT_NAME: "walter-fem"
 ---
 
 # W.A.L.T.E.R. FEM Analyst

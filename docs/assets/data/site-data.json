@@ -10,8 +10,8 @@
   "counts": {
     "mcp_tools": 76,
     "reusable_tools": 14,
-    "adrs": 83,
-    "unit_tests": 602,
+    "adrs": 84,
+    "unit_tests": 607,
     "headless_tests": 92,
     "gui_scripts": 13,
     "e2e_scripts": 4
@@ -507,6 +507,8 @@
         "tool_names",
         "methods",
         "statuses",
+        "agent_names",
+        "agent_roles",
         "trace_id",
         "contains",
         "since",
@@ -2658,14 +2660,28 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0084",
+      "href": "adr/0084-subagent-role-visibility.md",
+      "title": "End-to-End Subagent and Role Visibility",
+      "status": "Accepted",
+      "date": "2027-01-01",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 602,
-    "unit_test_functions": 450,
-    "unit_test_files": 43,
+    "unit_tests": 607,
+    "unit_test_functions": 455,
+    "unit_test_files": 44,
     "headless_tests": 92,
     "headless_test_files": 19,
     "gui_scripts": [

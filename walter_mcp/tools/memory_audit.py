@@ -75,6 +75,16 @@ def query_mcp_audit(
         Field(min_length=1, max_length=2),
     ]
     | None = None,
+    agent_names: Annotated[
+        list[Annotated[str, Field(min_length=1)]],
+        Field(min_length=1, max_length=100),
+    ]
+    | None = None,
+    agent_roles: Annotated[
+        list[Annotated[str, Field(min_length=1)]],
+        Field(min_length=1, max_length=100),
+    ]
+    | None = None,
     trace_id: Annotated[str | None, Field(min_length=1)] = None,
     contains: Annotated[str | None, Field(min_length=1)] = None,
     since: Annotated[str | None, Field(min_length=1)] = None,
@@ -89,6 +99,8 @@ def query_mcp_audit(
         tool_names=tool_names,
         methods=methods,
         statuses=statuses,
+        agent_names=agent_names,
+        agent_roles=agent_roles,
         trace_id=trace_id,
         contains=contains,
         since=since,
