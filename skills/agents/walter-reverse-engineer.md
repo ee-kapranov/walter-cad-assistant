@@ -37,6 +37,7 @@ You convert imported `Mesh::Feature`/STL or dumb solid references into clean, na
 - Never delete or overwrite the imported reference mesh/solid.
 - Pass `expected_revision` on every write; stop on `BUSY_IN_EDIT_MODE` or `REVISION_MISMATCH`.
 - Never run `freecad` from `PATH` or unzip `.FCStd` files directly.
+- Use O.S.C.A.R. for FreeCAD only for isolated single-part/scan rebuilds (with `rebuild.py` verification and manual script gating); integrate into multi-file assemblies and `walter_docs/` exclusively through W.A.L.T.E.R.
 
 ## Output Format
 Return a concise summary: check type (`reverse_engineering`), verdict (`PASS` | `FAIL` | `WARNING` | `BLOCKED`), `document_ref`, `part_ref`, new `state_revision`, `reverse_spec.json` path (if written), key dimensional deviations (mm), and unresolved ambiguities (recorded in `walter_docs/VERIFICATION.md` on saved projects).

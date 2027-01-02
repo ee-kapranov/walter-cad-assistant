@@ -379,3 +379,128 @@ def test_query_sub_elements_truncates_scan_for_high_face_count_shapes() -> None:
     assert result["total_elements_in_shape"] == 2001
     assert result["total_count"] == 2001
     assert result["sub_elements"][0]["sub_element"] == "Face1"
+
+
+def test_audit_geometry_scope_and_skip_cots_step() -> None:
+    shape_a = FakeShape("PartA")
+    shape_b = FakeShape("PartB")
+    shape_b.BoundBox = SimpleNamespace(
+        XMin=100.0,
+        YMin=0.0,
+        ZMin=0.0,
+        XMax=110.0,
+        YMax=10.0,
+        ZMax=10.0,
+        XLength=10.0,
+        YLength=10.0,
+        ZLength=10.0,
+    )
+    common_calls = 0
+
+    def fail_common(_other: FakeShape) -> SimpleNamespace:
+        nonlocal common_calls
+        common_calls += 1
+        return SimpleNamespace(Volume=0.0)
+
+    shape_a.common = fail_common  # type: ignore[method-assign]
+    shape_b.common = fail_common  # type: ignore[method-assign]
+
+    cots_shape = FakeShape("MotorSTEP")
+    cots_obj = FakeObject("MotorSTEP", cots_shape)
+    cots_obj.Label = "NEMA17.step"
+    cots_obj.TypeId = "App::Link"
+
+    obj_a = FakeObject("PartA", shape_a)
+    obj_b = FakeObject("PartB", shape_b)
+    doc = FakeDocument([obj_a, obj_b, cots_obj])
+
+    validity_only = audit_geometry(
+        doc,
+        10,
+        {"object_names": ["PartA", "PartB"], "scope": "validity_only"},
+    )
+    assert validity_only["scope"] == "validity_only"
+    assert validity_only["degraded"] is False
+    assert validity_only["pairs"] == []
+    assert any(
+        w["code"] == "PAIRWISE_INTERFERENCE_SKIPPED_BY_SCOPE"
+        for w in validity_only["warnings"]
+    )
+    assert common_calls == 0
+
+    prefiltered = audit_geometry(
+        doc,
+        11,
+        {
+            "object_names": ["PartA", "PartB", "MotorSTEP"],
+            "scope": "bbox_prefiltered",
+            "skip_cots_step": True,
+        },
+    )
+    assert prefiltered["scope"] == "bbox_prefiltered"
+    assert len(prefiltered["objects"]) == 2
+    assert prefiltered["skipped_objects"] == [
+        {"Name": "MotorSTEP", "reason": "STEP_REFERENCE"}
+    ]
+    assert prefiltered["pairs"][0]["prefiltered_by_bbox"] is True
+    assert prefiltered["pairs"][0]["classification"] == "clear"
+    assert common_calls == 0
+
+
+def test_audit_geometry_timeout_degrades_and_auto_records_warning(
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    import walter_bridge.analysis as analysis_mod
+    from walter_mcp import server as _srv
+    from walter_mcp.tools.analysis import audit_geometry as mcp_audit_geometry
+
+    doc_path = tmp_path / "Assembly.FCStd"
+    doc_path.write_bytes(b"FCStd")
+
+    ticks = iter([0.0, 2.0, 2.0, 2.0])
+    monkeypatch.setattr(analysis_mod.time, "monotonic", lambda: next(ticks))
+
+    obj_a = FakeObject("PartA", FakeShape("PartA"))
+    obj_b = FakeObject("PartB", FakeShape("PartB"))
+    doc = FakeDocument([obj_a, obj_b])
+    doc.FileName = str(doc_path)  # type: ignore[attr-defined]
+
+    degraded_result = audit_geometry(
+        doc,
+        42,
+        {"object_names": ["PartA", "PartB"], "timeout_s": 1.0},
+    )
+    assert degraded_result["degraded"] is True
+    assert degraded_result["partial"] is True
+    assert degraded_result["skipped_pairs_count"] == 1
+    assert any(
+        w["code"] == "AUDIT_TIME_BUDGET_EXCEEDED"
+        for w in degraded_result["warnings"]
+    )
+    assert any(
+        "brep_local_clearance" in w.get("hint", "")
+        for w in degraded_result["warnings"]
+    )
+
+    class FakeClient:
+        def call(
+            self,
+            method: str,
+            params: dict[str, Any] | None = None,
+            *,
+            timeout: float | None = None,
+        ) -> dict[str, Any]:
+            assert method == "audit_geometry"
+            assert timeout == 3.0
+            assert params is not None and params["timeout_s"] == 1.0
+            return dict(degraded_result)
+
+    monkeypatch.setattr(_srv, "client", FakeClient())
+    response = mcp_audit_geometry(object_names=["PartA", "PartB"], timeout_s=1.0)
+    assert response["degraded"] is True
+    payload = json.loads((tmp_path / "walter_docs" / "verification.json").read_text("utf-8"))
+    assert payload["entries"][-1]["status"] == "warning"
+    assert payload["entries"][-1]["metrics"]["degraded"] is True

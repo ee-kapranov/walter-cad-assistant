@@ -11,7 +11,7 @@
     "mcp_tools": 77,
     "reusable_tools": 16,
     "adrs": 87,
-    "unit_tests": 660,
+    "unit_tests": 672,
     "headless_tests": 103,
     "gui_scripts": 13,
     "e2e_scripts": 4
@@ -37,6 +37,9 @@
       "optional_params": [
         "interference_threshold",
         "measure_pairs",
+        "scope",
+        "skip_cots_step",
+        "timeout_s",
         "doc_name"
       ]
     },
@@ -600,16 +603,18 @@
     {
       "name": "append_project_memory",
       "category": "Inspection & Lifecycle",
-      "description": "Append one engineer-confirmed, non-DAG decision entry for the active saved document.",
-      "required_params": [
-        "category",
-        "content"
-      ],
+      "description": "Append one or a batch of engineer-confirmed, non-DAG decision entries.",
+      "required_params": [],
       "optional_params": [
+        "category",
+        "content",
+        "entries",
         "document_ref",
         "part_ref",
         "supersedes",
-        "confirmation_token"
+        "confirmation_token",
+        "project_dir",
+        "document_path"
       ]
     },
     {
@@ -637,6 +642,10 @@
         "active_files",
         "document_ref",
         "state_revision",
+        "audit_revision",
+        "live_revision",
+        "project_dir",
+        "document_path",
         "agent"
       ]
     },
@@ -685,6 +694,8 @@
         "metrics",
         "defects",
         "document_ref",
+        "project_dir",
+        "document_path",
         "source"
       ]
     },
@@ -2778,8 +2789,8 @@
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 660,
-    "unit_test_functions": 489,
+    "unit_tests": 672,
+    "unit_test_functions": 499,
     "unit_test_files": 46,
     "headless_tests": 103,
     "headless_test_files": 21,

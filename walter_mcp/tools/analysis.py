@@ -32,21 +32,33 @@ def audit_geometry(
         Field(min_length=1, max_length=32),
     ]
     | None = None,
+    scope: Literal["full", "validity_only", "bbox_prefiltered"] = "full",
+    skip_cots_step: bool = False,
+    timeout_s: Annotated[
+        float | None,
+        Field(ge=1.0, le=120.0, allow_inf_nan=False),
+    ] = None,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
     """Audit native geometry validity and thresholded pairwise interference read-only."""
-    result = _srv.client.call(
-        "audit_geometry",
-        _params(
-            doc_name=doc_name,
-            object_names=object_names,
-            interference_threshold=interference_threshold,
-            measure_pairs=measure_pairs,
-        ),
+    rpc_timeout = min(timeout_s + 2.0, 240.0) if timeout_s is not None else None
+    rpc_params = _params(
+        doc_name=doc_name,
+        object_names=object_names,
+        interference_threshold=interference_threshold,
+        measure_pairs=measure_pairs,
+        scope=scope,
+        skip_cots_step=skip_cots_step,
+        timeout_s=timeout_s,
     )
+    if rpc_timeout is not None:
+        result = _srv.client.call("audit_geometry", rpc_params, timeout=rpc_timeout)
+    else:
+        result = _srv.client.call("audit_geometry", rpc_params)
     if isinstance(result, dict):
         valid_geom = bool(result.get("valid_geometry", False))
         has_interference = bool(result.get("interference", False))
+        degraded = bool(result.get("degraded", False))
         pairs = result.get("pairs") if isinstance(result.get("pairs"), list) else []
         objects = result.get("objects") if isinstance(result.get("objects"), list) else []
         warnings = result.get("warnings") if isinstance(result.get("warnings"), list) else []
@@ -71,7 +83,12 @@ def audit_geometry(
                         "expected": f"<= {interference_threshold}",
                     }
                 )
-        status = "pass" if valid_geom and not has_interference else "fail"
+        if not valid_geom or has_interference:
+            status = "fail"
+        elif degraded:
+            status = "warning"
+        else:
+            status = "pass"
         collision_count = sum(
             1 for pair in pairs if isinstance(pair, dict) and pair.get("interference") is True
         )
@@ -82,7 +99,10 @@ def audit_geometry(
             "collision_count": collision_count,
             "warning_count": len(warnings),
             "interference_threshold": interference_threshold,
+            "scope": str(result.get("scope") or scope),
         }
+        if degraded:
+            metrics["degraded"] = True
         if isinstance(result.get("distance_measurements"), list):
             metrics["distance_measurement_count"] = len(result["distance_measurements"])
         _auto_record_verification(
@@ -92,7 +112,8 @@ def audit_geometry(
             summary=(
                 f"Geometry audit on {len(object_names)} object(s): "
                 f"valid={valid_geom}, interference={has_interference}, "
-                f"collisions={collision_count}."
+                f"collisions={collision_count}"
+                f"{', degraded=True' if degraded else ''}."
             ),
             part_ref=", ".join(object_names),
             source="auto:audit_geometry",

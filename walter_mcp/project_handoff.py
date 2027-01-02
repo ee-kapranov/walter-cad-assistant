@@ -54,6 +54,7 @@ _SNAPSHOT_FIELDS = frozenset(
         "active_files",
     }
 )
+_OPTIONAL_SNAPSHOT_FIELDS = frozenset({"audit_revision", "live_revision"})
 
 
 class ProjectHandoffError(ValueError):
@@ -137,7 +138,10 @@ def _validate_state_revision(value: Any) -> int | None:
 def _validate_snapshot(raw: Any, project_root: Path) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ProjectHandoffError("handoff entry must be a JSON object")
-    if set(raw.keys()) != _SNAPSHOT_FIELDS:
+    if not (
+        set(raw.keys()) >= _SNAPSHOT_FIELDS
+        and set(raw.keys()) <= (_SNAPSHOT_FIELDS | _OPTIONAL_SNAPSHOT_FIELDS)
+    ):
         raise ProjectHandoffError("handoff entry does not match schema v1")
     entry_id = raw["id"]
     if not isinstance(entry_id, str):
@@ -168,7 +172,7 @@ def _validate_snapshot(raw: Any, project_root: Path) -> dict[str, Any]:
     active_files = [
         normalize_document_ref(project_root, document_ref=item) for item in raw_files
     ]
-    return {
+    snapshot: dict[str, Any] = {
         "id": entry_id,
         "updated_at": updated_at,
         "document_ref": document_ref,
@@ -181,6 +185,11 @@ def _validate_snapshot(raw: Any, project_root: Path) -> dict[str, Any]:
         "open_questions": open_questions,
         "active_files": active_files,
     }
+    if "audit_revision" in raw:
+        snapshot["audit_revision"] = _validate_state_revision(raw["audit_revision"])
+    if "live_revision" in raw:
+        snapshot["live_revision"] = _validate_state_revision(raw["live_revision"])
+    return snapshot
 
 
 def _render_bullets(items: list[str], empty_label: str) -> list[str]:
@@ -216,6 +225,24 @@ def render_project_handoff(
         if current["state_revision"] is not None
         else "unknown"
     )
+    revision_lines = [f"- **State Revision:** `{rev_text}`"]
+    audit_rev = current.get("audit_revision")
+    live_rev = current.get("live_revision")
+    if audit_rev is not None or live_rev is not None:
+        audit_text = str(audit_rev) if audit_rev is not None else "unknown"
+        live_text = str(live_rev) if live_rev is not None else "unknown"
+        revision_lines.append(f"- **Audit Revision:** `{audit_text}`")
+        if (
+            isinstance(audit_rev, int)
+            and isinstance(live_rev, int)
+            and audit_rev != live_rev
+        ):
+            delta = live_rev - audit_rev
+            revision_lines.append(
+                f"- **Live Revision:** `{live_text}` (drifted: {delta:+d} rev since audit)"
+            )
+        else:
+            revision_lines.append(f"- **Live Revision:** `{live_text}`")
     lines.extend(
         [
             "## Current Handoff",
@@ -223,7 +250,7 @@ def render_project_handoff(
             f"- **Updated:** {current['updated_at']}",
             f"- **Agent:** {current['agent']}",
             f"- **Document:** `{current['document_ref']}`",
-            f"- **State Revision:** `{rev_text}`",
+            *revision_lines,
             "",
             "### Current Goal",
             "",
@@ -496,6 +523,8 @@ class ProjectHandoffStore:
         document_path: str | Path | None = None,
         document_ref: str | None = None,
         state_revision: int | None = None,
+        audit_revision: int | None = None,
+        live_revision: int | None = None,
         agent: str = "walter",
     ) -> dict[str, Any]:
         """Persist a new current handoff snapshot and rotate the previous one into history."""
@@ -533,6 +562,10 @@ class ProjectHandoffStore:
             "open_questions": _validate_string_list(open_questions, "open_questions"),
             "active_files": normalized_files,
         }
+        if audit_revision is not None:
+            entry["audit_revision"] = _validate_state_revision(audit_revision)
+        if live_revision is not None:
+            entry["live_revision"] = _validate_state_revision(live_revision)
         with self._lock:
             previous_current, previous_history, _ = self._load_unlocked()
             history = list(previous_history)

@@ -139,3 +139,116 @@ def test_path_traversal_and_symlinks_are_rejected(tmp_path: Path) -> None:
         store.read()
     with pytest.raises(ProjectHandoffError, match="non-symlink"):
         store.save(goal="should fail")
+
+
+def test_audit_and_live_revision_round_trip_and_legacy_compat(tmp_path: Path) -> None:
+    store = ProjectHandoffStore(tmp_path)
+    saved = store.save(
+        goal="Track revision drift across large assembly audit.",
+        document_ref="Assembly - Full.FCStd",
+        state_revision=2899,
+        audit_revision=2899,
+        live_revision=2906,
+        agent="walter",
+    )
+
+    assert saved["entry"]["audit_revision"] == 2899
+    assert saved["entry"]["live_revision"] == 2906
+    md = store.markdown_path.read_text(encoding="utf-8")
+    assert "**Audit Revision:** `2899`" in md
+    assert "**Live Revision:** `2906` (drifted: +7 rev since audit)" in md
+
+    # Legacy v1 snapshot without audit_revision/live_revision still loads cleanly.
+    legacy_dir = tmp_path / "legacy" / "walter_docs"
+    legacy_dir.mkdir(parents=True)
+    legacy_payload = {
+        "version": 1,
+        "current": {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "updated_at": "2026-12-01T00:00:00Z",
+            "document_ref": "Assembly.FCStd",
+            "state_revision": 10,
+            "agent": "walter",
+            "goal": "Legacy handoff entry",
+            "completed": [],
+            "in_progress": None,
+            "next_steps": [],
+            "open_questions": [],
+            "active_files": [],
+        },
+        "history": [],
+    }
+    (legacy_dir / "handoff.json").write_text(
+        json.dumps(legacy_payload),
+        encoding="utf-8",
+    )
+    legacy_store = ProjectHandoffStore(tmp_path / "legacy")
+    read_back = legacy_store.read()
+    assert read_back["has_handoff"] is True
+    assert "audit_revision" not in read_back["current"]
+    assert "Audit Revision" not in read_back["content"]
+
+
+def test_memory_handoff_and_verification_use_lightweight_hello_or_explicit_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from walter_mcp import server as _srv
+    from walter_mcp.tools.memory_audit import (
+        append_project_memory,
+        record_verification_result,
+        save_project_handoff,
+    )
+
+    root = tmp_path / "proj"
+    doc = root / "Assembly - Full.FCStd"
+    root.mkdir(parents=True)
+    doc.write_bytes(b"FCStd")
+
+    calls: list[tuple[str, dict[str, object] | None]] = []
+
+    class FakeClient:
+        def call(
+            self,
+            method: str,
+            params: dict[str, object] | None = None,
+            *,
+            timeout: float | None = None,
+        ) -> dict[str, object]:
+            del timeout
+            calls.append((method, params))
+            if method == "walter.hello":
+                return {
+                    "active_document": "Assembly_Full",
+                    "active_document_file_path": str(doc),
+                    "state_revision": 2906,
+                }
+            raise AssertionError(f"Unexpected heavy bridge call: {method}")
+
+    monkeypatch.setattr(_srv, "client", FakeClient())
+
+    # Without explicit path, uses lightweight walter.hello (never inspect_document).
+    handoff = save_project_handoff(
+        goal="Save handoff without full inspect",
+        audit_revision=2899,
+    )
+    assert handoff["entry"]["audit_revision"] == 2899
+    assert handoff["entry"]["live_revision"] == 2906
+    assert [m for m, _ in calls] == ["walter.hello"]
+
+    # With explicit project_dir/document_path, zero bridge calls are made.
+    calls.clear()
+    mem = append_project_memory(
+        category="decision",
+        content="Use M3 brass inserts in carriage.",
+        document_path=str(doc),
+    )
+    ver = record_verification_result(
+        check_type="geometry",
+        status="warning",
+        summary="Skipped heavy STEP node during quick check.",
+        document_path=str(doc),
+    )
+    assert mem["project_dir"] == str(root)
+    assert ver["document_ref"] == "Assembly - Full.FCStd"
+    assert calls == []

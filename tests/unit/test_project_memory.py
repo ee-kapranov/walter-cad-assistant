@@ -378,3 +378,129 @@ def test_unsaved_document_scaffold_touches_no_files(
 
     assert ensure_project_memory_scaffold("") is None
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("marker", ["walter_docs", "00_master", "03_assemblies"])
+def test_non_standard_subfolder_resolves_to_project_root(
+    tmp_path: Path,
+    marker: str,
+) -> None:
+    root = tmp_path / "printer_project"
+    (root / marker).mkdir(parents=True)
+    document = root / "Toolhead" / "Toolhead.FCStd"
+    document.parent.mkdir(parents=True)
+    document.write_text("saved", encoding="utf-8")
+
+    assert resolve_project_root(document) == root
+    assert not (document.parent / "walter_docs").exists()
+
+
+def test_git_only_root_requires_project_rooted_flag(tmp_path: Path) -> None:
+    root = tmp_path / "git_only_project"
+    (root / ".git").mkdir(parents=True)
+    document = root / "Toolhead" / "Toolhead.FCStd"
+    document.parent.mkdir(parents=True)
+    document.write_text("saved", encoding="utf-8")
+
+    assert resolve_project_root(document) == document.parent
+    assert resolve_project_root(document, project_rooted=True) == root
+
+
+def test_project_memory_append_many_is_atomic_and_supports_supersedes(
+    tmp_path: Path,
+) -> None:
+    store = ProjectMemoryStore(tmp_path)
+    initial = store.append(
+        "decision",
+        "Initial frame material choice.",
+        document_ref="01_parts/Frame.FCStd",
+    )
+
+    batch = store.append_many(
+        [
+            {
+                "category": "constraint",
+                "content": "Keep extrusion clearances nominal for assembly.",
+            },
+            {
+                "category": "decision",
+                "content": "Upgrade frame material to anodized aluminum.",
+                "document_ref": "01_parts/Frame.FCStd",
+                "supersedes": initial["entry_id"],
+            },
+            {
+                "category": "workflow",
+                "content": "Audit COTS STEP assemblies in isolation.",
+                "part_ref": "Toolhead_COTS_STEP",
+            },
+        ],
+        default_document_ref="*",
+    )
+
+    assert batch["status"] == "appended"
+    assert batch["appended_count"] == 3
+    assert len(batch["entry_ids"]) == 3
+    all_entries = store.read()["entries"]
+    assert len(all_entries) == 4
+    assert all_entries[0]["status"] == "superseded"
+    markdown = store.markdown_path.read_text(encoding="utf-8")
+    assert "Upgrade frame material to anodized aluminum." in markdown
+    assert "Audit COTS STEP assemblies in isolation." in markdown
+
+    # Invalid item rolls back the entire batch without writing
+    with pytest.raises(ProjectMemoryError):
+        store.append_many(
+            [
+                {"category": "note", "content": "Valid note that must not persist."},
+                {"category": "decision", "content": "api_key=sk-1234567890abcdefghijklmnop"},
+            ]
+        )
+    assert len(store.read()["entries"]) == 4
+
+    with pytest.raises(ProjectMemoryError, match="at least 1"):
+        store.append_many([])
+
+
+def test_append_project_memory_tool_batch_and_single_backward_compat(
+    tmp_path: Path,
+) -> None:
+    from walter_mcp.schemas import ProjectMemoryEntryInput
+    from walter_mcp.tools.memory_audit import append_project_memory
+
+    (tmp_path / "walter_docs").mkdir()
+    single = append_project_memory(
+        category="note",
+        content="Single backward-compatible entry.",
+        project_dir=str(tmp_path),
+    )
+    assert single["status"] == "appended"
+    assert single["entry_id"]
+
+    batch = append_project_memory(
+        entries=[
+            ProjectMemoryEntryInput(
+                category="decision",
+                content="Migrated legacy decision one.",
+            ),
+            ProjectMemoryEntryInput(
+                category="preference",
+                content="Migrated legacy preference two.",
+                part_ref="Toolhead",
+            ),
+        ],
+        project_dir=str(tmp_path),
+    )
+    assert batch["status"] == "appended"
+    assert batch["appended_count"] == 2
+    assert len(ProjectMemoryStore(tmp_path).read()["entries"]) == 3
+
+    with pytest.raises(ProjectMemoryError, match="not both"):
+        append_project_memory(
+            category="note",
+            content="Ambiguous call.",
+            entries=[ProjectMemoryEntryInput(category="note", content="Other")],
+            project_dir=str(tmp_path),
+        )
+
+    with pytest.raises(ProjectMemoryError, match="required"):
+        append_project_memory(project_dir=str(tmp_path))
