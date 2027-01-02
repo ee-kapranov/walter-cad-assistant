@@ -31,6 +31,7 @@ def test_unified_walter_help_is_available(
     [
         ("mcp", "Start the W.A.L.T.E.R. MCP server"),
         ("msp", "Start the W.A.L.T.E.R. MCP server"),
+        ("doctor", "Check the FreeCAD bridge"),
         ("update", "Refresh the local W.A.L.T.E.R."),
         ("trajectory", "Opt-in export of privacy-scrubbed"),
     ],

@@ -212,6 +212,26 @@ W.A.L.T.E.R. MCP tools. Повне спостереження за зовніш�
 
 ## 7. Перевірте підключення
 
+### Локальна діагностика та оновлення
+
+```bash
+walter doctor              # або: walter mcp doctor
+walter update --check      # перевірка без змін (skills, registry sha256, FTS5, --toolsets local <= 16)
+walter update              # оновити editable MCP, скіли, addon links і конфіги клієнтів
+```
+
+Для LM Studio 0.4+ (100% локально) налаштуйте компактний профіль із 16
+інструментів:
+
+```bash
+walter mcp configure lmstudio --toolsets local
+# або через uvx:
+walter mcp configure lmstudio --use-uvx --toolsets local
+```
+
+`walter update` автоматично зберігає параметри `uvx` і `--toolsets`, якщо вони
+вже записані в `~/.lmstudio/mcp.json`.
+
 У AI client введіть:
 
 ```text

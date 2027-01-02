@@ -213,6 +213,43 @@ def test_doctor_warns_when_lmstudio_invokes_bare_walter_without_mcp(
     assert check["fix"] == "walter mcp configure lmstudio"
 
 
+def test_doctor_passes_uvx_lmstudio_config(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_path = tmp_path / "mcp.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "walter": {
+                        "command": "uvx",
+                        "args": [
+                            "--from",
+                            "walter-cad-assistant",
+                            "walter",
+                            "mcp",
+                            "--toolsets",
+                            "local",
+                        ],
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    binaries = {"uvx": "/opt/bin/uvx", "lms": "/opt/bin/lms"}
+    monkeypatch.setattr(
+        "walter_mcp.doctor.shutil.which",
+        lambda binary: binaries.get(binary),
+    )
+
+    check = check_lmstudio(config_path=config_path)
+
+    assert check["status"] == "PASS"
+    assert "/opt/bin/uvx" in check["detail"]
+
+
 def test_cli_parser_accepts_lmstudio_options() -> None:
     args = parse_args(
         [

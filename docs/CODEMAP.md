@@ -179,14 +179,14 @@ antigravity_agents_dir:64, packaged_agent_files:69, configure_antigravity:107, c
 ### walter_mcp/client.py (15.6 KB, 423 lines)
 WalterClientError:94, WalterClient:109(close:142, call:208)
 
-### walter_mcp/doctor.py (10.1 KB, 319 lines)
-find_freecad:28, check_freecad:51, check_addon_install:90, check_bridge:111, check_pairing_token:125, lmstudio_config_path:146, check_lmstudio:164, check_external_tools:256, run_doctor:295, format_doctor:312
+### walter_mcp/doctor.py (16.9 KB, 500 lines)
+find_freecad:29, check_freecad:52, check_addon_install:91, check_bridge:112, check_pairing_token:126, lmstudio_config_path:147, check_lmstudio:165, check_external_tools:266, check_reusable_tools_registry:305, check_knowledge_index:385, check_local_toolset_budget:431, check_legacy_project_memory:450, run_doctor:470, format_doctor:493
 
 ### walter_mcp/help.py (0.2 KB, 9 lines)
 WalterHelpFormatter:8
 
-### walter_mcp/launcher.py (2.4 KB, 87 lines)
-build_parser:13, main:51
+### walter_mcp/launcher.py (2.8 KB, 99 lines)
+build_parser:13, main:59
 
 ### walter_mcp/project_handoff.py (20.1 KB, 563 lines)
 ProjectHandoffError:59, render_project_handoff:192, ProjectHandoffStore:276(for_document:313, docs_dir:327, path:331, markdown_path:335, ensure_scaffold:448, read:470, save:487)
@@ -236,8 +236,8 @@ RoleProfile:243, get_role_profile:271, parse_toolsets:298, resolve_toolsets:318,
 ### walter_mcp/trajectory.py (29.7 KB, 793 lines)
 is_trajectory_export_enabled:46, default_trajectory_path:55, export_verified_trajectories:553, export_if_enabled:654, build_parser:661, main:747
 
-### walter_mcp/update.py (6.4 KB, 200 lines)
-sync_skills:60, refresh_mcp_tool:84, refresh_addon:95, refresh_mcp_registrations:102, refresh_lmstudio_registration:110, check_installation:121, update_installed:131, main:164
+### walter_mcp/update.py (9.0 KB, 270 lines)
+sync_skills:67, refresh_mcp_tool:91, refresh_addon:107, refresh_mcp_registrations:114, refresh_lmstudio_registration:152, check_installation:169, check_installation_warnings:187, update_installed:195, main:234
 
 ### walter_mcp/verification_log.py (32.2 KB, 823 lines)
 VerificationLogError:77, render_verification_log:235, VerificationLogStore:328(from_environment:352, for_document:356, read:365, query:401, append:512, ensure_scaffold:626)

@@ -15,7 +15,8 @@
 
 ## `BUSY_IN_EDIT_MODE`
 
-FreeCAD відкрив Sketch або Task Panel у modal edit mode.
+FreeCAD відкрив Sketch або Task Panel у modal edit mode (пасивне редагування
+`AssemblyGui::ViewProviderAssembly` без відкритого Task Dialog НЕ блокує мутації).
 
 1. Завершіть або скасуйте поточне редагування у FreeCAD.
 2. Поверніться до normal model view.
@@ -136,12 +137,38 @@ Inspect the newly active document and report its state_revision.
 зміни, якщо будь-яка назва відсутня або один object вказаний одночасно для hide
 і delete.
 
+## `PartialDoc` (частково завантажений документ)
+
+Коли збірка відкриває пов'язаний `.FCStd` у режимі `PartialDoc`, його об'єкти не
+мають повної редагованої геометрії. W.A.L.T.E.R. автоматично виявляє такі
+документи й виконує промоцію in-place (`openDocument`) під час безпечної заміни
+компонента (`replace_link_name`) або блокує запис із чітким повідомленням до
+повного відкриття документа.
+
+## `Helix` BOP / OCCT seam-ребро
+
+`PartDesign::AdditiveHelix` і `SubtractiveHelix` можуть падати на `BOPCheck`,
+якщо витки стикаються без зазору (`turn_gap_mm = 0`) або стартовий фазовий кут
+лежить на `0°/180°` (seam-ребро OCCT). Використовуйте `parametric_helix_thread`:
+він автоматично забезпечує `turn_gap_mm >= 0.04 mm` і зсуває фазу старту від
+`0°/180°` (за замовчуванням `15°`).
+
+## Застарілий `.walter/project_memory.json`
+
+У `v0.6.0` канонічна пам'ять проєкту зберігається в
+`walter_docs/project_memory.json` поруч із `.FCStd`. Якщо `walter doctor` або
+`walter update --check` виводить `WARN: Legacy project memory`, перенесіть
+потрібні записи до `walter_docs/project_memory.json` і видаліть старий
+`.walter/project_memory.json`.
+
 ## Швидка локальна перевірка
 
 ```bash
+walter doctor
+walter update --check
 python3 scripts/install_addon.py --status
 .venv/bin/pytest -q tests/unit/
-./scripts/verify_local.sh
+./scripts/verify_local.sh --summary
 ```
 
 Якщо остання команда не проходить, не вважайте launch конфігурацію production-ready.
