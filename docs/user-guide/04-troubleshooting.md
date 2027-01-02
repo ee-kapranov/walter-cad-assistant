@@ -155,7 +155,7 @@ Inspect the newly active document and report its state_revision.
 
 ## Застарілий `.walter/project_memory.json`
 
-У `v0.6.0` канонічна пам'ять проєкту зберігається в
+У `v1.0.0` канонічна пам'ять проєкту зберігається в
 `walter_docs/project_memory.json` поруч із `.FCStd`. Якщо `walter doctor` або
 `walter update --check` виводить `WARN: Legacy project memory`, перенесіть
 потрібні записи до `walter_docs/project_memory.json` і видаліть старий
