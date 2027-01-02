@@ -18,7 +18,16 @@ REQUIRED_FIELDS = {
     "recommended_default",
     "severity",
 }
-PROCESSES = {"fdm", "cnc", "sheetmetal", "general"}
+PROCESSES = {
+    "fdm",
+    "cnc",
+    "sheetmetal",
+    "sla",
+    "mjf",
+    "injection_molding",
+    "finishing",
+    "general",
+}
 SEVERITIES = {"critical", "warning"}
 _SEVERITY_RANK = {"critical": 0, "warning": 1}
 _PROCESS_ALIASES = {
@@ -30,6 +39,23 @@ _PROCESS_ALIASES = {
     "sheet metal": "sheetmetal",
     "sheet-metal": "sheetmetal",
     "sheet_metal": "sheetmetal",
+    "sla": "sla",
+    "msla": "sla",
+    "resin": "sla",
+    "stereolithography": "sla",
+    "mjf": "mjf",
+    "sls": "mjf",
+    "powder bed": "mjf",
+    "powder-bed": "mjf",
+    "injection_molding": "injection_molding",
+    "injection molding": "injection_molding",
+    "injection-molding": "injection_molding",
+    "molding": "injection_molding",
+    "finishing": "finishing",
+    "coating": "finishing",
+    "anodizing": "finishing",
+    "plating": "finishing",
+    "painting": "finishing",
     "general": "general",
 }
 

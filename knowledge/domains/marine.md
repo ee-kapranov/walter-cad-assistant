@@ -25,3 +25,13 @@ On-demand engineering checklist for `walter` and delegated subagents. Do not pre
   - Alloys: `5083`/`5052` (welded/sheet), `6061-T6` anodized (machined/protected), `316L` (A4) stainless, Titanium Grade 5 (critical/CF-mated).
   - Polymers (UV & salt-spray resistant): `ASA`, `PA12` (note moisture absorption swells tight tolerances!), `PEEK`, `POM/Delrin` (avoid bare `PLA`; protect `ABS`/`PETG` as appropriate for UV/immersion).
 - Rinseability & anti-fouling clearance: keep serviceable fasteners accessible without trapping salt crystals.
+
+## Quick Metric Reference (Seawater & Subsea)
+| Parameter | Baseline | Notes |
+|---|---|---|
+| Hydrostatic pressure gradient | `ΔP ≈ 0.1 MPa / 10 m` | Check shell buckling + safety factor |
+| O-ring static squeeze | `15–30%` | Radial or axial face seal |
+| O-ring groove fill | `< 85%` | Allow elastomer swell/thermal expansion |
+| Sealing land finish | `Ra ≤ 0.8–1.6 µm` | Zero parting lines/seams across seal |
+| Lead-in chamfer | `15–30°` | Prevent O-ring pinching on assembly |
+| Compatible fastener pairs | `316L`–`316L`, `Ti-6Al-4V`–`CF` | Isolate `Al` from `SS`/`CF`/`Brass` |

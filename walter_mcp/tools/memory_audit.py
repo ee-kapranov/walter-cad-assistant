@@ -502,13 +502,28 @@ def record_verification_result(
 @server.tool()
 def search_engineering_knowledge(
     query: Annotated[str, Field(min_length=1, max_length=8_000)],
-    process: Literal["fdm", "cnc", "sheetmetal", "general"] | None = None,
+    process: Literal[
+        "fdm",
+        "cnc",
+        "sheetmetal",
+        "sla",
+        "mjf",
+        "injection_molding",
+        "finishing",
+        "general",
+    ]
+    | None = None,
     category: Literal[
         "clearance",
         "fasteners",
         "wall_thickness",
         "bend_rules",
         "surface",
+        "materials",
+        "tolerances_fits",
+        "overhangs_bridging",
+        "draft_molding",
+        "coating_finishing",
     ]
     | None = None,
     limit: Annotated[int, Field(ge=1, le=50)] = 5,
@@ -522,6 +537,8 @@ def search_engineering_knowledge(
         "golden_recipe",
         "knowledge_card",
         "lesson",
+        "reference_doc",
+        "domain_profile",
         "project_memory",
         "verification_result",
         "project_handoff",
@@ -555,7 +572,16 @@ def search_engineering_knowledge(
 @server.tool()
 def record_engineering_lesson(
     title: Annotated[str, Field(min_length=1, max_length=8_000)],
-    process: Literal["fdm", "cnc", "sheetmetal", "general"],
+    process: Literal[
+        "fdm",
+        "cnc",
+        "sheetmetal",
+        "sla",
+        "mjf",
+        "injection_molding",
+        "finishing",
+        "general",
+    ],
     material: Annotated[str, Field(min_length=1, max_length=8_000)],
     lesson: Annotated[str, Field(min_length=1, max_length=8_000)],
     tags: Annotated[

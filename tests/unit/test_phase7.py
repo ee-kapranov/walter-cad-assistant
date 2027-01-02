@@ -12,17 +12,22 @@ from walter_bridge.protocol import WalterRpcError
 from walter_mcp.toolsets import resolve_toolsets
 
 
-def test_vendor_profile_loader_is_monotonic_and_named() -> None:
-    profile = vendor_profile("sendcutsend")
+@pytest.mark.parametrize(
+    "profile_name",
+    ["sendcutsend", "xometry_eu", "laserhub_eu", "ua_workshop"],
+)
+def test_vendor_profile_loader_is_monotonic_and_named(profile_name: str) -> None:
+    profile = vendor_profile(profile_name)
     assert profile is not None
-    assert profile["name"] == "sendcutsend"
+    assert profile["name"] == profile_name
     assert profile["rules"]["closed_contour_required"] is True
     assert vendor_profile(None) is None
 
 
-def test_vendor_profile_rejects_unknown_profile() -> None:
+@pytest.mark.parametrize("profile_name", ["unknown-fab", "pcbway", "jlcpcb"])
+def test_vendor_profile_rejects_unknown_profile(profile_name: str) -> None:
     with pytest.raises(WalterRpcError) as exc_info:
-        vendor_profile("unknown-fab")
+        vendor_profile(profile_name)
     assert exc_info.value.error_code == "INVALID_REQUEST"
 
 

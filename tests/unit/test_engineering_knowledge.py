@@ -31,12 +31,20 @@ def test_manufacturing_profiles_match_exact_schema() -> None:
     assert {
         size
         for entry in entries
-        for size in ("M2", "M3", "M4", "M5", "M6")
+        for size in ("M2", "M3", "M4", "M5", "M6", "M8", "M10")
         if size in entry["title"]
-    } == {"M2", "M3", "M4", "M5", "M6"}
-    assert {"SendCutSend", "JLCPCB"}.issubset(
-        {entry["vendor_or_printer"] for entry in entries}
-    )
+    } == {"M2", "M3", "M4", "M5", "M6", "M8", "M10"}
+    vendors = {entry["vendor_or_printer"] for entry in entries}
+    assert {
+        "SendCutSend",
+        "Xometry Europe",
+        "Laserhub EU",
+        "UA Workshop (DSTU/ISO)",
+        "Prusa Research (EU)",
+    }.issubset(vendors)
+    raw_text = MANUFACTURING_PROFILES_PATH.read_text(encoding="utf-8").casefold()
+    assert "jlcpcb" not in raw_text
+    assert "pcbway" not in raw_text
 
     for entry in entries:
         assert "values" in entry and entry["values"]
@@ -510,3 +518,92 @@ def test_skills_reference_golden_recipes_without_duplicating_tables() -> None:
             "turn_gap_mm",
         ):
             assert forbidden_table_value not in text.casefold()
+
+
+def test_expanded_processes_categories_and_markdown_fts5(tmp_path: Path) -> None:
+    expected_processes = {
+        "fdm",
+        "cnc",
+        "sheetmetal",
+        "sla",
+        "mjf",
+        "injection_molding",
+        "finishing",
+        "general",
+    }
+    expected_categories = {
+        "clearance",
+        "fasteners",
+        "wall_thickness",
+        "bend_rules",
+        "surface",
+        "materials",
+        "tolerances_fits",
+        "overhangs_bridging",
+        "draft_molding",
+        "coating_finishing",
+    }
+    assert expected_processes == PROCESSES
+    assert expected_categories == CATEGORIES
+
+    with EngineeringKnowledgeIndex(
+        lessons_path=tmp_path / "walter-cad" / "lessons_learned.json"
+    ) as index:
+        sla_results = index.search("drain vent hole resin", process="sla", limit=5)
+        mjf_results = index.search("PA12 escape hole powder", process="mjf", limit=5)
+        molding_results = index.search(
+            "draft angle sink mark rib", process="injection_molding", limit=5
+        )
+        finishing_results = index.search(
+            "anodizing powder coat buildup", process="finishing", limit=5
+        )
+        material_results = index.search(
+            "6061-T6 youngs modulus yield",
+            process="general",
+            category="materials",
+            limit=5,
+        )
+        fit_results = index.search(
+            "ISO 286 H7 k6 bearing",
+            process="cnc",
+            category="tolerances_fits",
+            limit=5,
+        )
+        md_domain = index.search("poka-yoke mistake-proofing", limit=5)
+        md_ref = index.search("FreeCAD TNP-Safe Anchor Strategy", limit=5)
+        mixed_priority = index.search("anodize powder coat", process="finishing", limit=10)
+
+    assert sla_results and sla_results[0]["kind"] in {"manufacturing_profile", "anti_pattern"}
+    assert mjf_results and mjf_results[0]["kind"] in {"manufacturing_profile", "anti_pattern"}
+    assert molding_results and molding_results[0]["kind"] in {
+        "manufacturing_profile",
+        "anti_pattern",
+    }
+    assert finishing_results and finishing_results[0]["kind"] in {
+        "manufacturing_profile",
+        "anti_pattern",
+    }
+    assert material_results[0]["entry_id"] == "material-al-6061-t6-fem"
+    assert fit_results[0]["entry_id"] == "cnc-iso286-bearing-and-dowel-fits"
+
+    assert any(
+        item["kind"] == "domain_profile" and item["entry_id"] == "domains/tooling_jigs"
+        for item in md_domain
+    )
+    assert any(
+        item["kind"] == "reference_doc"
+        and item["entry_id"] == "freecad_tnp_modeling_patterns"
+        for item in md_ref
+    )
+    structured_indices = [
+        idx
+        for idx, item in enumerate(mixed_priority)
+        if item["kind"] in {"manufacturing_profile", "anti_pattern", "lesson"}
+    ]
+    markdown_indices = [
+        idx
+        for idx, item in enumerate(mixed_priority)
+        if item["kind"] in {"reference_doc", "domain_profile"}
+    ]
+    assert structured_indices and markdown_indices
+    assert max(structured_indices) < min(markdown_indices)

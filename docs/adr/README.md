@@ -92,6 +92,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0086](0086-opt-in-verified-trajectory-logging.md) | Opt-In Verified Trajectory JSONL Logging and Privacy Scrubbing | Accepted | 2027-01-02 | `walter_mcp`, `tests`, `docs` |
 | [ADR-0087](0087-brep-local-clearance-and-visual-triggers-math.md) | Local B-Rep Clearance Verification and Visual-Triggers-Math QA Contract | Accepted | 2027-01-02 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
 | [ADR-0088](0088-subagent-role-visibility.md) | End-to-End Subagent and Role Visibility | Accepted | 2027-01-01 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
+| [ADR-0089](0089-ua-eu-engineering-knowledge-and-markdown-fts5.md) | UA/EU Engineering Knowledge Expansion and Markdown FTS5 Indexing | Accepted | 2026-12-31 | `knowledge`, `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
 
 ## Quick Rules
 

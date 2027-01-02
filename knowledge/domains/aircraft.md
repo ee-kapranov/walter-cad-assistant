@@ -24,3 +24,13 @@ On-demand engineering checklist for `walter` and delegated subagents. Do not pre
   - aeroelasticity / flutter / divergence coupling,
   - nonlinear post-buckling, composite progressive failure, or certified fatigue-life prediction.
 - External aerodynamic loads (V-n diagram envelopes, gust factors, hinge moments) must be supplied explicitly by the engineer before running static FEM. Always state this boundary in reports.
+
+## Quick Metric Reference (Primary Airframe)
+| Rule / Interface | Minimum | Preferred | Notes |
+|---|---|---|---|
+| Edge distance (`e/D`) | `2.0D` | `2.5D` | Metals & bearing-critical joints |
+| Fastener pitch (`p/D`) | `3.0D` | `4.0D` | Countersunk / fatigue / composite rows |
+| Re-entrant corner fillet | `R ≥ 2×t` | `R ≥ 3×t` | Spar cutouts, root brackets, windows |
+| Lightening hole ligament | `≥ 1.0×R` | `≥ 1.5×R` | Flange edges to restore shear stability |
+| Aluminum primary alloy | `EN AW-6061-T6` | `EN AW-7075-T6` | Protect 7075 against corrosion |
+| Bent sheet aluminum | `EN AW-5052-H32` | `EN AW-5754` | Avoid tight cold bends in 6061-T6 |

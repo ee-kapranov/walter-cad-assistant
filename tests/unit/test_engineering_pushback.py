@@ -363,3 +363,82 @@ def test_invalid_catalog_rejects_unknown_fields(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="unexpected"):
         load_antipattern_catalog(invalid_path)
+
+
+@pytest.mark.parametrize(
+    ("request_text", "process", "expected_id"),
+    [
+        (
+            "Add a fillet on the bottom edge touching the build plate.",
+            "fdm",
+            "fdm-bottom-edge-fillet-overhang",
+        ),
+        (
+            "Зроби скруглення на нижній грані на столі для FDM.",
+            "fdm",
+            "fdm-bottom-edge-fillet-overhang",
+        ),
+        (
+            "Design a blind heat-set insert hole with exact length so it traps plastic.",
+            "fdm",
+            "fdm-heatset-shallow-blind-hole",
+        ),
+        (
+            "Cut an internal undercut pocket on a standard 3-axis CNC setup.",
+            "cnc",
+            "cnc-three-axis-inaccessible-undercut",
+        ),
+        (
+            "Зроби глухий отвір з різьбою до дна без вибігу мітчика.",
+            "cnc",
+            "cnc-blind-hole-full-depth-thread",
+        ),
+        (
+            "Bend a 6061-T6 aluminum sheet-metal flange with a tight radius.",
+            "sheetmetal",
+            "sheetmetal-al6061-tight-bend-crack",
+        ),
+        (
+            "Зігни фланець без кутового розвантаження на стику згинів.",
+            "sheetmetal",
+            "sheetmetal-missing-corner-relief",
+        ),
+        (
+            "Hollow SLA resin enclosure with no drain hole creates suction cup.",
+            "sla",
+            "sla-hollow-part-missing-drain-vent",
+        ),
+        (
+            "Closed hollow MJF PA12 cavity with no escape hole traps powder.",
+            "mjf",
+            "mjf-enclosed-cavity-no-escape-hole",
+        ),
+        (
+            "Injection molded vertical wall with zero draft angle.",
+            "injection_molding",
+            "injection-molding-zero-draft-wall",
+        ),
+        (
+            "Порошкове фарбування на отвір підшипника без маскування посадки.",
+            "finishing",
+            "finishing-coating-thickness-fit-interference",
+        ),
+        (
+            "Two round dowel pins in press fit holes over-constrain the plate.",
+            "general",
+            "general-overconstrained-dual-dowel-assembly",
+        ),
+        (
+            "Read peak Von Mises stress at a sharp corner singularity with a point load.",
+            "general",
+            "general-fem-point-load-corner-singularity",
+        ),
+    ],
+)
+def test_expanded_bilingual_antipattern_triggers(
+    request_text: str,
+    process: str,
+    expected_id: str,
+) -> None:
+    warnings = match_design_antipatterns(request_text, process=process)
+    assert expected_id in {warning["id"] for warning in warnings}
