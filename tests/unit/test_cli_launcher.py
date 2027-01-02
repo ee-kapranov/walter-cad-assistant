@@ -32,6 +32,7 @@ def test_unified_walter_help_is_available(
         ("mcp", "Start the W.A.L.T.E.R. MCP server"),
         ("msp", "Start the W.A.L.T.E.R. MCP server"),
         ("update", "Refresh the local W.A.L.T.E.R."),
+        ("trajectory", "Opt-in export of privacy-scrubbed"),
     ],
 )
 def test_unified_walter_subcommand_help_is_forwarded(

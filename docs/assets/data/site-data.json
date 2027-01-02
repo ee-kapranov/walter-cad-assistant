@@ -10,8 +10,8 @@
   "counts": {
     "mcp_tools": 76,
     "reusable_tools": 15,
-    "adrs": 85,
-    "unit_tests": 632,
+    "adrs": 86,
+    "unit_tests": 644,
     "headless_tests": 98,
     "gui_scripts": 13,
     "e2e_scripts": 4
@@ -2704,14 +2704,26 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0086",
+      "href": "adr/0086-opt-in-verified-trajectory-logging.md",
+      "title": "Opt-In Verified Trajectory JSONL Logging and Privacy Scrubbing",
+      "status": "Accepted",
+      "date": "2027-01-02",
+      "affected_modules": [
+        "walter_mcp",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 632,
-    "unit_test_functions": 468,
-    "unit_test_files": 44,
+    "unit_tests": 644,
+    "unit_test_functions": 474,
+    "unit_test_files": 45,
     "headless_tests": 98,
     "headless_test_files": 20,
     "gui_scripts": [
