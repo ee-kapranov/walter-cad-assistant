@@ -403,6 +403,24 @@ class McpAuditLog:
             )}
         return {"found": True, "record": matches[-1]}
 
+    def read_all_records(self, *, include_rotated: bool = True) -> tuple[list[dict[str, Any]], int]:
+        """Read audit JSONL records, optionally including the rotated ``.1`` file."""
+        paths = (
+            [self.path.with_name(f"{self.path.name}.1"), self.path]
+            if include_rotated
+            else [self.path]
+        )
+        return self._read_records_from_paths(paths)
+
+    def read_all_results(self, *, include_rotated: bool = True) -> tuple[list[dict[str, Any]], int]:
+        """Read stored result JSONL records, optionally including the rotated ``.1`` file."""
+        paths = (
+            [self.result_path.with_name(f"{self.result_path.name}.1"), self.result_path]
+            if include_rotated
+            else [self.result_path]
+        )
+        return self._read_records_from_paths(paths)
+
     @staticmethod
     def _result_selectors(
         result_id: str | None,

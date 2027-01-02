@@ -89,6 +89,7 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0083](0083-spatial-coordinate-frames-and-distance-queries.md) | Spatial Coordinate Frames, Trimmed Normals, and Distance Queries | Accepted | 2026-12-31 | `walter_bridge`, `walter_mcp`, `tests`, `docs` |
 | [ADR-0084](0084-safe-assembly-component-replacement.md) | Safe Assembly Component Replacement with Joint Validation and Rollback | Accepted | 2027-01-01 | `walter_bridge`, `walter_mcp`, `tests`, `docs` |
 | [ADR-0085](0085-streamlined-decision-log-recording.md) | Streamlined Decision Log Recording and Role Toolset Exposure | Accepted | 2027-01-02 | `walter_mcp`, `skills`, `tests`, `docs` |
+| [ADR-0086](0086-opt-in-verified-trajectory-logging.md) | Opt-In Verified Trajectory JSONL Logging and Privacy Scrubbing | Accepted | 2027-01-02 | `walter_mcp`, `tests`, `docs` |
 
 ## Quick Rules
 

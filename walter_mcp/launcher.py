@@ -38,6 +38,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Refresh the local W.A.L.T.E.R. installation",
     )
     update.add_argument("arguments", nargs=argparse.REMAINDER)
+
+    trajectory = commands.add_parser(
+        "trajectory",
+        add_help=False,
+        help="Export opt-in verified MCP trajectories",
+    )
+    trajectory.add_argument("arguments", nargs=argparse.REMAINDER)
     return parser
 
 
@@ -57,7 +64,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         except PackageNotFoundError:
             print("unknown")
         return 0
-    if first not in {"mcp", "msp", "update"}:
+    if first not in {"mcp", "msp", "update", "trajectory"}:
         build_parser().parse_args(raw_arguments)
         return 2
 
@@ -66,6 +73,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from walter_mcp.cli import main as mcp_main
 
         return mcp_main(forwarded)
+    if first == "trajectory":
+        from walter_mcp.trajectory import main as trajectory_main
+
+        return trajectory_main(forwarded)
 
     from walter_mcp.update import main as update_main
 

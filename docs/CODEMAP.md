@@ -167,11 +167,11 @@ _no public symbols_
 ### walter_mcp/__main__.py (0.1 KB, 3 lines)
 _no public symbols_
 
-### walter_mcp/audit.py (33.4 KB, 941 lines)
-get_last_result_id:32, set_last_result_id:37, reset_last_result_id:42, default_audit_path:56, result_summary:151, McpAuditLog:184(from_environment:219, record:238, summary:268, store_result:305, get_result:360, query:418, query_result:633), AuditMiddleware:884
+### walter_mcp/audit.py (34.2 KB, 959 lines)
+get_last_result_id:32, set_last_result_id:37, reset_last_result_id:42, default_audit_path:56, result_summary:151, McpAuditLog:184(from_environment:219, record:238, summary:268, store_result:305, get_result:360, read_all_records:406, read_all_results:415, query:436, query_result:651), AuditMiddleware:902
 
-### walter_mcp/cli.py (16.1 KB, 516 lines)
-antigravity_agents_dir:64, packaged_agent_files:69, configure_antigravity:107, configure_client:142, resolve_walter_mcp_command:166, build_lmstudio_deeplink:181, lmstudio_server_config:194, configure_lmstudio:215, parse_args:280, main:410
+### walter_mcp/cli.py (16.5 KB, 528 lines)
+antigravity_agents_dir:64, packaged_agent_files:69, configure_antigravity:107, configure_client:142, resolve_walter_mcp_command:166, build_lmstudio_deeplink:181, lmstudio_server_config:194, configure_lmstudio:215, parse_args:280, main:418
 
 ### walter_mcp/client.py (15.6 KB, 423 lines)
 WalterClientError:94, WalterClient:109(close:142, call:208)
@@ -182,8 +182,8 @@ find_freecad:28, check_freecad:51, check_addon_install:90, check_bridge:111, che
 ### walter_mcp/help.py (0.2 KB, 9 lines)
 WalterHelpFormatter:8
 
-### walter_mcp/launcher.py (2.0 KB, 76 lines)
-build_parser:13, main:44
+### walter_mcp/launcher.py (2.4 KB, 87 lines)
+build_parser:13, main:51
 
 ### walter_mcp/project_handoff.py (20.1 KB, 563 lines)
 ProjectHandoffError:59, render_project_handoff:192, ProjectHandoffStore:276(for_document:313, docs_dir:327, path:331, markdown_path:335, ensure_scaffold:448, read:470, save:487)
@@ -229,6 +229,9 @@ inspect_document:21, query_document:52, query_sub_elements:186
 
 ### walter_mcp/toolsets.py (8.3 KB, 330 lines)
 RoleProfile:243, get_role_profile:271, parse_toolsets:298, resolve_toolsets:318, toolset_membership:329
+
+### walter_mcp/trajectory.py (29.7 KB, 793 lines)
+is_trajectory_export_enabled:46, default_trajectory_path:55, export_verified_trajectories:553, export_if_enabled:654, build_parser:661, main:747
 
 ### walter_mcp/update.py (6.4 KB, 200 lines)
 sync_skills:60, refresh_mcp_tool:84, refresh_addon:95, refresh_mcp_registrations:102, refresh_lmstudio_registration:110, check_installation:121, update_installed:131, main:164
