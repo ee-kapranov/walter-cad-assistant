@@ -799,6 +799,12 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "type": "array",
     }
     clip_schema = tools["capture_viewport"].input_schema
+    assert clip_schema["properties"]["preset"]["enum"] == [
+        "custom",
+        "qa_ortho",
+        "qa_assembly_section",
+    ]
+    assert clip_schema["properties"]["section_axis"]["anyOf"][0]["enum"] == ["x", "y", "z"]
     clip_plane = clip_schema["$defs"]["ClipPlaneInput"]
     assert clip_plane["additionalProperties"] is False
     assert clip_plane["required"] == ["point", "normal"]
@@ -1706,6 +1712,81 @@ def test_mcp_viewport_stages_for_oscar_without_inline_images(
     staged_path = Path(content[0]["images"][0]["output_path"])
     assert staged_path.is_file()
     assert staged_path.read_bytes() == b"pngbytes"
+
+
+@pytest.mark.parametrize("preset", ["qa_ortho", "qa_assembly_section"])
+def test_mcp_viewport_qa_presets_default_to_staged_no_inline_images(
+    preset: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("WALTER_OSCAR_HANDOFF_DIR", str(tmp_path / "handoff"))
+    calls: list[tuple[str, dict[str, Any]]] = []
+    response = {
+        "doc_name": "Document",
+        "display_mode": "rendered",
+        "preset": preset,
+        "images": [
+            {
+                "view": "iso",
+                "mime_type": "image/png",
+                "width": 100,
+                "height": 100,
+                "data_base64": base64.b64encode(b"pngbytes").decode("ascii"),
+                "sha256": "digest",
+            }
+        ],
+    }
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda method, params: calls.append((method, params)) or response,
+    )
+
+    content = capture_viewport_tool(preset=preset)  # type: ignore[arg-type]
+
+    assert calls[0][0] == "capture_viewport"
+    assert calls[0][1]["preset"] == preset
+    assert "views" not in calls[0][1]
+    assert len(content) == 1
+    assert "data_base64" not in content[0]["images"][0]
+    staged_path = Path(content[0]["images"][0]["output_path"])
+    assert staged_path.is_file()
+    assert staged_path.read_bytes() == b"pngbytes"
+
+
+def test_mcp_viewport_qa_preset_return_images_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("WALTER_OSCAR_HANDOFF_DIR", str(tmp_path / "handoff"))
+    response = {
+        "doc_name": "Document",
+        "display_mode": "rendered",
+        "preset": "qa_assembly_section",
+        "images": [
+            {
+                "view": "iso",
+                "mime_type": "image/png",
+                "width": 100,
+                "height": 100,
+                "data_base64": base64.b64encode(b"pngbytes").decode("ascii"),
+                "sha256": "digest",
+            }
+        ],
+    }
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda _method, _params: response,
+    )
+
+    content = capture_viewport_tool(
+        preset="qa_assembly_section",
+        section_axis="z",
+        return_images=True,
+    )
+
+    assert len(content) == 2
+    assert getattr(content[1], "data", None) == b"pngbytes"
 
 
 def test_mcp_export_forwards_strict_options(monkeypatch: pytest.MonkeyPatch) -> None:

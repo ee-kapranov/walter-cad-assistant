@@ -400,6 +400,43 @@ def run_smoke() -> None:
             "clip_plane": sectioned["clip_plane"],
             "active_plane_preserved": True,
         }
+
+        qa_section, qa_section_elapsed = rpc(
+            client,
+            "capture_viewport",
+            {
+                "doc_name": document.Name,
+                "preset": "qa_assembly_section",
+                "display_mode": "rendered",
+                "resolution": [320, 240],
+            },
+        )
+        if view.hasClippingPlane():
+            raise AssertionError(
+                "qa_assembly_section left a temporary clipping plane active"
+            )
+        if view.getCamera() != camera_before:
+            raise AssertionError(
+                "qa_assembly_section did not restore the exact camera"
+            )
+        qa_labels = [img["view"] for img in qa_section["images"]]
+        if qa_labels != ["iso", "section_x", "section_y"]:
+            raise AssertionError(
+                f"Expected qa_assembly_section views [iso, section_x, section_y], got {qa_labels}"
+            )
+        if qa_section["images"][0]["sha256"] == qa_section["images"][1]["sha256"]:
+            raise AssertionError(
+                "qa_assembly_section section_x did not differ from iso image"
+            )
+        if current_revision(client, document.Name) != revision_before_capture:
+            raise AssertionError("qa_assembly_section changed state_revision")
+        if sorted(obj.Name for obj in document.Objects) != object_names_before_capture:
+            raise AssertionError("qa_assembly_section changed the document DAG")
+        report["checks"]["qa_assembly_section_restore"] = {
+            "capture_ms": round(qa_section_elapsed * 1000, 2),
+            "section_center": qa_section.get("section_center"),
+            "views": qa_labels,
+        }
         report["state_revision"] = current_revision(client, document.Name)
     except BaseException as exc:
         exit_code = 1

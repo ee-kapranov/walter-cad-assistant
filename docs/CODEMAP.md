@@ -83,7 +83,7 @@ is_fem_artifact_object:33, get_fem_capabilities:56, run_fem_analysis:1047, child
 ### walter_bridge/handlers/__init__.py (4.7 KB, 141 lines)
 is_mutating_method:120, enforce_session_mode:125
 
-### walter_bridge/handlers/external.py (2.5 KB, 77 lines)
+### walter_bridge/handlers/external.py (2.6 KB, 79 lines)
 execute_external:21
 
 ### walter_bridge/handlers/fem_jobs.py (13.8 KB, 396 lines)
@@ -92,7 +92,7 @@ start_background_fem:30, poll_background_calls:80, complete_background_fem:157, 
 ### walter_bridge/handlers/lifecycle.py (7.0 KB, 211 lines)
 execute_lifecycle:24, begin_create_document_dialog:78, complete_create_document_dialog:112, cancel_create_document_dialog:141, poll_create_document_dialogs:162, finish_create_dialog:188, gui_document:198
 
-### walter_bridge/handlers/read.py (8.0 KB, 197 lines)
+### walter_bridge/handlers/read.py (8.2 KB, 201 lines)
 execute_read:25
 
 ### walter_bridge/handlers/write.py (11.1 KB, 292 lines)
@@ -152,8 +152,8 @@ start_bridge_from_ui:8, auto_start_bridge:34
 ### walter_bridge/status.py (3.2 KB, 103 lines)
 AgentStatus:38(set:50, idle:82, snapshot:85)
 
-### walter_bridge/viewport.py (27.0 KB, 753 lines)
-capture_viewport:461
+### walter_bridge/viewport.py (34.5 KB, 967 lines)
+capture_viewport:568
 
 ### walter_bridge/workbenches.py (58.5 KB, 1552 lines)
 get_workbench_capabilities:203, create_assembly:353, add_assembly_component:916, add_assembly_joint:1012, add_sheetmetal_base_wall:1240, add_sheetmetal_bend:1298, unfold_sheetmetal:1347, add_fastener:1434, add_fastener_to_holes:1458, execute_workbench:1539
@@ -212,7 +212,7 @@ get_fem_capabilities:21, get_cam_capabilities:28, create_cam_job:35, add_cam_too
 ### walter_mcp/tools/core.py (7.4 KB, 265 lines)
 bridge_hello:25, create_document:32, save_document_as:50, open_document:70, activate_document:79, get_request_status:92, set_agent_status:101, get_agent_status:129, get_background_job_status:136, cancel_background_job:152, list_toolsets:161, get_workbench_capabilities:170, get_selection:177, search_reusable_tools:195, run_reusable_tool:211, execute_freecad_python:249
 
-### walter_mcp/tools/export.py (11.6 KB, 326 lines)
+### walter_mcp/tools/export.py (12.0 KB, 332 lines)
 export_robotics_model:27, export_manufacturing:55, export_semantic_snapshot:124, create_techdraw_page:142, export_techdraw_pdf:178, slice_for_3d_printing:203, capture_viewport:280
 
 ### walter_mcp/tools/memory_audit.py (16.9 KB, 522 lines)

@@ -175,6 +175,8 @@ def execute_read(dispatcher: Any, method: str, params: dict[str, Any]) -> dict[s
             clip_plane=params.get("clip_plane"),
             resolution=params.get("resolution"),
             frame_object_name=params.get("frame_object_name"),
+            preset=params.get("preset", "custom"),
+            section_axis=params.get("section_axis"),
         )
     if method == "capture_viewport_asset":
         dispatcher._require_gui()
@@ -188,6 +190,8 @@ def execute_read(dispatcher: Any, method: str, params: dict[str, Any]) -> dict[s
             output_dir=params.get("output_dir"),
             overwrite=params.get("overwrite", False),
             frame_object_name=params.get("frame_object_name"),
+            preset=params.get("preset", "custom"),
+            section_axis=params.get("section_axis"),
         )
     raise WalterRpcError(
         "INVALID_REQUEST",
