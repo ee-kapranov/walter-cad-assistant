@@ -9,10 +9,10 @@
   },
   "counts": {
     "mcp_tools": 76,
-    "reusable_tools": 14,
+    "reusable_tools": 15,
     "adrs": 85,
-    "unit_tests": 605,
-    "headless_tests": 95,
+    "unit_tests": 620,
+    "headless_tests": 98,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
@@ -1303,12 +1303,12 @@
     {
       "id": "assembly_clearance_matrix",
       "category": "analysis",
-      "description": "Report pairwise world-space clearances and interference volumes.",
+      "description": "Report pairwise clearances, fit bands, and interference volumes.",
       "tags": [
         "assembly",
         "clearance",
+        "fit",
         "interference",
-        "collision",
         "analysis"
       ],
       "test_status": "passing",
@@ -1551,6 +1551,22 @@
         "thread_type",
         "length_mm"
       ]
+    },
+    {
+      "id": "assembly_skeleton_audit",
+      "category": "analysis",
+      "description": "Audit assembly skeleton docs, links, binders, expressions, joints, and fit clearances.",
+      "tags": [
+        "assembly",
+        "skeleton",
+        "partialdoc",
+        "clearance",
+        "analysis"
+      ],
+      "test_status": "passing",
+      "verified_freecad_version": "1.1.1",
+      "native_objects_created": [],
+      "required_params": []
     }
   ],
   "adrs": [
@@ -2691,11 +2707,11 @@
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 605,
-    "unit_test_functions": 454,
-    "unit_test_files": 43,
-    "headless_tests": 95,
-    "headless_test_files": 19,
+    "unit_tests": 620,
+    "unit_test_functions": 460,
+    "unit_test_files": 44,
+    "headless_tests": 98,
+    "headless_test_files": 20,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",
       "tests/gui/run_phase5_launch_smoke.py",

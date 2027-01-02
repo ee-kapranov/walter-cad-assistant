@@ -228,6 +228,35 @@ def _auto_record_stl_slice_verification(
     )
 
 
+def _auto_record_assembly_skeleton_verification(
+    result: dict[str, Any],
+    *,
+    tool_params: dict[str, Any],
+) -> None:
+    file_path = result.get("file_path")
+    if not isinstance(file_path, str) or not file_path.strip():
+        result["verification_log_warning"] = (
+            "A saved active FCStd document is required to record verification results"
+        )
+        return
+    from walter_bridge.assembly_audit import build_assembly_skeleton_verification_payload
+
+    payload = build_assembly_skeleton_verification_payload(
+        result,
+        part_ref=tool_params.get("assembly_name"),
+    )
+    _auto_record_verification(
+        result,
+        check_type=payload["check_type"],
+        status=payload["status"],
+        summary=payload["summary"],
+        part_ref=payload["part_ref"],
+        source="auto:assembly_skeleton_audit",
+        metrics=payload["metrics"],
+        defects=payload["defects"],
+    )
+
+
 
 def _active_project_memory_target() -> tuple[ProjectMemoryStore, str, str]:
     document_path = _active_project_document_path()
