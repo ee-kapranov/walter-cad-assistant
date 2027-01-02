@@ -10,7 +10,7 @@
 
 [![Made in Ukraine](https://img.shields.io/badge/Зроблено%20в-Україні-0057b7)](#12-license-і-обмеження)
 [![FreeCAD](https://img.shields.io/badge/FreeCAD-1.1%2B-5c9dbe)](#7-поточні-межі-і-перевірена-база)
-[![Version](https://img.shields.io/badge/Release-v0.6.0-blue)](#7-поточні-межі-і-перевірена-база)
+[![Version](https://img.shields.io/badge/Release-v1.0.0-blue)](#7-поточні-межі-і-перевірена-база)
 [![Local](https://img.shields.io/badge/100%25-Local-2f7d32)](#8-модель-безпеки)
 [![Source-Available](https://img.shields.io/badge/Source--Available-License-795548)](#12-license-і-обмеження)
 
@@ -251,7 +251,7 @@ search_reusable_tools, run_reusable_tool
 
 </details>
 
-W.A.L.T.E.R. **v0.6.0** експонує **76 MCP tools** (**16 інструментів** у
+W.A.L.T.E.R. **v1.0.0** експонує **77 MCP tools** (**16 інструментів** у
 компактному профілі `--toolsets local` для LM Studio 0.4+), а поточний registry
 містить **15 passing reusable `walter_tools/`** для modeling, analysis і export.
 Перед одноразовим `execute_freecad_python` спочатку шукайте reusable tools.
@@ -267,7 +267,7 @@ Schema, AST-перевірки та passing native `freecadcmd` або Flatpak F
 
 ## 7. Поточні межі і перевірена база
 
-W.A.L.T.E.R. **v0.6.0** локально перевірено на FreeCAD 26.3.0 (revision 49480)
+W.A.L.T.E.R. **v1.0.0** локально перевірено на FreeCAD 26.3.0 (revision 49480)
 через `./scripts/verify_local.sh --summary` та локальний CAD-бенчмарк
 (`scripts/run_cad_evals.py`, `BM-01`..`BM-08` 8/8 PASS). Перевірена база
 включає:

@@ -10,7 +10,7 @@
 
 [![Made in Ukraine](https://img.shields.io/badge/Made%20in-Ukraine-0057b7)](#license-and-restrictions)
 [![FreeCAD](https://img.shields.io/badge/FreeCAD-1.1%2B-5c9dbe)](#7-current-scope-and-tested-baseline)
-[![Version](https://img.shields.io/badge/Release-v0.6.0-blue)](#7-current-scope-and-tested-baseline)
+[![Version](https://img.shields.io/badge/Release-v1.0.0-blue)](#7-current-scope-and-tested-baseline)
 [![Local](https://img.shields.io/badge/100%25-Local-2f7d32)](#8-security-model)
 [![Source-Available](https://img.shields.io/badge/Source--Available-License-795548)](#license-and-restrictions)
 
@@ -247,7 +247,7 @@ search_reusable_tools, run_reusable_tool
 
 </details>
 
-W.A.L.T.E.R. **v0.6.0** exposes **76 MCP tools** (**16 tools** in the compact
+W.A.L.T.E.R. **v1.0.0** exposes **77 MCP tools** (**16 tools** in the compact
 `--toolsets local` profile for LM Studio 0.4+) and the current registry contains
 **15 passing reusable `walter_tools/`** across modeling, analysis and export.
 Search reusable tools before adding one-off `execute_freecad_python` code. Hot
@@ -263,7 +263,7 @@ FreeCAD test bound to the source hash.
 
 ## 7. Current Scope and Tested Baseline
 
-W.A.L.T.E.R. **v0.6.0** is verified locally against FreeCAD 26.3.0 (revision
+W.A.L.T.E.R. **v1.0.0** is verified locally against FreeCAD 26.3.0 (revision
 49480) via `./scripts/verify_local.sh --summary` and the local CAD benchmark
 harness (`scripts/run_cad_evals.py`, `BM-01`..`BM-08` 8/8 PASS). The verified
 baseline includes:
