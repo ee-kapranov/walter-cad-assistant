@@ -286,32 +286,38 @@ def capture_viewport(
     output_dir: str | None = None,
     overwrite: bool = False,
     frame_object_name: Annotated[str | None, Field(min_length=1)] = None,
-    stage_for_oscar: bool = False,
+    preset: Literal["custom", "qa_ortho", "qa_assembly_section"] = "custom",
+    section_axis: Literal["x", "y", "z"] | None = None,
+    stage_for_oscar: bool | None = None,
     return_images: bool | None = None,
 ) -> list[Any]:
-    """Capture native FreeCAD views, optionally staging PNGs for O.S.C.A.R. without images."""
+    """Capture native FreeCAD views, optionally using QA presets or staging PNGs for O.S.C.A.R."""
     method = "capture_viewport_asset" if output_dir is not None else "capture_viewport"
+    effective_stage_for_oscar = (preset != "custom") if stage_for_oscar is None else stage_for_oscar
+    effective_views = views if views is not None else (["iso"] if preset == "custom" else None)
     result = _srv.client.call(
         method,
         _params(
             doc_name=doc_name,
-            views=views if views is not None else ["iso"],
+            views=effective_views,
             display_mode=display_mode,
             clip_plane=clip_plane,
             resolution=resolution if resolution is not None else [1024, 768],
             output_dir=output_dir,
             overwrite=overwrite if output_dir is not None else None,
             frame_object_name=frame_object_name,
+            preset=preset,
+            section_axis=section_axis,
         ),
     )
     images = result.pop("images")
-    if stage_for_oscar and output_dir is None:
+    if effective_stage_for_oscar and output_dir is None:
         _stage_viewport_images_for_oscar(images)
     result["images"] = [
         {key: value for key, value in image.items() if key != "data_base64"} for image in images
     ]
     include_images = (
-        (not stage_for_oscar and output_dir is None)
+        (not effective_stage_for_oscar and output_dir is None)
         if return_images is None
         else return_images
     )

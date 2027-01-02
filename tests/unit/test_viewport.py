@@ -372,3 +372,169 @@ def test_capture_viewport_restores_camera_after_display_restore_failure(
 
     assert restored == [{"camera": "original"}]
     assert view.animation_enabled is False
+
+
+def test_capture_viewport_preset_qa_ortho(monkeypatch: pytest.MonkeyPatch) -> None:
+    restored = _mock_camera(monkeypatch)
+    view = _View()
+    gui = _Gui(view)
+
+    result = capture_viewport(gui, preset="qa_ortho", resolution=[8, 6])
+
+    assert result["preset"] == "qa_ortho"
+    assert [img["view"] for img in result["images"]] == ["iso", "front", "top", "right"]
+    assert view.clip_calls == []
+    assert restored == [{"camera": "original"}]
+
+
+def test_capture_viewport_preset_qa_assembly_section_computes_com_and_restores(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    restored = _mock_camera(monkeypatch)
+    enabled_planes: list[dict[str, list[float]]] = []
+    view = _View()
+    gui = _Gui(view)
+
+    def fake_enable(active_view: Any, clip: dict[str, list[float]]) -> None:
+        enabled_planes.append(clip)
+        active_view.clip_calls.append(1)
+        active_view.active_clip = True
+
+    monkeypatch.setattr("walter_bridge.viewport._enable_clip_plane", fake_enable)
+
+    def _solid_obj(
+        type_id: str,
+        volume: float,
+        com: tuple[float, float, float],
+        visible: bool = True,
+    ) -> Any:
+        vo = _ViewObject()
+        vo.Visibility = visible
+        shape = SimpleNamespace(
+            isNull=lambda: False,
+            Volume=volume,
+            CenterOfMass=SimpleNamespace(x=com[0], y=com[1], z=com[2]),
+            BoundBox=None,
+        )
+        return SimpleNamespace(TypeId=type_id, Shape=shape, ViewObject=vo)
+
+    gui.target.Document.Objects = [
+        _solid_obj("PartDesign::Body", 10.0, (10.0, 20.0, 30.0)),
+        _solid_obj("PartDesign::Body", 30.0, (50.0, 60.0, 70.0)),
+        # Ignored: PartDesign child feature and hidden body
+        _solid_obj("PartDesign::Pad", 1000.0, (999.0, 999.0, 999.0)),
+        _solid_obj("PartDesign::Body", 1000.0, (-999.0, -999.0, -999.0), visible=False),
+    ]
+
+    result = capture_viewport(gui, preset="qa_assembly_section", resolution=[8, 6])
+
+    assert result["preset"] == "qa_assembly_section"
+    assert result["section_center"] == [40.0, 50.0, 60.0]
+    assert [img["view"] for img in result["images"]] == ["iso", "section_x", "section_y"]
+    assert enabled_planes == [
+        {"point": [40.0, 50.0, 60.0], "normal": [1.0, 0.0, 0.0]},
+        {"point": [40.0, 50.0, 60.0], "normal": [0.0, 1.0, 0.0]},
+    ]
+    assert view.clip_calls == [1, 0, 1, 0]
+    assert view.active_clip is False
+    assert restored == [{"camera": "original"}]
+
+
+def test_capture_viewport_preset_qa_assembly_section_single_axis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _mock_camera(monkeypatch)
+    enabled_planes: list[dict[str, list[float]]] = []
+    view = _View()
+    gui = _Gui(view)
+
+    def fake_enable(active_view: Any, clip: dict[str, list[float]]) -> None:
+        enabled_planes.append(clip)
+        active_view.clip_calls.append(1)
+        active_view.active_clip = True
+
+    monkeypatch.setattr("walter_bridge.viewport._enable_clip_plane", fake_enable)
+
+    result = capture_viewport(
+        gui,
+        preset="qa_assembly_section",
+        section_axis="z",
+        resolution=[8, 6],
+    )
+
+    assert [img["view"] for img in result["images"]] == ["iso", "section_z"]
+    assert result["section_center"] == [0.0, 0.0, 0.0]
+    assert enabled_planes == [{"point": [0.0, 0.0, 0.0], "normal": [0.0, 0.0, 1.0]}]
+    assert view.clip_calls == [1, 0]
+    assert view.active_clip is False
+
+
+def test_capture_viewport_preset_qa_assembly_section_restores_on_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    restored = _mock_camera(monkeypatch)
+    view = _View()
+    gui = _Gui(view)
+    save_calls = 0
+    original_save = view.saveImage
+
+    def flaky_save(path: str, width: int, height: int, background: str) -> None:
+        nonlocal save_calls
+        save_calls += 1
+        if save_calls == 2:
+            raise RuntimeError("mid-batch failure")
+        original_save(path, width, height, background)
+
+    view.saveImage = flaky_save  # type: ignore[method-assign]
+    monkeypatch.setattr(
+        "walter_bridge.viewport._enable_clip_plane",
+        lambda active_view, _clip: (
+            active_view.clip_calls.append(1),
+            setattr(active_view, "active_clip", True),
+        ),
+    )
+
+    with pytest.raises(WalterRpcError) as exc_info:
+        capture_viewport(gui, preset="qa_assembly_section", resolution=[8, 6])
+
+    assert exc_info.value.error_code == "EXPORT_FAILED"
+    assert view.active_clip is False
+    assert view.clip_calls == [1, 0]
+    assert restored == [{"camera": "original"}]
+
+
+def test_capture_viewport_preset_qa_assembly_section_refuses_active_plane(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _mock_camera(monkeypatch)
+    view = _View()
+    view.active_clip = True
+
+    with pytest.raises(WalterRpcError) as exc_info:
+        capture_viewport(_Gui(view), preset="qa_assembly_section")
+
+    assert exc_info.value.error_code == "INVALID_REQUEST"
+    assert view.active_clip is True
+    assert view.clip_calls == []
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"preset": "bogus"}, "preset must be one of"),
+        ({"preset": "custom", "section_axis": "x"}, "only valid with preset='qa_assembly_section'"),
+        (
+            {"preset": "qa_ortho", "section_axis": "y"},
+            "only valid with preset='qa_assembly_section'",
+        ),
+        ({"preset": "qa_assembly_section", "section_axis": "w"}, "section_axis must be one of"),
+    ],
+)
+def test_capture_viewport_preset_validation_errors(
+    kwargs: dict[str, Any],
+    match: str,
+) -> None:
+    with pytest.raises(WalterRpcError, match=match) as exc_info:
+        capture_viewport(_Gui(_View()), **kwargs)
+
+    assert exc_info.value.error_code == "INVALID_REQUEST"

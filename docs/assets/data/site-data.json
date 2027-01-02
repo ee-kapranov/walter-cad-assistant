@@ -11,7 +11,7 @@
     "mcp_tools": 76,
     "reusable_tools": 15,
     "adrs": 85,
-    "unit_tests": 620,
+    "unit_tests": 632,
     "headless_tests": 98,
     "gui_scripts": 13,
     "e2e_scripts": 4
@@ -473,7 +473,7 @@
     {
       "name": "capture_viewport",
       "category": "Inspection & Lifecycle",
-      "description": "Capture native FreeCAD views, optionally staging PNGs for O.S.C.A.R. without images.",
+      "description": "Capture native FreeCAD views, optionally using QA presets or staging PNGs for O.S.C.A.R.",
       "required_params": [],
       "optional_params": [
         "doc_name",
@@ -484,6 +484,8 @@
         "output_dir",
         "overwrite",
         "frame_object_name",
+        "preset",
+        "section_axis",
         "stage_for_oscar",
         "return_images"
       ]
@@ -2707,8 +2709,8 @@
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 620,
-    "unit_test_functions": 460,
+    "unit_tests": 632,
+    "unit_test_functions": 468,
     "unit_test_files": 44,
     "headless_tests": 98,
     "headless_test_files": 20,

@@ -223,6 +223,13 @@ async def run():
     assert staged is not None
     assert len(staged.content) == 1
 
+    preset_staged = await srv.server.call_tool(
+        "capture_viewport",
+        {"preset": "qa_assembly_section"},
+    )
+    assert preset_staged is not None
+    assert len(preset_staged.content) == 1
+
 asyncio.run(run())
 print("OK")
 """
