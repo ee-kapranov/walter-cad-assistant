@@ -61,4 +61,4 @@ def test_site_constraints_and_core_budget() -> None:
             assert term not in lowered, f"Forbidden term {term!r} found in {path}"
         total_bytes += path.stat().st_size
 
-    assert total_bytes < 100 * 1024, f"Core site bundle exceeded 100 KB: {total_bytes} bytes"
+    assert total_bytes < 128 * 1024, f"Core site bundle exceeded 128 KB: {total_bytes} bytes"

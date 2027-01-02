@@ -1,4 +1,4 @@
-"""Report pairwise native assembly clearances and interferences."""
+"""Report pairwise native assembly clearances, fit bands, and interferences."""
 
 from __future__ import annotations
 
@@ -6,36 +6,13 @@ from typing import Any
 
 
 def run(document: Any, params: dict[str, Any]) -> dict[str, Any]:
-    from walter_bridge.analysis import audit_geometry, world_shape_copy
+    from walter_bridge.analysis import compute_clearance_matrix
 
-    result = audit_geometry(
+    return compute_clearance_matrix(
         document,
-        0,
-        {
-            "object_names": params["object_names"],
-            "interference_threshold": params["interference_threshold"],
-        },
+        params["object_names"],
+        interference_threshold=params["interference_threshold"],
+        contact_max_mm=params.get("contact_max_mm", 0.05),
+        tight_fit_max_mm=params.get("tight_fit_max_mm", 0.20),
+        clearance_fit_max_mm=params.get("clearance_fit_max_mm", 0.50),
     )
-    pairs = []
-    for pair in result["pairs"]:
-        first = document.getObject(pair["first"])
-        second = document.getObject(pair["second"])
-        first_shape = world_shape_copy(first)
-        second_shape = world_shape_copy(second)
-        distance = float(first_shape.distToShape(second_shape)[0])
-        pairs.append(
-            {
-                "first": pair["first"],
-                "second": pair["second"],
-                "clearance": distance,
-                "common_volume": float(pair["common_volume"]),
-                "classification": pair["classification"],
-                "interference": bool(pair["interference"]),
-            }
-        )
-    return {
-        "pairs": pairs,
-        "pair_count": len(pairs),
-        "valid_geometry": bool(result["valid_geometry"]),
-        "interference": bool(result["interference"]),
-    }

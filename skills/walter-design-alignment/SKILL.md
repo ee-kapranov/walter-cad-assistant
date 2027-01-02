@@ -47,25 +47,30 @@ description: Align ambiguous or multi-step FreeCAD work before mutation by groun
    warning; if the engineer explicitly overrides the recommendation, preserve
    the warning in the handoff and proceed with the requested native design.
 3. **Compact plan and sign-off.** Present at most 12 lines naming the Body,
-   `VarSet` intent, ordered feature sequence, and verification check. Stop for
+   `VarSet` intent, ordered feature sequence, and verification check. For edits
+   to an existing model, default to in-place parametric modification (and
+   repairing any downstream issues afterward); propose rolling back or
+   recreating existing features only when it is demonstrably more reasonable
+   than editing in place, and state the reason briefly in the plan. Stop for
    an explicit `Go` before calling any mutating MCP tool.
 4. **Durable decisions and handoff.** After the engineer confirms a
    project-wide decision, preference, or workflow constraint, append it with
    `append_project_memory`; after the engineer explicitly confirms a reusable
    manufacturing result, persist it with `record_engineering_lesson`. For
    multi-part work this includes the selected single-file or hybrid multi-file
-   structure.    Resolve the memory location from the active saved `.FCStd`. Stage the entry
-   with `append_project_memory`, show the exact returned `project_memory_path`,
-   and ask the engineer to confirm that path before submitting the returned
-   `confirmation_token`. Persist agreed Step 2 non-DAG intent in
+   structure.    Resolve the memory location from the active saved `.FCStd`
+   and call `append_project_memory` directly after engineer confirmation
+   (matching `save_project_handoff` and `record_verification_result`). Persist
+   agreed Step 2 non-DAG intent in
    `<project_root>/walter_docs/decisions.json` (rendered to `DECISIONS.md`) with
    `document_ref="*"` for project-wide intent, or use the active POSIX-relative
    `.FCStd` path and optional `part_ref` (plus `supersedes` when replacing a
    prior decision) for file- or part-specific intent. Never
    write project memory for an unsaved document or infer a path from the MCP
    working directory. Never copy transient chat,
-   credentials, live geometry dimensions, feature trees, or sketches into this
-   store. Treat the live FreeCAD DAG as the model's source of truth. After a
+   credentials, or numbered FreeCAD feature-tree object IDs into `content`
+   (put object IDs in `part_ref`). Treat the live FreeCAD DAG as the model's
+   source of truth. After a
    major milestone, multi-image
    `capture_viewport` run, or a goal switch (Modeling, DFM, FEM, or Export),
    suggest `/clear` with a three-line handoff note: `Doc + state_revision`,

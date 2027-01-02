@@ -21,7 +21,7 @@ class _FakeClient:
 
 def test_add_pattern_schema_and_toolset_budget() -> None:
     tools = {tool.name: tool for tool in asyncio.run(srv.server.list_tools())}
-    assert len(tools) == 76
+    assert len(tools) == 77
     assert len(TOOLSETS["local"]) == 16
     assert "add_pattern" not in TOOLSETS["local"]
 

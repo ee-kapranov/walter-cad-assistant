@@ -570,7 +570,7 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert "not observable in the MCP audit log" in mcp_server.instructions
     assert "get_project_memory" in mcp_server.instructions
     assert "append_project_memory" in mcp_server.instructions
-    assert "show the returned active-document project_memory_path" in mcp_server.instructions
+    assert "record it directly with append_project_memory" in mcp_server.instructions
     assert "start the W.A.L.T.E.R. bridge" in mcp_server.instructions
 
     tools = {tool.name: tool for tool in asyncio.run(mcp_server.list_tools())}
@@ -613,6 +613,7 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "slice_for_3d_printing",
         "run_fem_analysis",
         "get_selection",
+        "brep_local_clearance",
         "capture_viewport",
         "create_box",
         "resize_box",
@@ -799,6 +800,12 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "type": "array",
     }
     clip_schema = tools["capture_viewport"].input_schema
+    assert clip_schema["properties"]["preset"]["enum"] == [
+        "custom",
+        "qa_ortho",
+        "qa_assembly_section",
+    ]
+    assert clip_schema["properties"]["section_axis"]["anyOf"][0]["enum"] == ["x", "y", "z"]
     clip_plane = clip_schema["$defs"]["ClipPlaneInput"]
     assert clip_plane["additionalProperties"] is False
     assert clip_plane["required"] == ["point", "normal"]
@@ -850,6 +857,21 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert (
         "source_doc_name"
         not in tools["add_assembly_component"].input_schema["required"]
+    )
+    assert (
+        "replace_link_name" in tools["add_assembly_component"].input_schema["properties"]
+    )
+    assert (
+        "replace_link_name"
+        not in tools["add_assembly_component"].input_schema["required"]
+    )
+    assert tools["add_assembly_component"].input_schema["properties"]["strict_joints"] == {
+        "default": True,
+        "title": "Strict Joints",
+        "type": "boolean",
+    }
+    assert (
+        "strict_joints" not in tools["add_assembly_component"].input_schema["required"]
     )
     countersunk = tools["add_countersunk_hole_pattern"].input_schema
     assert countersunk["properties"]["centers"]["minItems"] == 1
@@ -1064,11 +1086,27 @@ def test_mcp_cross_document_link_tools_forward_source_doc_and_hash_syntax(
         object_name="StopperRightLink",
         doc_name="Assembly_v2",
     ) == {"ok": True}
+    assert add_assembly_component_tool(
+        "PcbStopperV2#Body",
+        12,
+        assembly_name="Assembly",
+        replace_link_name="StopperLink",
+        strict_joints=True,
+        doc_name="Assembly_v2",
+    ) == {"ok": True}
+    assert add_assembly_component_tool(
+        "PcbStopperV3#Body",
+        13,
+        assembly_name="Assembly",
+        replace_link_name="StopperLink",
+        strict_joints=False,
+        doc_name="Assembly_v2",
+    ) == {"ok": True}
     assert set_object_property_tool(
         "StopperLink",
         "LinkedObject",
         "reference",
-        12,
+        14,
         references=[{"object_name": "Body", "source_doc_name": "PcbStopperLeft"}],
         doc_name="Assembly_v2",
     ) == {"ok": True}
@@ -1076,7 +1114,7 @@ def test_mcp_cross_document_link_tools_forward_source_doc_and_hash_syntax(
         "StopperRightLink",
         "LinkedObject",
         "reference",
-        13,
+        15,
         references=[{"object_name": "PcbStopperRight#Body"}],
         doc_name="Assembly_v2",
     ) == {"ok": True}
@@ -1090,6 +1128,7 @@ def test_mcp_cross_document_link_tools_forward_source_doc_and_hash_syntax(
                 "component_name": "Body",
                 "object_name": "StopperLink",
                 "source_doc_name": "PcbStopperLeft",
+                "strict_joints": True,
                 "doc_name": "Assembly_v2",
             },
         ),
@@ -1100,13 +1139,38 @@ def test_mcp_cross_document_link_tools_forward_source_doc_and_hash_syntax(
                 "assembly_name": "Assembly",
                 "component_name": "PcbStopperRight#Body",
                 "object_name": "StopperRightLink",
+                "strict_joints": True,
+                "doc_name": "Assembly_v2",
+            },
+        ),
+        (
+            "add_assembly_component",
+            {
+                "expected_revision": 12,
+                "assembly_name": "Assembly",
+                "component_name": "PcbStopperV2#Body",
+                "object_name": "ComponentLink",
+                "replace_link_name": "StopperLink",
+                "strict_joints": True,
+                "doc_name": "Assembly_v2",
+            },
+        ),
+        (
+            "add_assembly_component",
+            {
+                "expected_revision": 13,
+                "assembly_name": "Assembly",
+                "component_name": "PcbStopperV3#Body",
+                "object_name": "ComponentLink",
+                "replace_link_name": "StopperLink",
+                "strict_joints": False,
                 "doc_name": "Assembly_v2",
             },
         ),
         (
             "set_object_property",
             {
-                "expected_revision": 12,
+                "expected_revision": 14,
                 "object_name": "StopperLink",
                 "property_name": "LinkedObject",
                 "mode": "reference",
@@ -1119,7 +1183,7 @@ def test_mcp_cross_document_link_tools_forward_source_doc_and_hash_syntax(
         (
             "set_object_property",
             {
-                "expected_revision": 13,
+                "expected_revision": 15,
                 "object_name": "StopperRightLink",
                 "property_name": "LinkedObject",
                 "mode": "reference",
@@ -1214,26 +1278,16 @@ def test_project_memory_requires_active_path_confirmation(
         else {},
     )
 
-    staged = append_project_memory_tool(
-        category="decision",
-        content="Use a common manufacturing datum strategy.",
-    )
-
-    assert staged["status"] == "confirmation_required"
-    assert staged["requires_engineer_confirmation"] is True
-    assert staged["active_document_path"] == str(document)
-    assert staged["project_memory_path"] == str(
-        document.parent / "walter_docs" / "decisions.json"
-    )
-    assert not Path(staged["project_memory_path"]).exists()
-
     appended = append_project_memory_tool(
         category="decision",
         content="Use a common manufacturing datum strategy.",
-        confirmation_token=staged["confirmation_token"],
     )
 
     assert appended["status"] == "appended"
+    assert appended["active_document_path"] == str(document)
+    assert appended["project_memory_path"] == str(
+        document.parent / "walter_docs" / "decisions.json"
+    )
     assert appended["document_ref"] == "Bracket.FCStd"
     assert appended["part_ref"] == "*"
     assert Path(appended["path"]).is_file()
@@ -1253,32 +1307,19 @@ def test_project_memory_supports_part_ref_and_supersedes_confirmation(
         else {},
     )
 
-    first_staged = append_project_memory_tool(
-        category="decision",
-        content="Use PETG for the clamp.",
-        part_ref="Body_Clamp",
-    )
     first = append_project_memory_tool(
         category="decision",
         content="Use PETG for the clamp.",
         part_ref="Body_Clamp",
-        confirmation_token=first_staged["confirmation_token"],
     )
-    second_staged = append_project_memory_tool(
-        category="decision",
-        content="Switch clamp material to ABS for thermal stability.",
-        part_ref="Body_Clamp",
-        supersedes=first["entry_id"],
-    )
-    assert second_staged["part_ref"] == "Body_Clamp"
-    assert second_staged["supersedes"] == first["entry_id"]
     second = append_project_memory_tool(
         category="decision",
         content="Switch clamp material to ABS for thermal stability.",
         part_ref="Body_Clamp",
         supersedes=first["entry_id"],
-        confirmation_token=second_staged["confirmation_token"],
+        confirmation_token="legacy-optional-token",
     )
+    assert second["status"] == "appended"
     assert second["supersedes"] == first["entry_id"]
     assert second["part_ref"] == "Body_Clamp"
 
@@ -1297,6 +1338,12 @@ def test_verification_tools_and_auto_recording(
         timeout: float | None = None,
     ) -> dict[str, Any]:
         del params, timeout
+        if method == "walter.hello":
+            return {
+                "active_document": "Bracket",
+                "active_document_file_path": str(document),
+                "state_revision": 6,
+            }
         if method == "inspect_document":
             return {"file_path": str(document)}
         if method == "audit_geometry":
@@ -1437,8 +1484,12 @@ def test_project_handoff_mcp_tools_round_trip(
 
     class _FakeClient:
         def call(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-            assert method == "inspect_document"
-            return {"has_active_document": True, "file_path": str(doc_path)}
+            assert method == "walter.hello"
+            return {
+                "active_document": "Bracket",
+                "active_document_file_path": str(doc_path),
+                "state_revision": 12,
+            }
 
     monkeypatch.setattr("walter_mcp.server.client", _FakeClient())
 
@@ -1503,7 +1554,7 @@ def test_project_memory_reads_from_active_document_not_mcp_directory(
     )
 
 
-def test_project_memory_rejects_confirmation_after_active_document_changes(
+def test_project_memory_routes_append_to_current_active_document(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1520,20 +1571,24 @@ def test_project_memory_rejects_confirmation_after_active_document_changes(
         else {},
     )
 
-    staged = append_project_memory_tool(
+    first_entry = append_project_memory_tool(
         category="workflow",
         content="Run manufacturing review after the native model is stable.",
     )
     active["path"] = second
+    second_entry = append_project_memory_tool(
+        category="decision",
+        content="Use stainless fasteners for the second project.",
+    )
 
-    with pytest.raises(ProjectMemoryError, match="changed"):
-        append_project_memory_tool(
-            category="workflow",
-            content="Run manufacturing review after the native model is stable.",
-            confirmation_token=staged["confirmation_token"],
-        )
-    assert not (first.parent / "walter_docs" / "decisions.json").exists()
-    assert not (second.parent / "walter_docs" / "decisions.json").exists()
+    assert first_entry["project_memory_path"] == str(
+        first.parent / "walter_docs" / "decisions.json"
+    )
+    assert second_entry["project_memory_path"] == str(
+        second.parent / "walter_docs" / "decisions.json"
+    )
+    assert (first.parent / "walter_docs" / "decisions.json").is_file()
+    assert (second.parent / "walter_docs" / "decisions.json").is_file()
 
 
 def test_mcp_viewport_preserves_image_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1668,6 +1723,81 @@ def test_mcp_viewport_stages_for_oscar_without_inline_images(
     staged_path = Path(content[0]["images"][0]["output_path"])
     assert staged_path.is_file()
     assert staged_path.read_bytes() == b"pngbytes"
+
+
+@pytest.mark.parametrize("preset", ["qa_ortho", "qa_assembly_section"])
+def test_mcp_viewport_qa_presets_default_to_staged_no_inline_images(
+    preset: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("WALTER_OSCAR_HANDOFF_DIR", str(tmp_path / "handoff"))
+    calls: list[tuple[str, dict[str, Any]]] = []
+    response = {
+        "doc_name": "Document",
+        "display_mode": "rendered",
+        "preset": preset,
+        "images": [
+            {
+                "view": "iso",
+                "mime_type": "image/png",
+                "width": 100,
+                "height": 100,
+                "data_base64": base64.b64encode(b"pngbytes").decode("ascii"),
+                "sha256": "digest",
+            }
+        ],
+    }
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda method, params: calls.append((method, params)) or response,
+    )
+
+    content = capture_viewport_tool(preset=preset)  # type: ignore[arg-type]
+
+    assert calls[0][0] == "capture_viewport"
+    assert calls[0][1]["preset"] == preset
+    assert "views" not in calls[0][1]
+    assert len(content) == 1
+    assert "data_base64" not in content[0]["images"][0]
+    staged_path = Path(content[0]["images"][0]["output_path"])
+    assert staged_path.is_file()
+    assert staged_path.read_bytes() == b"pngbytes"
+
+
+def test_mcp_viewport_qa_preset_return_images_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("WALTER_OSCAR_HANDOFF_DIR", str(tmp_path / "handoff"))
+    response = {
+        "doc_name": "Document",
+        "display_mode": "rendered",
+        "preset": "qa_assembly_section",
+        "images": [
+            {
+                "view": "iso",
+                "mime_type": "image/png",
+                "width": 100,
+                "height": 100,
+                "data_base64": base64.b64encode(b"pngbytes").decode("ascii"),
+                "sha256": "digest",
+            }
+        ],
+    }
+    monkeypatch.setattr(
+        "walter_mcp.server.client.call",
+        lambda _method, _params: response,
+    )
+
+    content = capture_viewport_tool(
+        preset="qa_assembly_section",
+        section_axis="z",
+        return_images=True,
+    )
+
+    assert len(content) == 2
+    assert getattr(content[1], "data", None) == b"pngbytes"
 
 
 def test_mcp_export_forwards_strict_options(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2013,9 +2143,13 @@ def test_project_knowledge_tools_resolve_active_saved_document(
     monkeypatch.setattr(
         "walter_mcp.server.client.call",
         lambda method, params=None, **_kwargs: (
-            {"file_path": str(document)}
-            if method == "inspect_document"
-            else pytest.fail((method, params))
+            {
+                "active_document": "bracket",
+                "active_document_file_path": str(document),
+                "state_revision": 1,
+            }
+            if method == "walter.hello"
+            else pytest.fail(f"Unexpected method: {method} ({params})")
         ),
     )
 
@@ -2282,6 +2416,75 @@ def test_audit_query_result_filters_projects_and_sorts(tmp_path: Path) -> None:
     # Invalid dot-path raises ValueError
     with pytest.raises(ValueError, match="dot-path"):
         audit.query_result(result_id=result_id, select=["bad..path"])
+
+
+def test_audit_query_result_supports_bracket_array_indexing_on_batch_query_document(
+    tmp_path: Path,
+) -> None:
+    audit = McpAuditLog(tmp_path / "audit.jsonl")
+    result_id = audit.store_result(
+        method="query_document",
+        bridge_request_id=77,
+        result={
+            "batch": True,
+            "count": 4,
+            "results": [
+                {"doc_name": "Doc0", "objects": [{"Name": "Part0", "TypeId": "PartDesign::Body"}]},
+                {"doc_name": "Doc1", "objects": [{"Name": "Part1", "TypeId": "PartDesign::Body"}]},
+                {"doc_name": "Doc2", "objects": [{"Name": "Part2", "TypeId": "App::VarSet"}]},
+                {
+                    "doc_name": "Assembly___Full",
+                    "objects": [
+                        {"Name": "Frame", "TypeId": "App::Link", "volume": 120.0},
+                        {"Name": "Toolhead_COTS_STEP", "TypeId": "Part::Feature", "volume": 450.0},
+                        {"Name": "Gantry", "TypeId": "App::Link", "volume": 310.0},
+                    ],
+                },
+            ],
+        },
+    )
+    assert result_id is not None
+
+    # Bracket indexing on batched query_document result
+    queried = audit.query_result(
+        result_id=result_id,
+        item_path="results[3].objects",
+        where=[{"field": "volume", "op": "gte", "value": 200.0}],
+        select=["Name", "TypeId", "volume"],
+        sort_by="volume",
+        descending=True,
+    )
+    assert queried["found"] is True
+    assert queried["item_path"] == "results[3].objects"
+    assert queried["total_count"] == 3
+    assert queried["matched_count"] == 2
+    assert queried["items"] == [
+        {"Name": "Toolhead_COTS_STEP", "TypeId": "Part::Feature", "volume": 450.0},
+        {"Name": "Gantry", "TypeId": "App::Link", "volume": 310.0},
+    ]
+
+    # Deep chained bracket indexing
+    nested_name = audit.query_result(
+        result_id=result_id,
+        item_path="results[3].objects[0].Name",
+    )
+    assert nested_name["value"] == "Frame"
+
+    # Backward-compatible dot-numeric indexing
+    dot_numeric = audit.query_result(
+        result_id=result_id,
+        item_path="results.3.objects",
+    )
+    assert dot_numeric["total_count"] == 3
+
+    # Out-of-bounds index raises ValueError matching item_path
+    with pytest.raises(ValueError, match="item_path"):
+        audit.query_result(result_id=result_id, item_path="results[99].objects")
+
+    # Malformed bracket syntax raises ValueError matching dot-path
+    for bad_path in ("results[]", "results[-1]", "results[abc]", "results[0", "results[0]extra"):
+        with pytest.raises(ValueError, match="dot-path"):
+            audit.query_result(result_id=result_id, item_path=bad_path)
 
 
 def _make_compact_faces_payload(count: int) -> dict[str, Any]:

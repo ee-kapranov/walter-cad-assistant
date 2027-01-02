@@ -436,7 +436,7 @@ class BridgeDispatcher:
             "capture_viewport",
         }:
             return "inspecting"
-        if method in {"audit_geometry", "audit_dfm"}:
+        if method in {"audit_geometry", "brep_local_clearance", "audit_dfm"}:
             return "auditing"
         if method == "run_fem_analysis":
             return "solving"

@@ -223,6 +223,13 @@ async def run():
     assert staged is not None
     assert len(staged.content) == 1
 
+    preset_staged = await srv.server.call_tool(
+        "capture_viewport",
+        {"preset": "qa_assembly_section"},
+    )
+    assert preset_staged is not None
+    assert len(preset_staged.content) == 1
+
 asyncio.run(run())
 print("OK")
 """
@@ -282,6 +289,23 @@ def test_agent_manifests_schema_isolation_and_budget() -> None:
             if path.stem in {"walter-qa", "walter-technologist"}:
                 assert server["name"] == "walter-ro"
                 assert server["args"] == ["mcp", "--role", "qa_readonly"]
+
+    # Verify role toolsets expose project memory read/write appropriately.
+    assert "get_project_memory" in READ_ONLY
+    assert "query_project_memory" in READ_ONLY
+    assert "get_project_memory" in TOOLSETS["qa_readonly"]
+    assert "query_project_memory" in TOOLSETS["qa_readonly"]
+    assert "append_project_memory" not in TOOLSETS["qa_readonly"]
+    for write_role in (
+        "builder",
+        "builder_solid",
+        "builder_sheetmetal",
+        "builder_truss",
+        "reverse_engineer",
+        "analyst_fem",
+        "drafter",
+    ):
+        assert "append_project_memory" in TOOLSETS[write_role], write_role
 
     # Well below Antigravity's 20,000-token customization budget (~4 chars/token).
     assert total_chars < 24_000

@@ -221,3 +221,39 @@ def test_scaffold_creates_verification_files_and_skips_unsaved(
     assert (docs_dir / "VERIFICATION.md").is_file()
     assert (docs_dir / "decisions.json").is_file()
     assert (docs_dir / "DECISIONS.md").is_file()
+
+
+def test_nested_non_standard_subfolder_auto_records_to_root_walter_docs(
+    tmp_path: Path,
+) -> None:
+    from walter_mcp.tools._helpers import _auto_record_verification
+
+    root = tmp_path / "machine"
+    (root / "walter_docs").mkdir(parents=True)
+    nested_doc = root / "Toolhead" / "Toolhead.FCStd"
+    nested_doc.parent.mkdir(parents=True)
+    nested_doc.write_bytes(b"saved")
+
+    store = VerificationLogStore.for_document(nested_doc)
+    assert store.root == root
+    assert store.path == root / "walter_docs" / "verification.json"
+
+    audit_result: dict[str, object] = {
+        "file_path": str(nested_doc),
+        "state_revision": 12,
+    }
+    _auto_record_verification(
+        audit_result,
+        check_type="geometry",
+        status="pass",
+        summary="Toolhead geometry audit passed.",
+        part_ref="Body_Toolhead",
+        source="auto:audit_geometry",
+    )
+
+    assert "verification_record_id" in audit_result
+    assert not (nested_doc.parent / "walter_docs").exists()
+    payload = json.loads((root / "walter_docs" / "verification.json").read_text("utf-8"))
+    assert payload["entries"][-1]["document_ref"] == "Toolhead/Toolhead.FCStd"
+    markdown = (root / "walter_docs" / "VERIFICATION.md").read_text("utf-8")
+    assert "Toolhead/Toolhead.FCStd" in markdown

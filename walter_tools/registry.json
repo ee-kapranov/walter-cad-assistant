@@ -310,14 +310,14 @@
     },
     {
       "id": "assembly_clearance_matrix",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "category": "analysis",
-      "description": "Report pairwise world-space clearances and interference volumes.",
+      "description": "Report pairwise clearances, fit bands, and interference volumes.",
       "tags": [
         "assembly",
         "clearance",
+        "fit",
         "interference",
-        "collision",
         "analysis"
       ],
       "min_freecad_version": "1.0",
@@ -341,6 +341,18 @@
           "interference_threshold": {
             "type": "number",
             "minimum": 0
+          },
+          "contact_max_mm": {
+            "type": "number",
+            "minimum": 0
+          },
+          "tight_fit_max_mm": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "clearance_fit_max_mm": {
+            "type": "number",
+            "exclusiveMinimum": 0
           }
         }
       },
@@ -351,7 +363,8 @@
           "pairs",
           "pair_count",
           "valid_geometry",
-          "interference"
+          "interference",
+          "fit_summary"
         ],
         "properties": {
           "pairs": {
@@ -369,14 +382,17 @@
           },
           "interference": {
             "type": "boolean"
+          },
+          "fit_summary": {
+            "type": "object"
           }
         }
       },
       "native_objects_created": [],
       "usage_count": 2,
       "test_status": "passing",
-      "source_sha256": "d062802fc69ce6739666e90b12198dedc31e6def67d2c395e3f942bfe7ffa2b3",
-      "verified_at": "2026-12-05T13:00:00+00:00",
+      "source_sha256": "93d2aa7a9da1fc7d4cf91857201fed54a321255555b632811f3e95005ab066fa",
+      "verified_at": "2027-01-02T00:00:00+00:00",
       "verified_freecad_version": "1.1.1",
       "module": "walter_tools.tools.analysis.assembly_clearance_matrix",
       "entrypoint": "run"
@@ -1875,6 +1891,294 @@
       "verified_at": "2027-01-01T00:00:00+00:00",
       "verified_freecad_version": "26.3.0",
       "module": "walter_tools.tools.modeling.parametric_helix_thread",
+      "entrypoint": "run"
+    },
+    {
+      "id": "assembly_skeleton_audit",
+      "version": "1.0.0",
+      "category": "analysis",
+      "description": "Audit assembly skeleton docs, links, binders, expressions, joints, and fit clearances.",
+      "tags": [
+        "assembly",
+        "skeleton",
+        "partialdoc",
+        "clearance",
+        "analysis"
+      ],
+      "min_freecad_version": "1.0",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "assembly_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "object_names": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "interference_threshold": {
+            "type": "number",
+            "minimum": 0
+          },
+          "contact_max_mm": {
+            "type": "number",
+            "minimum": 0
+          },
+          "tight_fit_max_mm": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "clearance_fit_max_mm": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "require_skeleton_layout": {
+            "type": "boolean"
+          },
+          "record_verification": {
+            "type": "boolean"
+          }
+        }
+      },
+      "returns": {
+        "type": "object",
+        "required": [
+          "document_name",
+          "pass_checks",
+          "skeleton_layout",
+          "documents",
+          "partial_documents",
+          "broken_links",
+          "broken_binders",
+          "broken_expressions",
+          "assemblies",
+          "clearance_matrix",
+          "findings",
+          "summary"
+        ],
+        "properties": {
+          "document_name": {
+            "type": "string"
+          },
+          "file_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pass_checks": {
+            "type": "boolean"
+          },
+          "skeleton_layout": {
+            "type": "object"
+          },
+          "documents": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "partial_documents": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "broken_links": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "broken_binders": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "broken_expressions": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "assemblies": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "clearance_matrix": {
+            "type": "object"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "summary": {
+            "type": "object"
+          }
+        }
+      },
+      "native_objects_created": [],
+      "usage_count": 0,
+      "test_status": "passing",
+      "source_sha256": "f0f7aed42c1831d3ac1f7c1d095705051670d1b44d0900874bcc55a56ce1a06f",
+      "verified_at": "2027-01-02T00:00:00+00:00",
+      "verified_freecad_version": "1.1.1",
+      "module": "walter_tools.tools.analysis.assembly_skeleton_audit",
+      "entrypoint": "run"
+    },
+    {
+      "id": "brep_local_clearance",
+      "version": "1.0.0",
+      "category": "analysis",
+      "description": "Read-only local OpenCASCADE B-Rep clearance, Z-band section slicing, and protrusion check between two objects without mutating the document.",
+      "tags": [
+        "clearance",
+        "brep",
+        "protrusion",
+        "tangent",
+        "z-slice",
+        "qa",
+        "analysis",
+        "read-only"
+      ],
+      "min_freecad_version": "1.0",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source_object_name",
+          "target_object_name"
+        ],
+        "properties": {
+          "source_object_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "target_object_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "z_range": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "number"
+            }
+          },
+          "slice_count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 25
+          },
+          "protrusion_check": {
+            "type": "boolean"
+          },
+          "clearance_threshold_mm": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      },
+      "returns": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source_object_name",
+          "target_object_name",
+          "z_range",
+          "min_distance_mm",
+          "closest_points",
+          "interference_volume_mm3",
+          "protrusion_outside_target_volume_mm3",
+          "z_slices",
+          "classification"
+        ],
+        "properties": {
+          "source_object_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "target_object_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "z_range": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "number"
+            }
+          },
+          "min_distance_mm": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "closest_points": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "interference_volume_mm3": {
+            "type": "number"
+          },
+          "protrusion_outside_target_volume_mm3": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "z_slices": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "classification": {
+            "type": "string",
+            "enum": [
+              "CLEAR",
+              "TANGENT_OR_ZERO_CLEARANCE_RISK",
+              "INTERFERENCE",
+              "PROTRUSION"
+            ]
+          }
+        }
+      },
+      "native_objects_created": [],
+      "usage_count": 0,
+      "test_status": "passing",
+      "source_sha256": "f73f4f11fd2be135950f85cac972714f12f0295d7b59822e1ec5e2e45d87b118",
+      "verified_at": "2027-01-02T00:00:00+00:00",
+      "verified_freecad_version": "1.1.1",
+      "module": "walter_tools.tools.analysis.brep_local_clearance",
       "entrypoint": "run"
     }
   ]

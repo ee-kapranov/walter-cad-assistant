@@ -21,6 +21,7 @@ class BridgeHelloResponse(_StrictModel):
     active_documents: list[str]
     partial_documents: list[str] = Field(default_factory=list)
     active_document: str | None
+    active_document_file_path: str | None = None
     state_revision: int = Field(ge=0)
     agent_status: dict[str, Any] | None = None
     session_mode: Literal["read_only", "write"] = "write"
@@ -96,6 +97,14 @@ class ObjectPropertyReference(_StrictModel):
 FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
 Vector3Input = tuple[FiniteFloat, FiniteFloat, FiniteFloat]
 Vector2Input = tuple[FiniteFloat, FiniteFloat]
+RegionBoxInput = tuple[
+    FiniteFloat,
+    FiniteFloat,
+    FiniteFloat,
+    FiniteFloat,
+    FiniteFloat,
+    FiniteFloat,
+]
 CoordinateSpace = Literal["object_shape", "body_local", "world"]
 
 
@@ -124,6 +133,14 @@ class ResultFilterCondition(_StrictModel):
     field: Annotated[str, Field(min_length=1)]
     op: Literal["eq", "ne", "gt", "gte", "lt", "lte", "contains", "in", "exists"]
     value: Any = None
+
+
+class ProjectMemoryEntryInput(_StrictModel):
+    category: Literal["constraint", "decision", "note", "preference", "workflow"]
+    content: Annotated[str, Field(min_length=1, max_length=8_000)]
+    document_ref: Annotated[str | None, Field(min_length=1)] = None
+    part_ref: Annotated[str | None, Field(min_length=1)] = None
+    supersedes: Annotated[str | None, Field(min_length=1)] = None
 
 
 class FemForceLoad(_StrictModel):

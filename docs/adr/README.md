@@ -87,7 +87,11 @@ This log tracks all architectural decisions for `walter-cad-assistant`. Before p
 | [ADR-0081](0081-stl-3mf-slice-inspection-contract.md) | STL/3MF Slice Inspection Contract and Verification Mapping | Accepted | 2026-12-31 | `walter_bridge`, `walter_mcp`, `walter_tools`, `knowledge`, `tests`, `docs` |
 | [ADR-0082](0082-pattern-mirror-and-countersink-contracts.md) | Pattern Mirror, MultiTransform, and Countersink Hole Contracts | Accepted | 2026-12-31 | `walter_bridge`, `walter_mcp`, `tests`, `docs` |
 | [ADR-0083](0083-spatial-coordinate-frames-and-distance-queries.md) | Spatial Coordinate Frames, Trimmed Normals, and Distance Queries | Accepted | 2026-12-31 | `walter_bridge`, `walter_mcp`, `tests`, `docs` |
-| [ADR-0084](0084-subagent-role-visibility.md) | End-to-End Subagent and Role Visibility | Accepted | 2027-01-01 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
+| [ADR-0084](0084-safe-assembly-component-replacement.md) | Safe Assembly Component Replacement with Joint Validation and Rollback | Accepted | 2027-01-01 | `walter_bridge`, `walter_mcp`, `tests`, `docs` |
+| [ADR-0085](0085-streamlined-decision-log-recording.md) | Streamlined Decision Log Recording and Role Toolset Exposure | Accepted | 2027-01-02 | `walter_mcp`, `skills`, `tests`, `docs` |
+| [ADR-0086](0086-opt-in-verified-trajectory-logging.md) | Opt-In Verified Trajectory JSONL Logging and Privacy Scrubbing | Accepted | 2027-01-02 | `walter_mcp`, `tests`, `docs` |
+| [ADR-0087](0087-brep-local-clearance-and-visual-triggers-math.md) | Local B-Rep Clearance Verification and Visual-Triggers-Math QA Contract | Accepted | 2027-01-02 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
+| [ADR-0088](0088-subagent-role-visibility.md) | End-to-End Subagent and Role Visibility | Accepted | 2027-01-01 | `walter_bridge`, `walter_mcp`, `skills`, `tests`, `docs` |
 
 ## Quick Rules
 

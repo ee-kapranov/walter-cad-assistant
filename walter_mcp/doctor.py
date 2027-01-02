@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -234,6 +235,15 @@ def check_lmstudio(
                 "LM Studio invokes bare walter without the mcp subcommand",
                 LMSTUDIO_CONFIGURE_COMMAND,
             )
+    elif Path(command).name.casefold() in {"uvx", "uvx.exe"}:
+        args = walter.get("args")
+        if not isinstance(args, list) or "walter" not in args or "mcp" not in args:
+            return _check(
+                "LM Studio",
+                "WARN",
+                "LM Studio uvx entry is missing 'walter mcp' arguments",
+                f"{LMSTUDIO_CONFIGURE_COMMAND} --use-uvx --toolsets local",
+            )
 
     local_cli = next(
         (binary for binary in ("lms", "llmster") if shutil.which(binary)),
@@ -292,11 +302,178 @@ def check_external_tools() -> list[dict[str, str]]:
     return checks
 
 
+def check_reusable_tools_registry(root: Path | None = None) -> dict[str, str]:
+    repo_root = (root or Path(__file__).resolve().parents[1]).resolve()
+    registry_path = repo_root / "walter_tools" / "registry.json"
+    if not registry_path.is_file():
+        return _check(
+            "Reusable tools registry",
+            "FAIL",
+            f"Registry file missing: {registry_path}",
+            "Restore walter_tools/registry.json from the repository checkout",
+        )
+    try:
+        registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return _check(
+            "Reusable tools registry",
+            "FAIL",
+            f"Cannot parse {registry_path}: {exc}",
+            "Repair walter_tools/registry.json",
+        )
+    if not isinstance(registry, dict) or not isinstance(registry.get("tools"), list):
+        return _check(
+            "Reusable tools registry",
+            "FAIL",
+            f"{registry_path} must be a JSON object with a 'tools' list",
+            "Repair walter_tools/registry.json",
+        )
+
+    tools_root = (repo_root / "walter_tools").resolve()
+    issues: list[str] = []
+    verified = 0
+    for index, entry in enumerate(registry["tools"]):
+        if not isinstance(entry, dict):
+            issues.append(f"entry[{index}] is not an object")
+            continue
+        tool_id = str(entry.get("id") or f"entry[{index}]")
+        module_name = entry.get("module")
+        if not isinstance(module_name, str) or not module_name.startswith("walter_tools."):
+            issues.append(f"{tool_id}: invalid module {module_name!r}")
+            continue
+        rel_path = Path(*module_name.split(".")).with_suffix(".py")
+        try:
+            module_path = (repo_root / rel_path).resolve()
+            module_path.relative_to(tools_root)
+        except ValueError:
+            issues.append(f"{tool_id}: module path escapes walter_tools/")
+            continue
+        if not module_path.is_file():
+            issues.append(f"{tool_id}: missing file {rel_path}")
+            continue
+
+        expected_hash = entry.get("source_sha256")
+        test_status = entry.get("test_status")
+        if test_status == "passing" or expected_hash is not None:
+            if not isinstance(expected_hash, str) or not expected_hash:
+                issues.append(f"{tool_id}: missing source_sha256")
+                continue
+            actual_hash = hashlib.sha256(
+                module_path.read_text(encoding="utf-8").encode("utf-8")
+            ).hexdigest()
+            if actual_hash != expected_hash:
+                issues.append(f"{tool_id}: source_sha256 mismatch")
+                continue
+        verified += 1
+
+    total = len(registry["tools"])
+    if issues:
+        return _check(
+            "Reusable tools registry",
+            "FAIL",
+            "; ".join(issues[:5])
+            + (f" (+{len(issues) - 5} more)" if len(issues) > 5 else ""),
+            "Re-verify and re-promote modified tools in walter_tools/registry.json",
+        )
+    return _check(
+        "Reusable tools registry",
+        "PASS",
+        f"{verified}/{total} reusable tools verified (source_sha256 OK)",
+    )
+
+
+def check_knowledge_index(knowledge_dir: Path | None = None) -> dict[str, str]:
+    try:
+        from knowledge.index import EngineeringKnowledgeIndex, load_golden_recipes
+
+        kwargs: dict[str, object] = {"scope": "global"}
+        if knowledge_dir is not None:
+            kwargs["anti_patterns_path"] = knowledge_dir / "anti_patterns.json"
+            kwargs["manufacturing_profiles_path"] = (
+                knowledge_dir / "manufacturing_profiles.json"
+            )
+            kwargs["golden_recipes_path"] = knowledge_dir / "golden_recipes.json"
+
+        golden_recipes = load_golden_recipes(
+            kwargs.get("golden_recipes_path")  # type: ignore[arg-type]
+        )
+        if not golden_recipes:
+            return _check(
+                "Knowledge FTS5 index",
+                "FAIL",
+                "golden_recipes.json returned no recipes",
+                "Verify knowledge/golden_recipes.json is populated and valid",
+            )
+        with EngineeringKnowledgeIndex(**kwargs) as index:  # type: ignore[arg-type]
+            index.refresh()
+            hits = index.search("FDM", kind="golden_recipe", limit=3)
+        if not hits:
+            return _check(
+                "Knowledge FTS5 index",
+                "FAIL",
+                "FTS5 smoke query for 'FDM' golden recipes returned 0 results",
+                "Verify knowledge/golden_recipes.json and SQLite FTS5 support",
+            )
+        return _check(
+            "Knowledge FTS5 index",
+            "PASS",
+            f"FTS5 index ready ({len(golden_recipes)} golden recipes)",
+        )
+    except Exception as exc:
+        return _check(
+            "Knowledge FTS5 index",
+            "FAIL",
+            f"Failed to build knowledge index: {exc}",
+            "Verify knowledge/ data files and Python SQLite FTS5 support",
+        )
+
+
+def check_local_toolset_budget(max_tools: int = 16) -> dict[str, str]:
+    from walter_mcp.toolsets import LOCAL, resolve_toolsets
+
+    resolved = resolve_toolsets("local")
+    count = max(len(LOCAL), len(resolved))
+    if count > max_tools:
+        return _check(
+            "Local toolset budget",
+            "FAIL",
+            f"{count} tools in local profile exceeds LM Studio budget ({max_tools})",
+            f"Trim LOCAL in walter_mcp/toolsets.py to <= {max_tools} tools",
+        )
+    return _check(
+        "Local toolset budget",
+        "PASS",
+        f"{count}/{max_tools} tools in local profile (LM Studio budget <= {max_tools})",
+    )
+
+
+def check_legacy_project_memory(search_root: Path | None = None) -> dict[str, str]:
+    base = (search_root or Path.cwd()).resolve()
+    legacy_file = base / ".walter" / "project_memory.json"
+    if legacy_file.is_file():
+        return _check(
+            "Legacy project memory",
+            "WARN",
+            f"Legacy {legacy_file} detected",
+            (
+                "Migrate entries to walter_docs/project_memory.json "
+                "and remove legacy .walter/project_memory.json"
+            ),
+        )
+    return _check(
+        "Legacy project memory",
+        "PASS",
+        "No legacy .walter/project_memory.json detected",
+    )
+
+
 def run_doctor(
     *,
     home: Path | None = None,
     port: int = 43871,
     bridge_check: Callable[[str, int], dict[str, str]] | None = None,
+    root: Path | None = None,
+    cwd: Path | None = None,
 ) -> list[dict[str, str]]:
     checks = [
         check_freecad(),
@@ -304,6 +481,10 @@ def run_doctor(
         (bridge_check or check_bridge)("127.0.0.1", port),
         check_pairing_token(),
         check_lmstudio(home),
+        check_reusable_tools_registry(root),
+        check_knowledge_index(),
+        check_local_toolset_budget(),
+        check_legacy_project_memory(cwd),
         *check_external_tools(),
     ]
     return checks

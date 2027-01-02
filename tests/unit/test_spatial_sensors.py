@@ -23,7 +23,7 @@ from walter_mcp.toolsets import LOCAL
 
 def test_spatial_sensors_keep_tool_counts_and_extend_schemas() -> None:
     tools = {tool.name: tool for tool in asyncio.run(mcp_server.list_tools())}
-    assert len(tools) == 76
+    assert len(tools) == 77
     assert len(LOCAL) == 16
 
     qd_props = tools["query_document"].input_schema["properties"]

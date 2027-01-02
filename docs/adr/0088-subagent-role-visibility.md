@@ -1,4 +1,4 @@
-# ADR-0084: End-to-End Subagent and Role Visibility
+# ADR-0088: End-to-End Subagent and Role Visibility
 
 - **Status:** Accepted
 - **Date:** 2027-01-01
@@ -27,7 +27,7 @@ W.A.L.T.E.R. separates CAD work into isolated Antigravity custom subagents (`wal
 4. **MCP audit trail attribution and filtering:**
    - Stamp `agent_role` and `agent_name` on `McpAuditLog` records, add `agent_counts` to `get_mcp_audit_summary`, and add optional `agent_names` / `agent_roles` filters plus compact fields in `query_mcp_audit`.
 
-ADR-0084 is assigned directly after ADR-0083 (`0083-spatial-coordinate-frames-and-distance-queries.md`) on `master`, avoiding collision with in-flight ADR numbering on other branches.
+ADR-0088 is assigned after ADR-0087 (`0087-brep-local-clearance-and-visual-triggers-math.md`) on `master`, avoiding collision with ADR-0084..0087.
 
 ## Alternatives Considered
 

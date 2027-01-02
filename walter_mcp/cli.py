@@ -412,6 +412,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     configure.set_defaults(action="configure")
 
+    trajectory = subparsers.add_parser(
+        "trajectory",
+        add_help=False,
+        help="Export opt-in verified MCP trajectories",
+    )
+    trajectory.add_argument("trajectory_args", nargs=argparse.REMAINDER)
+    trajectory.set_defaults(action="trajectory")
+
     parser.add_argument("--stdio", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args(argv)
 
@@ -484,6 +492,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(format_doctor(run_doctor(port=43871)))
         return 0
+    if args.action == "trajectory":
+        from walter_mcp.trajectory import main as trajectory_main
+
+        return trajectory_main(args.trajectory_args)
     if args.action == "install-addon":
         from scripts.install_addon import main as install_main
 

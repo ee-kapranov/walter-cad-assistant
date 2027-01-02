@@ -9,7 +9,9 @@ from pydantic import Field
 from walter_mcp import server as _srv
 from walter_mcp.audit import get_last_result_id
 from walter_mcp.schemas import (
+    ClipPlaneInput,
     MeasurePairInput,
+    RegionBoxInput,
     Vector2Input,
     Vector3Input,
     _params,
@@ -30,21 +32,33 @@ def audit_geometry(
         Field(min_length=1, max_length=32),
     ]
     | None = None,
+    scope: Literal["full", "validity_only", "bbox_prefiltered"] = "full",
+    skip_cots_step: bool = False,
+    timeout_s: Annotated[
+        float | None,
+        Field(ge=1.0, le=120.0, allow_inf_nan=False),
+    ] = None,
     doc_name: str | None = None,
 ) -> dict[str, Any]:
     """Audit native geometry validity and thresholded pairwise interference read-only."""
-    result = _srv.client.call(
-        "audit_geometry",
-        _params(
-            doc_name=doc_name,
-            object_names=object_names,
-            interference_threshold=interference_threshold,
-            measure_pairs=measure_pairs,
-        ),
+    rpc_timeout = min(timeout_s + 2.0, 240.0) if timeout_s is not None else None
+    rpc_params = _params(
+        doc_name=doc_name,
+        object_names=object_names,
+        interference_threshold=interference_threshold,
+        measure_pairs=measure_pairs,
+        scope=scope,
+        skip_cots_step=skip_cots_step,
+        timeout_s=timeout_s,
     )
+    if rpc_timeout is not None:
+        result = _srv.client.call("audit_geometry", rpc_params, timeout=rpc_timeout)
+    else:
+        result = _srv.client.call("audit_geometry", rpc_params)
     if isinstance(result, dict):
         valid_geom = bool(result.get("valid_geometry", False))
         has_interference = bool(result.get("interference", False))
+        degraded = bool(result.get("degraded", False))
         pairs = result.get("pairs") if isinstance(result.get("pairs"), list) else []
         objects = result.get("objects") if isinstance(result.get("objects"), list) else []
         warnings = result.get("warnings") if isinstance(result.get("warnings"), list) else []
@@ -69,7 +83,12 @@ def audit_geometry(
                         "expected": f"<= {interference_threshold}",
                     }
                 )
-        status = "pass" if valid_geom and not has_interference else "fail"
+        if not valid_geom or has_interference:
+            status = "fail"
+        elif degraded:
+            status = "warning"
+        else:
+            status = "pass"
         collision_count = sum(
             1 for pair in pairs if isinstance(pair, dict) and pair.get("interference") is True
         )
@@ -80,7 +99,10 @@ def audit_geometry(
             "collision_count": collision_count,
             "warning_count": len(warnings),
             "interference_threshold": interference_threshold,
+            "scope": str(result.get("scope") or scope),
         }
+        if degraded:
+            metrics["degraded"] = True
         if isinstance(result.get("distance_measurements"), list):
             metrics["distance_measurement_count"] = len(result["distance_measurements"])
         _auto_record_verification(
@@ -90,10 +112,112 @@ def audit_geometry(
             summary=(
                 f"Geometry audit on {len(object_names)} object(s): "
                 f"valid={valid_geom}, interference={has_interference}, "
-                f"collisions={collision_count}."
+                f"collisions={collision_count}"
+                f"{', degraded=True' if degraded else ''}."
             ),
             part_ref=", ".join(object_names),
             source="auto:audit_geometry",
+            metrics=metrics,
+            defects=defects[:50],
+        )
+    return result
+
+
+@server.tool()
+def brep_local_clearance(
+    object_names: Annotated[list[str], Field(min_length=2, max_length=16)],
+    region_box: RegionBoxInput | None = None,
+    center: Vector3Input | None = None,
+    half_extents: Vector3Input | None = None,
+    radius: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None,
+    section_plane: ClipPlaneInput | None = None,
+    interference_threshold: Annotated[
+        float,
+        Field(ge=0, allow_inf_nan=False),
+    ] = 0.05,
+    min_required_clearance_mm: Annotated[
+        float,
+        Field(ge=0, allow_inf_nan=False),
+    ]
+    | None = None,
+    contact_max_mm: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 0.05,
+    tight_fit_max_mm: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 0.20,
+    clearance_fit_max_mm: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 0.50,
+    doc_name: str | None = None,
+) -> dict[str, Any]:
+    """Verify local OpenCASCADE B-Rep clearance/interference inside a world-space 3D ROI."""
+    result = _srv.client.call(
+        "brep_local_clearance",
+        _params(
+            doc_name=doc_name,
+            object_names=object_names,
+            region_box=region_box,
+            center=center,
+            half_extents=half_extents,
+            radius=radius,
+            section_plane=section_plane,
+            interference_threshold=interference_threshold,
+            min_required_clearance_mm=min_required_clearance_mm,
+            contact_max_mm=contact_max_mm,
+            tight_fit_max_mm=tight_fit_max_mm,
+            clearance_fit_max_mm=clearance_fit_max_mm,
+        ),
+    )
+    if isinstance(result, dict):
+        passed = bool(result.get("passed", False))
+        has_interference = bool(result.get("interference", False))
+        min_clearance_mm = result.get("min_clearance_mm")
+        pairs = result.get("pairs") if isinstance(result.get("pairs"), list) else []
+        defects: list[dict[str, Any]] = []
+        for pair in pairs:
+            if not isinstance(pair, dict):
+                continue
+            target = f"{pair.get('first', '')} vs {pair.get('second', '')}"
+            if pair.get("interference") is True:
+                defects.append(
+                    {
+                        "severity": "major",
+                        "target": target,
+                        "message": "Local B-Rep interference detected inside ROI",
+                        "measured": pair.get("local_common_volume_mm3"),
+                        "expected": f"<= {interference_threshold}",
+                    }
+                )
+            elif pair.get("meets_min_clearance") is False:
+                defects.append(
+                    {
+                        "severity": "major",
+                        "target": target,
+                        "message": "Local B-Rep clearance below required minimum inside ROI",
+                        "measured": pair.get("local_distance_mm"),
+                        "expected": f">= {min_required_clearance_mm}",
+                    }
+                )
+        collision_count = sum(
+            1 for pair in pairs if isinstance(pair, dict) and pair.get("interference") is True
+        )
+        metrics: dict[str, Any] = {
+            "verification_scope": result.get("verification_scope", "brep_local_3d"),
+            "passed": passed,
+            "interference": has_interference,
+            "collision_count": collision_count,
+            "pair_count": len(pairs),
+            "min_clearance_mm": min_clearance_mm,
+            "interference_threshold": interference_threshold,
+        }
+        if min_required_clearance_mm is not None:
+            metrics["min_required_clearance_mm"] = min_required_clearance_mm
+        _auto_record_verification(
+            result,
+            check_type="geometry",
+            status="pass" if passed else "fail",
+            summary=(
+                f"Local B-Rep clearance check on {len(object_names)} object(s): "
+                f"passed={passed}, interference={has_interference}, "
+                f"min_clearance_mm={min_clearance_mm}."
+            ),
+            part_ref=", ".join(object_names),
+            source="auto:brep_local_clearance",
             metrics=metrics,
             defects=defects[:50],
         )

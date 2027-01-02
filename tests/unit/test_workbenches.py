@@ -472,3 +472,280 @@ def test_add_assembly_component_and_property_reject_invalid_cross_doc(
         )
     assert non_xlink.value.error_code == "INVALID_REQUEST"
     assert "does not support cross-document" in non_xlink.value.message
+
+
+class _FakeShape:
+    def __init__(self, elements: set[str], *, valid: bool = True) -> None:
+        self._elements = elements
+        self._valid = valid
+        self.Solids: list[Any] = []
+
+    def isNull(self) -> bool:
+        return not self._valid
+
+    def getElement(self, name: str) -> Any:
+        if name not in self._elements:
+            raise IndexError(f"Element {name!r} out of bound")
+        return SimpleNamespace(isNull=lambda: False)
+
+
+def _make_replace_fixture(
+    *,
+    source_partial: bool = False,
+) -> tuple[Any, Any, Any, dict[str, Any]]:
+    asm_doc = SimpleNamespace(
+        Name="AsmDoc",
+        FileName="/tmp/asm.FCStd",
+        Partial=False,
+        recompute=lambda: None,
+    )
+    src_doc = SimpleNamespace(
+        Name="PartDoc",
+        FileName="/tmp/part.FCStd",
+        Partial=source_partial,
+    )
+    v1_shape = _FakeShape({"Face1", "Face5", "Face6"})
+    v2_shape = _FakeShape({"Face1", "Face5", "Face6"})
+    bad_shape = _FakeShape({"Face1", "Face2"})
+
+    base_body = SimpleNamespace(
+        Name="BaseBody",
+        Label="Base",
+        TypeId="PartDesign::Body",
+        Document=asm_doc,
+        Shape=_FakeShape({"Face6"}),
+        State=[],
+        InList=[],
+        OutList=[],
+    )
+    v1_body = SimpleNamespace(
+        Name="PartV1",
+        Label="Part V1",
+        TypeId="PartDesign::Body",
+        Document=src_doc,
+        Shape=v1_shape,
+        State=[],
+        InList=[],
+        OutList=[],
+    )
+    v2_body = SimpleNamespace(
+        Name="PartV2",
+        Label="Part V2",
+        TypeId="PartDesign::Body",
+        Document=src_doc,
+        Shape=v2_shape,
+        State=[],
+        InList=[],
+        OutList=[],
+    )
+    bad_body = SimpleNamespace(
+        Name="PartBad",
+        Label="Part Bad",
+        TypeId="PartDesign::Body",
+        Document=src_doc,
+        Shape=bad_shape,
+        State=[],
+        InList=[],
+        OutList=[],
+    )
+
+    class _FakeLink:
+        def __init__(self, name: str, label: str, linked: Any) -> None:
+            self.Name = name
+            self.Label = label
+            self.TypeId = "App::Link"
+            self.Document = asm_doc
+            self.LinkedObject = linked
+            self.State: list[str] = []
+            self.InList: list[Any] = []
+            self.OutList: list[Any] = []
+
+        @property
+        def Shape(self) -> Any:
+            return getattr(self.LinkedObject, "Shape", None)
+
+    base_link = _FakeLink("BaseLink", "Base Link", base_body)
+    part_link = _FakeLink("PartLink", "Original Label", v1_body)
+    outside_link = _FakeLink("OutsideLink", "Outside", v1_body)
+
+    jcs_calls: list[str] = []
+    joint = SimpleNamespace(
+        Name="FixedJoint",
+        Label="Fixed Joint",
+        TypeId="App::FeaturePython",
+        JointType="Fixed",
+        Reference1=(base_link, ["Face6", "Face6"]),
+        Reference2=(part_link, ["Face5", "Face5"]),
+        State=["Up-to-date"],
+        Proxy=SimpleNamespace(updateJCSPlacements=lambda j: jcs_calls.append(j.Name)),
+    )
+    joint_group = SimpleNamespace(
+        Name="Joints",
+        TypeId="Assembly::JointGroup",
+        Group=[joint],
+        OutList=[joint],
+    )
+
+    solve_calls: list[bool] = []
+
+    class _FakeAssembly:
+        Name = "Assembly"
+        Label = "Assembly"
+        TypeId = "Assembly::AssemblyObject"
+        State: list[str] = []
+        InList: list[Any] = []
+        OutList = [joint_group, base_link, part_link]
+        Group = [joint_group, base_link, part_link]
+
+        def isDerivedFrom(self, type_id: str) -> bool:
+            return type_id == "Assembly::AssemblyObject"
+
+        def solve(self, fast: bool) -> int:
+            solve_calls.append(fast)
+            return 0
+
+    assembly = _FakeAssembly()
+    src_doc.getObject = lambda name: {
+        "PartV1": v1_body,
+        "PartV2": v2_body,
+        "PartBad": bad_body,
+    }.get(name)
+    asm_doc.getObject = lambda name: {
+        "Assembly": assembly,
+        "BaseBody": base_body,
+        "BaseLink": base_link,
+        "PartLink": part_link,
+        "OutsideLink": outside_link,
+        "Joints": joint_group,
+        "FixedJoint": joint,
+    }.get(name)
+    app = SimpleNamespace(
+        listDocuments=lambda: ["AsmDoc", "PartDoc"],
+        getDocument=lambda name: {"AsmDoc": asm_doc, "PartDoc": src_doc}[name],
+    )
+    return asm_doc, src_doc, app, {
+        "part_link": part_link,
+        "v1_body": v1_body,
+        "v2_body": v2_body,
+        "bad_body": bad_body,
+        "jcs_calls": jcs_calls,
+        "solve_calls": solve_calls,
+    }
+
+
+def test_add_assembly_component_rejects_partial_source_and_bad_replace_args(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(workbenches, "_require_assembly", lambda: SimpleNamespace())
+
+    asm_doc, _src_doc, app, _state = _make_replace_fixture(source_partial=True)
+    for extra in ({}, {"replace_link_name": "PartLink"}):
+        with pytest.raises(WalterRpcError) as exc_info:
+            workbenches.add_assembly_component(
+                asm_doc,
+                {
+                    "assembly_name": "Assembly",
+                    "component_name": "PartV2",
+                    "source_doc_name": "PartDoc",
+                    **extra,
+                },
+                app=app,
+            )
+        assert exc_info.value.error_code == "PARTIAL_DOCUMENT"
+        assert exc_info.value.data["role"] == "source_document"
+        assert exc_info.value.data["recommended_rpc"] == "open_document"
+
+    asm_doc, _src_doc, app, _state = _make_replace_fixture(source_partial=False)
+    with pytest.raises(WalterRpcError) as bad_bool:
+        workbenches.add_assembly_component(
+            asm_doc,
+            {
+                "assembly_name": "Assembly",
+                "component_name": "PartV2",
+                "source_doc_name": "PartDoc",
+                "strict_joints": "yes",
+            },
+            app=app,
+        )
+    assert bad_bool.value.error_code == "INVALID_REQUEST"
+
+    for bad_link_name in ("", "   ", 123, "Missing", "BaseBody", "OutsideLink"):
+        with pytest.raises(WalterRpcError) as bad_link:
+            workbenches.add_assembly_component(
+                asm_doc,
+                {
+                    "assembly_name": "Assembly",
+                    "component_name": "PartV2",
+                    "source_doc_name": "PartDoc",
+                    "replace_link_name": bad_link_name,
+                },
+                app=app,
+            )
+        assert bad_link.value.error_code == "INVALID_REQUEST"
+
+
+def test_replace_assembly_component_success_and_rollback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(workbenches, "_require_assembly", lambda: SimpleNamespace())
+    asm_doc, _src_doc, app, state = _make_replace_fixture()
+
+    ok = workbenches.add_assembly_component(
+        asm_doc,
+        {
+            "assembly_name": "Assembly",
+            "component_name": "PartDoc#PartV2",
+            "replace_link_name": "PartLink",
+        },
+        app=app,
+    )
+    assert ok["replaced"] is True
+    assert ok["external_link"] is True
+    assert ok["joints_valid"] is True
+    assert ok["broken_joints"] == []
+    assert ok["solver_invoked"] is True
+    assert ok["solver"]["solved"] is True
+    assert state["part_link"].LinkedObject is state["v2_body"]
+    assert state["part_link"].Label == "Original Label"
+    assert state["jcs_calls"] == ["FixedJoint"]
+    assert state["solve_calls"] == [False]
+
+    # Incompatible topology under strict_joints=True rolls back
+    with pytest.raises(WalterRpcError) as broken_err:
+        workbenches.add_assembly_component(
+            asm_doc,
+            {
+                "assembly_name": "Assembly",
+                "component_name": "PartDoc#PartBad",
+                "replace_link_name": "PartLink",
+                "label": "Should Revert",
+                "strict_joints": True,
+            },
+            app=app,
+        )
+    assert broken_err.value.error_code == "VERIFICATION_FAILED"
+    assert broken_err.value.data["rolled_back"] is True
+    broken = broken_err.value.data["broken_joints"]
+    assert len(broken) == 1
+    assert broken[0]["joint_name"] == "FixedJoint"
+    assert broken[0]["broken_references"][0]["sub_element"] == "Face5"
+    assert broken[0]["broken_references"][0]["reason"] == "missing_sub_element"
+    assert state["part_link"].LinkedObject is state["v2_body"]
+    assert state["part_link"].Label == "Original Label"
+
+    # strict_joints=False keeps the replacement and returns diagnostics
+    lenient = workbenches.add_assembly_component(
+        asm_doc,
+        {
+            "assembly_name": "Assembly",
+            "component_name": "PartDoc#PartBad",
+            "replace_link_name": "PartLink",
+            "strict_joints": False,
+        },
+        app=app,
+    )
+    assert lenient["replaced"] is True
+    assert lenient["strict_joints"] is False
+    assert lenient["joints_valid"] is False
+    assert lenient["broken_joints"][0]["joint_name"] == "FixedJoint"
+    assert state["part_link"].LinkedObject is state["bad_body"]

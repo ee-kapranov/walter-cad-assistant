@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import threading
 from pathlib import Path
 from typing import Any
 
@@ -11,10 +10,6 @@ from walter_mcp import server as _srv
 from walter_mcp.project_handoff import ProjectHandoffError, ProjectHandoffStore
 from walter_mcp.project_memory import ProjectMemoryError, ProjectMemoryStore
 from walter_mcp.verification_log import VerificationLogError, VerificationLogStore
-
-_PROJECT_MEMORY_CONFIRMATION_TTL_SECONDS = 10 * 60
-_project_memory_confirmations: dict[str, dict[str, Any]] = {}
-_project_memory_confirmations_lock = threading.Lock()
 
 
 def _project_memory_store(
@@ -39,14 +34,39 @@ def _project_memory_store(
 
 
 
-def _active_project_document_path() -> str:
-    inspection = _srv.client.call("inspect_document")
-    document_path = inspection.get("file_path")
-    if not isinstance(document_path, str) or not document_path.strip():
+def _active_document_context() -> tuple[str, int | None]:
+    """Return `(resolved_file_path, live_state_revision)` via lightweight `walter.hello`."""
+    hello = _srv.client.call("walter.hello")
+    raw_rev = hello.get("state_revision")
+    live_rev = (
+        raw_rev
+        if isinstance(raw_rev, int) and not isinstance(raw_rev, bool) and raw_rev >= 0
+        else None
+    )
+    if "active_document_file_path" in hello:
+        file_path = hello.get("active_document_file_path")
+    else:
+        inspection = _srv.client.call("inspect_document")
+        file_path = inspection.get("file_path")
+        if live_rev is None:
+            fallback_rev = inspection.get("state_revision")
+            live_rev = (
+                fallback_rev
+                if isinstance(fallback_rev, int)
+                and not isinstance(fallback_rev, bool)
+                and fallback_rev >= 0
+                else None
+            )
+    if not isinstance(file_path, str) or not file_path.strip():
         raise ProjectMemoryError(
             "A saved active FCStd document is required for project memory"
         )
-    return str(Path(document_path).expanduser().resolve())
+    return str(Path(file_path).expanduser().resolve()), live_rev
+
+
+def _active_project_document_path() -> str:
+    document_path, _live_rev = _active_document_context()
+    return document_path
 
 
 
@@ -233,13 +253,58 @@ def _auto_record_stl_slice_verification(
     )
 
 
+def _auto_record_assembly_skeleton_verification(
+    result: dict[str, Any],
+    *,
+    tool_params: dict[str, Any],
+) -> None:
+    file_path = result.get("file_path")
+    if not isinstance(file_path, str) or not file_path.strip():
+        result["verification_log_warning"] = (
+            "A saved active FCStd document is required to record verification results"
+        )
+        return
+    from walter_bridge.assembly_audit import build_assembly_skeleton_verification_payload
 
-def _active_project_memory_target() -> tuple[ProjectMemoryStore, str, str]:
-    document_path = _active_project_document_path()
-    store = ProjectMemoryStore.for_document(document_path)
-    return (
-        store,
-        str(Path(document_path).expanduser().resolve()),
-        normalize_document_ref(store.root, document_path=document_path),
+    payload = build_assembly_skeleton_verification_payload(
+        result,
+        part_ref=tool_params.get("assembly_name"),
     )
+    _auto_record_verification(
+        result,
+        check_type=payload["check_type"],
+        status=payload["status"],
+        summary=payload["summary"],
+        part_ref=payload["part_ref"],
+        source="auto:assembly_skeleton_audit",
+        metrics=payload["metrics"],
+        defects=payload["defects"],
+    )
+
+
+
+def _active_project_memory_target(
+    *,
+    project_dir: str | None = None,
+    document_path: str | None = None,
+) -> tuple[ProjectMemoryStore, str | None, str]:
+    if project_dir is None and document_path is None:
+        document_path = _active_project_document_path()
+    if document_path is not None:
+        resolved_doc_path = str(Path(document_path).expanduser().resolve())
+        store = ProjectMemoryStore.for_document(resolved_doc_path)
+        if (
+            project_dir is not None
+            and store.root != Path(project_dir).expanduser().resolve()
+        ):
+            raise ProjectMemoryError(
+                "project_dir does not match the root resolved from document_path"
+            )
+        return (
+            store,
+            resolved_doc_path,
+            normalize_document_ref(store.root, document_path=resolved_doc_path),
+        )
+    assert project_dir is not None
+    return ProjectMemoryStore(Path(project_dir)), None, "*"
 

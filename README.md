@@ -9,8 +9,9 @@
 **Engineer-first · AI Assistant · Live FreeCAD**
 
 [![Made in Ukraine](https://img.shields.io/badge/Made%20in-Ukraine-0057b7)](#license-and-restrictions)
-[![FreeCAD](https://img.shields.io/badge/FreeCAD-1.1%2B-5c9dbe)](#current-scope-and-tested-baseline)
-[![Local](https://img.shields.io/badge/100%25-Local-2f7d32)](#security-model)
+[![FreeCAD](https://img.shields.io/badge/FreeCAD-1.1%2B-5c9dbe)](#7-current-scope-and-tested-baseline)
+[![Version](https://img.shields.io/badge/Release-v1.0.0-blue)](#7-current-scope-and-tested-baseline)
+[![Local](https://img.shields.io/badge/100%25-Local-2f7d32)](#8-security-model)
 [![Source-Available](https://img.shields.io/badge/Source--Available-License-795548)](#license-and-restrictions)
 
 </div>
@@ -148,7 +149,7 @@ support and at least a 16K–32K context window. If LM Studio's `lms` CLI is on
 
 See the [installation and connection guide](docs/user-guide/01-install-and-connect.md) for details.
 
-### Refresh an existing installation
+### Refresh and diagnose an existing installation
 
 After updating this checkout, refresh the editable MCP tool, skill mirror,
 FreeCAD addon links and detected AI CLI registrations in one deterministic step:
@@ -157,11 +158,17 @@ FreeCAD addon links and detected AI CLI registrations in one deterministic step:
 walter update
 ```
 
-To verify the installed assets without changing them:
+To verify the installed assets, `walter_tools/registry.json` (`source_sha256`),
+FTS5 knowledge index, and `--toolsets local` budget without changing files:
 
 ```bash
 walter update --check
+walter doctor
 ```
+
+`walter update` preserves existing `uvx` and custom `--toolsets` settings in
+`~/.lmstudio/mcp.json`. For `uvx`-only LM Studio 0.4+ installs, refresh with
+`uvx --refresh --from walter-cad-assistant walter mcp`.
 ## 4. Engineering Workflow
 
 The normal workflow keeps FreeCAD, the AI client and the engineer in one live loop:
@@ -240,17 +247,32 @@ search_reusable_tools, run_reusable_tool
 
 </details>
 
-W.A.L.T.E.R. exposes **66 MCP tools** and the current registry contains **8 passing reusable `walter_tools/`** across modeling, analysis and export. Search reusable tools before adding one-off `execute_freecad_python` code. Hot reload takes effect in the running FreeCAD process. Promotion requires valid JSON Schemas, AST validation and a passing native `freecadcmd` or Flatpak FreeCAD test bound to the source hash.
+W.A.L.T.E.R. **v1.0.0** exposes **77 MCP tools** (**16 tools** in the compact
+`--toolsets local` profile for LM Studio 0.4+) and the current registry contains
+**15 passing reusable `walter_tools/`** across modeling, analysis and export.
+Search reusable tools before adding one-off `execute_freecad_python` code. Hot
+reload takes effect in the running FreeCAD process. Promotion requires valid
+JSON Schemas, AST validation and a passing native `freecadcmd` or Flatpak
+FreeCAD test bound to the source hash.
+
+| Category | Reusable `walter_tools/` modules |
+| --- | --- |
+| Modeling (6) | `cantilever_snap_fit`, `bolt_pattern_holes`, `enclosure_lip_and_groove`, `fdm_insert_boss`, `captive_nut_pocket`, `parametric_helix_thread` |
+| Analysis (6) | `wall_thickness_analyzer`, `assembly_clearance_matrix`, `assembly_skeleton_audit`, `mesh_section_inspector`, `mesh_to_brep_deviation`, `stl_slice_inspector` |
+| Export (3) | `verified_dxf_sheet_export`, `orca_slice_check`, `blender_render` |
 
 ## 7. Current Scope and Tested Baseline
 
-W.A.L.T.E.R. is verified locally against Flatpak FreeCAD 26.3.0 (revision 49480). The verified baseline includes:
+W.A.L.T.E.R. **v1.0.0** is verified locally against FreeCAD 26.3.0 (revision
+49480) via `./scripts/verify_local.sh --summary` and the local CAD benchmark
+harness (`scripts/run_cad_evals.py`, `BM-01`..`BM-08` 8/8 PASS). The verified
+baseline includes:
 
-- 313 pure Python unit tests;
-- Ruff and append-only ADR enforcement;
-- 54 native headless FreeCAD and `walter_tools/` tests;
-- live GUI smoke and E2E scenarios;
-- local verification through `./scripts/verify_local.sh`.
+- pure Python unit tests, Ruff and append-only ADR enforcement;
+- native headless FreeCAD and `walter_tools/` tests;
+- 13 live GUI smoke and E2E scenarios (including isolated `qa_ortho` / `qa_assembly_section` viewport restoration);
+- deterministic diagnostics via `walter doctor` and `walter update --check`;
+- opt-in privacy-scrubbed trajectory export (`walter trajectory export --verified-only`, disabled by default).
 
 Scope boundaries:
 
@@ -259,6 +281,13 @@ Scope boundaries:
 - CNC support uses explicit geometry and straight-segment sweeps; it does not infer arbitrary toolpaths, controller motion or multi-setup planning.
 - Windows packaging and native verification are currently experimental.
 
+### Heuristic Limitations
+
+- **`stl_slice_inspector`:** measures 2D wall thickness in the horizontal slice plane — walls tilted at angle θ from the Z axis appear $1/\cos\theta$ thicker. It does not replace `BOPCheck`, `audit_dfm`, or real G-code slicing in OrcaSlicer.
+- **`audit_dfm` (FDM):** thin-wall checks operate on opposing planar faces and do not cover arbitrary B-Spline or organic surfaces. Combine with `stl_slice_inspector` and OrcaSlicer for curved parts.
+- **Printed threads (`parametric_helix_thread`):** reliable for FDM at pitch ≥ 1.25 mm with a 0.4 mm nozzle. For M2–M5 functional fasteners, Golden Recipes recommend heat-set inserts (`fdm_insert_boss`) or captive nut pockets (`captive_nut_pocket`).
+- **Assembly component replacement (`replace_link_name`):** preserves `Joint` attachments only when reference face topology/names remain unchanged or when bound to skeleton `Datum`/LCS references. On radical shape changes, `strict_joints=True` cleanly rolls back the transaction and reports broken joints.
+
 ## 8. Security Model
 
 W.A.L.T.E.R. is local-first:
@@ -266,9 +295,11 @@ W.A.L.T.E.R. is local-first:
 - the FreeCAD bridge binds only to `127.0.0.1:43871`;
 - FreeCAD and the MCP client are intended to run on the same host;
 - no telemetry or cloud service is required;
-- canonical project memory stays in `.walter/project_memory.json` beside the active CAD
-  project, with a generated `.walter/MEMORY.md` view; its path requires engineer
-  confirmation before append, and MCP audit data remains host-local;
+- canonical project memory stays in `walter_docs/project_memory.json` beside the
+  active CAD project, with decision/verification logs and a generated view; its
+  path requires engineer confirmation before append, and MCP audit data remains
+  host-local (`walter doctor` warns if a legacy `.walter/project_memory.json`
+  file is detected);
 - mutating calls require the latest `state_revision` and are blocked in modal edit mode;
 - uncertain mutating requests are not retried automatically.
 

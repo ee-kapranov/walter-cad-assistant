@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from walter_bridge import __version__
-from walter_bridge.analysis import audit_geometry
+from walter_bridge.analysis import audit_geometry, brep_local_clearance
 from walter_bridge.cam import get_cam_capabilities, inspect_cam_job
 from walter_bridge.dfm import audit_dfm
 from walter_bridge.fem import get_fem_capabilities
@@ -16,6 +16,7 @@ from walter_bridge.inspector import (
     query_document_batch,
     query_sub_elements,
     resolve_document,
+    sanitize_model_string,
 )
 from walter_bridge.protocol import PROTOCOL_VERSION, WalterRpcError
 from walter_bridge.viewport import capture_viewport
@@ -47,6 +48,11 @@ def execute_read(dispatcher: Any, method: str, params: dict[str, Any]) -> dict[s
                 if bool(getattr(doc, "Partial", False))
             ),
             "active_document": document.Name if document is not None else None,
+            "active_document_file_path": (
+                sanitize_model_string(getattr(document, "FileName", "") or "") or None
+                if document is not None
+                else None
+            ),
             "state_revision": dispatcher.revisions.revision(document) if document else 0,
             "agent_status": dispatcher.agent_status.snapshot(),
         }
@@ -128,6 +134,12 @@ def execute_read(dispatcher: Any, method: str, params: dict[str, Any]) -> dict[s
             dispatcher.revisions.revision(document),
             params,
         )
+    if method == "brep_local_clearance":
+        return brep_local_clearance(
+            document,
+            dispatcher.revisions.revision(document),
+            params,
+        )
     if method == "audit_dfm":
         return audit_dfm(
             dispatcher.gui,
@@ -175,6 +187,8 @@ def execute_read(dispatcher: Any, method: str, params: dict[str, Any]) -> dict[s
             clip_plane=params.get("clip_plane"),
             resolution=params.get("resolution"),
             frame_object_name=params.get("frame_object_name"),
+            preset=params.get("preset", "custom"),
+            section_axis=params.get("section_axis"),
         )
     if method == "capture_viewport_asset":
         dispatcher._require_gui()
@@ -188,6 +202,8 @@ def execute_read(dispatcher: Any, method: str, params: dict[str, Any]) -> dict[s
             output_dir=params.get("output_dir"),
             overwrite=params.get("overwrite", False),
             frame_object_name=params.get("frame_object_name"),
+            preset=params.get("preset", "custom"),
+            section_axis=params.get("section_axis"),
         )
     raise WalterRpcError(
         "INVALID_REQUEST",

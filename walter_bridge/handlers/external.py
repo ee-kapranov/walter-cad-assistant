@@ -72,6 +72,8 @@ def execute_external(
             output_dir=params.get("output_dir"),
             overwrite=params.get("overwrite", False),
             frame_object_name=params.get("frame_object_name"),
+            preset=params.get("preset", "custom"),
+            section_axis=params.get("section_axis"),
         )
     raise AssertionError(f"Unhandled external side-effect method {method}")
 
