@@ -6,6 +6,18 @@ import math
 from itertools import combinations
 from typing import Any
 
+from walter_bridge.assembly_audit import (
+    audit_assembly_skeleton as audit_assembly_skeleton,
+)
+from walter_bridge.assembly_audit import (
+    build_assembly_skeleton_verification_payload as build_assembly_skeleton_verification_payload,
+)
+from walter_bridge.assembly_audit import (
+    classify_clearance as classify_clearance,
+)
+from walter_bridge.assembly_audit import (
+    compute_clearance_matrix as compute_clearance_matrix,
+)
 from walter_bridge.inspector import (
     extract_sub_element_shape,
     global_placement,

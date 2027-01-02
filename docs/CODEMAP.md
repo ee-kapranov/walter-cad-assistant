@@ -41,8 +41,11 @@ _no public symbols_
 ### walter_bridge/__init__.py (0.1 KB, 3 lines)
 _no public symbols_
 
-### walter_bridge/analysis.py (15.1 KB, 446 lines)
-SimpleVector:109, world_shape_copy:116, audit_geometry:338
+### walter_bridge/analysis.py (15.5 KB, 458 lines)
+SimpleVector:121, world_shape_copy:128, audit_geometry:350
+
+### walter_bridge/assembly_audit.py (44.0 KB, 1108 lines)
+classify_clearance:71, compute_clearance_matrix:105, audit_assembly_skeleton:512, build_assembly_skeleton_verification_payload:1036
 
 ### walter_bridge/banner.py (2.6 KB, 92 lines)
 strip_ansi:39, render_banner:44, write_banner:68
@@ -197,7 +200,7 @@ RoleMcpStartupRefused:42(as_dict:51), RoleWriteForbidden:63(as_dict:74), WalterM
 ### walter_mcp/tools/__init__.py (0.4 KB, 23 lines)
 _no public symbols_
 
-### walter_mcp/tools/_helpers.py (7.9 KB, 240 lines)
+### walter_mcp/tools/_helpers.py (8.8 KB, 269 lines)
 _no public symbols_
 
 ### walter_mcp/tools/analysis.py (12.6 KB, 342 lines)
@@ -206,8 +209,8 @@ audit_geometry:22, audit_dfm:148
 ### walter_mcp/tools/cam_fem.py (8.6 KB, 264 lines)
 get_fem_capabilities:21, get_cam_capabilities:28, create_cam_job:35, add_cam_toolbit:63, add_cam_operation:93, inspect_cam_job:119, export_gcode:129, run_fem_analysis:166
 
-### walter_mcp/tools/core.py (7.1 KB, 258 lines)
-bridge_hello:24, create_document:31, save_document_as:49, open_document:69, activate_document:78, get_request_status:91, set_agent_status:100, get_agent_status:128, get_background_job_status:135, cancel_background_job:151, list_toolsets:160, get_workbench_capabilities:169, get_selection:176, search_reusable_tools:194, run_reusable_tool:210, execute_freecad_python:242
+### walter_mcp/tools/core.py (7.4 KB, 265 lines)
+bridge_hello:25, create_document:32, save_document_as:50, open_document:70, activate_document:79, get_request_status:92, set_agent_status:101, get_agent_status:129, get_background_job_status:136, cancel_background_job:152, list_toolsets:161, get_workbench_capabilities:170, get_selection:177, search_reusable_tools:195, run_reusable_tool:211, execute_freecad_python:249
 
 ### walter_mcp/tools/export.py (11.6 KB, 326 lines)
 export_robotics_model:27, export_manufacturing:55, export_semantic_snapshot:124, create_techdraw_page:142, export_techdraw_pdf:178, slice_for_3d_printing:203, capture_viewport:280
@@ -245,7 +248,10 @@ resolve_compat_module:219, resolve_cam_module:234, resolve_pyside_module:239, va
 ### walter_tools/tools/__init__.py (0.0 KB, 2 lines)
 _no public symbols_
 
-### walter_tools/tools/analysis/assembly_clearance_matrix.py (1.3 KB, 41 lines)
+### walter_tools/tools/analysis/assembly_clearance_matrix.py (0.6 KB, 18 lines)
+run:8
+
+### walter_tools/tools/analysis/assembly_skeleton_audit.py (0.3 KB, 11 lines)
 run:8
 
 ### walter_tools/tools/analysis/mesh_section_inspector.py (7.0 KB, 219 lines)

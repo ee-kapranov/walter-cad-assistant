@@ -15,6 +15,7 @@ from walter_mcp.schemas import (
 )
 from walter_mcp.server import server
 from walter_mcp.tools._helpers import (
+    _auto_record_assembly_skeleton_verification,
     _auto_record_fem_result,
     _auto_record_stl_slice_verification,
 )
@@ -234,6 +235,12 @@ def run_reusable_tool(
         and isinstance(result, dict)
     ):
         _auto_record_stl_slice_verification(result, tool_params=params)
+    if (
+        tool_id == "assembly_skeleton_audit"
+        and params.get("record_verification") is True
+        and isinstance(result, dict)
+    ):
+        _auto_record_assembly_skeleton_verification(result, tool_params=params)
     return result
 
 
