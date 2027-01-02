@@ -29,6 +29,9 @@ render_codemap:83, is_up_to_date:93, main:101
 ### scripts/install_addon.py (6.8 KB, 211 lines)
 addon_targets:18, status:83, install:94, uninstall:132, parse_args:146, main:196
 
+### scripts/run_cad_evals.py (58.6 KB, 1757 lines)
+load_benchmark_catalog:31, discover_freecad_runner:51, measure_toolset_budgets:101, collect_token_report_kpis:162, run_worker:1515, aggregate_eval_results:1577, render_markdown_report:1619, write_eval_reports:1665, main:1709
+
 ### scripts/token_report.py (11.5 KB, 351 lines)
 build_report:172, write_report:238, format_kpis:285, main:316
 
