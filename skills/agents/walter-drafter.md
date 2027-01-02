@@ -18,6 +18,7 @@ mcpServers:
       - drafter
     env:
       WALTER_BRIDGE_PORT: "__WALTER_BRIDGE_PORT__"
+      WALTER_AGENT_NAME: "walter-drafter"
 ---
 
 # W.A.L.T.E.R. Drafter & Exporter

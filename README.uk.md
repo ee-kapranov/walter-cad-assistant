@@ -10,6 +10,7 @@
 
 [![Made in Ukraine](https://img.shields.io/badge/Зроблено%20в-Україні-0057b7)](#12-license-і-обмеження)
 [![FreeCAD](https://img.shields.io/badge/FreeCAD-1.1%2B-5c9dbe)](#7-поточні-межі-і-перевірена-база)
+[![Version](https://img.shields.io/badge/Release-v1.0.0-blue)](#7-поточні-межі-і-перевірена-база)
 [![Local](https://img.shields.io/badge/100%25-Local-2f7d32)](#8-модель-безпеки)
 [![Source-Available](https://img.shields.io/badge/Source--Available-License-795548)](#12-license-і-обмеження)
 
@@ -136,6 +137,40 @@ WALTER_BRIDGE_PORT може замінити стандартний port 43871
 
 </details>
 
+#### LM Studio (100% офлайн / локальна LLM)
+
+LM Studio 0.4+ може запускати W.A.L.T.E.R. повністю локально. Виконайте:
+
+```bash
+walter mcp configure lmstudio
+```
+
+або для `uvx`-запуску:
+
+```bash
+walter mcp configure lmstudio --use-uvx --toolsets local
+```
+
+Профіль `--toolsets local` експортує компактні **16 інструментів** для
+надійного виклику інструментів локальними моделями (рекомендовано **Native Tool
+Use** і контекстне вікно 16K–32K). Якщо `lms` CLI є в `PATH`, команда
+`lms chat` працює безпосередньо у вбудованому PTY-терміналі FreeCAD.
+
+### Оновлення та діагностика існуючої інсталяції
+
+```bash
+walter update
+walter update --check
+walter doctor
+```
+
+`walter update --check` і `walter doctor` перевіряють виконуваний файл MCP,
+синхронізацію скілів, цілісність `source_sha256` у `walter_tools/registry.json`,
+FTS5-індекс знань (`golden_recipes.json`), бюджет профілю `--toolsets local`
+(`<= 16`) і попереджають про застарілий `.walter/project_memory.json`.
+`walter update` зберігає існуючі налаштування `uvx` і `--toolsets` у
+`~/.lmstudio/mcp.json`.
+
 Деталі — у [посібнику з встановлення та підключення](docs/user-guide/01-install-and-connect.md).
 
 ## 4. Інженерний workflow
@@ -216,17 +251,32 @@ search_reusable_tools, run_reusable_tool
 
 </details>
 
-W.A.L.T.E.R. exposes **66 MCP tools**, а поточний registry містить **8 passing reusable `walter_tools/`** для modeling, analysis і export. Перед одноразовим `execute_freecad_python` спочатку шукайте reusable tools. Hot reload працює в запущеному процесі FreeCAD. Promotion потребує valid JSON Schema, AST-перевірки та passing native `freecadcmd` або Flatpak FreeCAD test із прив'язкою до source hash.
+W.A.L.T.E.R. **v1.0.0** експонує **77 MCP tools** (**16 інструментів** у
+компактному профілі `--toolsets local` для LM Studio 0.4+), а поточний registry
+містить **15 passing reusable `walter_tools/`** для modeling, analysis і export.
+Перед одноразовим `execute_freecad_python` спочатку шукайте reusable tools.
+Hot reload працює в запущеному процесі FreeCAD. Promotion потребує valid JSON
+Schema, AST-перевірки та passing native `freecadcmd` або Flatpak FreeCAD test із
+прив'язкою до source hash.
+
+| Категорія | Модулі `walter_tools/` |
+| --- | --- |
+| Modeling (6) | `cantilever_snap_fit`, `bolt_pattern_holes`, `enclosure_lip_and_groove`, `fdm_insert_boss`, `captive_nut_pocket`, `parametric_helix_thread` |
+| Analysis (6) | `wall_thickness_analyzer`, `assembly_clearance_matrix`, `assembly_skeleton_audit`, `mesh_section_inspector`, `mesh_to_brep_deviation`, `stl_slice_inspector` |
+| Export (3) | `verified_dxf_sheet_export`, `orca_slice_check`, `blender_render` |
 
 ## 7. Поточні межі і перевірена база
 
-W.A.L.T.E.R. локально перевірено на Flatpak FreeCAD 26.3.0 (revision 49480). Перевірена база включає:
+W.A.L.T.E.R. **v1.0.0** локально перевірено на FreeCAD 26.3.0 (revision 49480)
+через `./scripts/verify_local.sh --summary` та локальний CAD-бенчмарк
+(`scripts/run_cad_evals.py`, `BM-01`..`BM-08` 8/8 PASS). Перевірена база
+включає:
 
-- 313 pure Python unit tests;
-- Ruff і append-only ADR enforcement;
-- 54 native headless FreeCAD і `walter_tools/` tests;
-- live GUI smoke і E2E-сценарії;
-- локальну перевірку через `./scripts/verify_local.sh`.
+- pure Python unit tests, Ruff і append-only ADR enforcement;
+- native headless FreeCAD і `walter_tools/` tests;
+- 13 live GUI smoke і E2E-сценаріїв (включно з ізольованим відновленням `qa_ortho` / `qa_assembly_section`);
+- детерміновану діагностику через `walter doctor` і `walter update --check`;
+- opt-in експорт траєкторій (`walter trajectory export --verified-only`, вимкнено за замовчуванням).
 
 Межі поточного scope:
 
@@ -235,6 +285,13 @@ W.A.L.T.E.R. локально перевірено на Flatpak FreeCAD 26.3.0 (
 - CNC використовує явну геометрію й straight-segment sweeps; він не прогнозує довільний toolpath, controller motion чи multi-setup planning;
 - Windows packaging і native verification мають експериментальний статус.
 
+### Обмеження евристик
+
+- **`stl_slice_inspector`:** міряє 2D-товщину в площині перерізу — похилі стінки під кутом θ до осі Z здаються товстішими у $1/\cos\theta$ разів. Не замінює `BOPCheck`, `audit_dfm` та реальний G-code слайсер (OrcaSlicer).
+- **`audit_dfm` (FDM):** перевірка тонких стінок працює на опозитних планарних гранях і не покриває довільні B-Spline/органічні поверхні (для них обов'язкова комбінація `stl_slice_inspector` + OrcaSlicer).
+- **Друковані різьби (`parametric_helix_thread`):** надійні для FDM при кроці ≥ 1.25 мм (сопло 0.4 мм); для M2–M5 у функціональних деталях Golden Recipes рекомендують термо-вставки (`fdm_insert_boss`) або гайкові кишені (`captive_nut_pocket`).
+- **Заміна компонентів збірки (`replace_link_name`):** гарантовано зберігає `Joint` лише за збереження топології/імен опорних граней (або при прив'язці до `Datum`/LCS зі скелета); при радикальній зміні форми деталі `strict_joints=True` чесно відкотить транзакцію і покаже список зламаних шарнірів.
+
 ## 8. Модель безпеки
 
 W.A.L.T.E.R. орієнтований на локальну роботу:
@@ -242,10 +299,10 @@ W.A.L.T.E.R. орієнтований на локальну роботу:
 - bridge прослуховує лише `127.0.0.1:43871`;
 - FreeCAD і MCP-клієнт мають працювати на одному host;
 - телеметрія й хмарні сервіси не потрібні;
-- канонічна project memory зберігається в `.walter/project_memory.json` поруч
-  з активним CAD-проєктом, має згенеровану версію `.walter/MEMORY.md`; перед
-  записом W.A.L.T.E.R. запитує підтвердження exact path, а MCP audit лишається
-  локально на host;
+- канонічна project memory зберігається в `walter_docs/project_memory.json`
+  поруч з активним CAD-проєктом; перед записом W.A.L.T.E.R. запитує
+  підтвердження exact path, а MCP audit лишається локально на host
+  (`walter doctor` попереджає про застарілий `.walter/project_memory.json`);
 - mutating calls потребують актуального `state_revision` і блокуються в modal edit mode;
 - невизначені mutating requests не повторюються автоматично.
 

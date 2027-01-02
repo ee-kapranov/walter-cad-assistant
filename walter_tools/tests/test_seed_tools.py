@@ -165,6 +165,8 @@ def test_all_seed_tools_are_stable_searchable_and_deduplicated(
         "bolt_pattern_holes",
         "wall_thickness_analyzer",
         "assembly_clearance_matrix",
+        "assembly_skeleton_audit",
+        "brep_local_clearance",
         "enclosure_lip_and_groove",
         "verified_dxf_sheet_export",
         "orca_slice_check",

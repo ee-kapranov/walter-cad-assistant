@@ -18,6 +18,24 @@ _VIEW_COMMANDS = {
     "top": "viewTop",
     "right": "viewRight",
 }
+_VALID_PRESETS = ("custom", "qa_ortho", "qa_assembly_section")
+_QA_ORTHO_VIEWS = ("iso", "front", "top", "right")
+_SECTION_AXES = {
+    "x": [1.0, 0.0, 0.0],
+    "y": [0.0, 1.0, 0.0],
+    "z": [0.0, 0.0, 1.0],
+}
+_NON_SOLID_SECTION_TYPES = frozenset(
+    {
+        "Image::ImagePlane",
+        "App::Origin",
+        "App::Plane",
+        "App::Line",
+        "App::Part",
+        "Assembly::AssemblyObject",
+        "App::DocumentObjectGroup",
+    }
+)
 _CAMERA_FIELDS = (
     "viewportMapping",
     "position",
@@ -458,6 +476,95 @@ def _publish_viewport_batch(
             temporary_path.unlink(missing_ok=True)
 
 
+def _compute_section_center(document: Any) -> list[float]:
+    """Compute a volume-weighted CoM (or bbox center fallback) for QA sections."""
+    total_vol = 0.0
+    wx = 0.0
+    wy = 0.0
+    wz = 0.0
+    bbox_min = [math.inf, math.inf, math.inf]
+    bbox_max = [-math.inf, -math.inf, -math.inf]
+
+    for obj in getattr(document, "Objects", ()):
+        view_object = getattr(obj, "ViewObject", None)
+        if view_object is not None and not bool(getattr(view_object, "Visibility", True)):
+            continue
+        type_id = str(getattr(obj, "TypeId", ""))
+        if type_id in _NON_SOLID_SECTION_TYPES:
+            continue
+        if type_id.startswith("PartDesign::") and type_id != "PartDesign::Body":
+            continue
+        shape = getattr(obj, "Shape", None)
+        if shape is None:
+            continue
+        is_null = getattr(shape, "isNull", None)
+        if callable(is_null):
+            try:
+                if bool(is_null()):
+                    continue
+            except Exception:
+                continue
+
+        volume = getattr(shape, "Volume", None)
+        com = getattr(shape, "CenterOfMass", None)
+        if (
+            not isinstance(volume, bool)
+            and isinstance(volume, (int, float))
+            and math.isfinite(volume)
+            and volume > 1e-9
+            and com is not None
+        ):
+            cx = getattr(com, "x", None)
+            cy = getattr(com, "y", None)
+            cz = getattr(com, "z", None)
+            if (
+                cx is not None
+                and cy is not None
+                and cz is not None
+                and all(
+                    not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
+                    for v in (cx, cy, cz)
+                )
+            ):
+                vol_f = float(volume)
+                total_vol += vol_f
+                wx += float(cx) * vol_f
+                wy += float(cy) * vol_f
+                wz += float(cz) * vol_f
+
+        bbox = getattr(shape, "BoundBox", None)
+        if bbox is not None:
+            coords = tuple(
+                getattr(bbox, attr, None)
+                for attr in ("XMin", "XMax", "YMin", "YMax", "ZMin", "ZMax")
+            )
+            if all(
+                not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
+                for v in coords
+            ):
+                xmin, xmax, ymin, ymax, zmin, zmax = (float(v) for v in coords)
+                if xmax >= xmin and ymax >= ymin and zmax >= zmin:
+                    bbox_min[0] = min(bbox_min[0], xmin)
+                    bbox_max[0] = max(bbox_max[0], xmax)
+                    bbox_min[1] = min(bbox_min[1], ymin)
+                    bbox_max[1] = max(bbox_max[1], ymax)
+                    bbox_min[2] = min(bbox_min[2], zmin)
+                    bbox_max[2] = max(bbox_max[2], zmax)
+
+    if total_vol > 1e-9:
+        return [
+            round(wx / total_vol, 4),
+            round(wy / total_vol, 4),
+            round(wz / total_vol, 4),
+        ]
+    if all(math.isfinite(v) for v in (*bbox_min, *bbox_max)):
+        return [
+            round((bbox_min[i] + bbox_max[i]) / 2.0, 4)
+            for i in range(3)
+        ]
+    return [0.0, 0.0, 0.0]
+
+
 def capture_viewport(
     gui: Any,
     *,
@@ -469,12 +576,33 @@ def capture_viewport(
     output_dir: Any = None,
     overwrite: Any = False,
     frame_object_name: Any = None,
+    preset: Any = "custom",
+    section_axis: Any = None,
 ) -> dict[str, Any]:
     """Capture PNGs while restoring the user's camera and visual state."""
+    if not isinstance(preset, str) or preset not in _VALID_PRESETS:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"preset must be one of: {', '.join(_VALID_PRESETS)}",
+        )
+    if section_axis is not None:
+        if preset != "qa_assembly_section":
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "section_axis is only valid with preset='qa_assembly_section'",
+            )
+        if not isinstance(section_axis, str) or section_axis not in _SECTION_AXES:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"section_axis must be one of: {', '.join(_SECTION_AXES)}",
+            )
     normalized_clip_plane = (
         None if clip_plane is None else _normalize_clip_plane(clip_plane)
     )
-    view_names = ["iso"] if views is None else views
+    if preset == "qa_ortho":
+        view_names = list(_QA_ORTHO_VIEWS) if views is None else views
+    else:
+        view_names = ["iso"] if views is None else views
     if (
         not isinstance(view_names, list)
         or not view_names
@@ -561,18 +689,72 @@ def capture_viewport(
         ) from exc
     if target is None or target.ActiveView is None:
         raise WalterRpcError("INVALID_REQUEST", f"Document {target_name!r} has no active view")
+
+    section_center: list[float] | None = None
+    shots: list[dict[str, Any]] = []
+    if preset == "qa_assembly_section":
+        for name in view_names:
+            shots.append({"view": name, "label": name, "clip_plane": None})
+        section_center = _compute_section_center(target.Document)
+        if normalized_clip_plane is not None:
+            shots.append(
+                {
+                    "view": "iso",
+                    "label": "section_custom",
+                    "clip_plane": normalized_clip_plane,
+                }
+            )
+        elif section_axis is not None:
+            shots.append(
+                {
+                    "view": "iso",
+                    "label": f"section_{section_axis}",
+                    "clip_plane": {
+                        "point": list(section_center),
+                        "normal": list(_SECTION_AXES[section_axis]),
+                    },
+                }
+            )
+        else:
+            for axis in ("x", "y"):
+                shots.append(
+                    {
+                        "view": "iso",
+                        "label": f"section_{axis}",
+                        "clip_plane": {
+                            "point": list(section_center),
+                            "normal": list(_SECTION_AXES[axis]),
+                        },
+                    }
+                )
+        if len(shots) > 8:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "Total captured views including sections must not exceed 8",
+            )
+    else:
+        for name in view_names:
+            shots.append(
+                {
+                    "view": name,
+                    "label": name,
+                    "clip_plane": normalized_clip_plane,
+                }
+            )
+
+    shot_labels = [shot["label"] for shot in shots]
     destination_paths: dict[str, Path] = {}
     if output_directory is not None:
-        if len(set(view_names)) != len(view_names):
+        if len(set(shot_labels)) != len(shot_labels):
             raise WalterRpcError(
                 "INVALID_REQUEST",
                 "views must not contain duplicates when publishing assets",
             )
         destination_paths = {
-            name: (
-                output_directory / f"{target_name}-{display_mode}-{name}.png"
+            label: (
+                output_directory / f"{target_name}-{display_mode}-{label}.png"
             )
-            for name in view_names
+            for label in shot_labels
         }
         for output_path in destination_paths.values():
             if output_path.exists() and not overwrite:
@@ -582,7 +764,15 @@ def capture_viewport(
                     data={"output_path": str(output_path)},
                 )
     view = target.ActiveView
-    if normalized_clip_plane is not None:
+    has_any_clip = any(shot["clip_plane"] is not None for shot in shots)
+    uniform_clip_plane = (
+        shots[0]["clip_plane"]
+        if shots
+        and shots[0]["clip_plane"] is not None
+        and all(shot["clip_plane"] == shots[0]["clip_plane"] for shot in shots)
+        else None
+    )
+    if has_any_clip:
         has_clipping_plane = getattr(view, "hasClippingPlane", None)
         if not callable(has_clipping_plane):
             raise WalterRpcError(
@@ -603,12 +793,14 @@ def capture_viewport(
     reference_images: list[Any] = []
     active_document_name = active.Document.Name if active is not None else None
     temporary_clip_attempted = False
+    clip_active = False
 
     try:
         gui.setActiveDocument(target_name)
-        if normalized_clip_plane is not None:
+        if uniform_clip_plane is not None:
             temporary_clip_attempted = True
-            _enable_clip_plane(view, normalized_clip_plane)
+            _enable_clip_plane(view, uniform_clip_plane)
+            clip_active = True
         for obj in target.Document.Objects:
             view_object = getattr(obj, "ViewObject", None)
             if view_object is None:
@@ -625,7 +817,19 @@ def capture_viewport(
 
         images = []
         staged: list[tuple[Path, bytes]] = []
-        for name in view_names:
+        for shot in shots:
+            name = shot["view"]
+            label = shot["label"]
+            shot_clip = shot["clip_plane"]
+            if uniform_clip_plane is None:
+                if clip_active:
+                    view.toggleClippingPlane(0, False, True)
+                    view.redraw()
+                    clip_active = False
+                if shot_clip is not None:
+                    temporary_clip_attempted = True
+                    _enable_clip_plane(view, shot_clip)
+                    clip_active = True
             getattr(view, _VIEW_COMMANDS[name])()
             if display_mode == "wireframe":
                 for reference_image in reference_images:
@@ -646,7 +850,7 @@ def capture_viewport(
                     reference_image.Visibility = False
             try:
                 fd, filename = tempfile.mkstemp(
-                    prefix=f"walter-{name}-",
+                    prefix=f"walter-{label}-",
                     suffix=".png",
                 )
                 os.close(fd)
@@ -657,7 +861,7 @@ def capture_viewport(
                     "Viewport temporary file could not be allocated",
                     exc,
                     phase="temporary_file",
-                    view_name=name,
+                    view_name=label,
                 ) from exc
             try:
                 payload = _capture_png(
@@ -666,21 +870,25 @@ def capture_viewport(
                     path,
                     width_height[0],
                     width_height[1],
-                    name,
+                    label,
                 )
             finally:
                 path.unlink(missing_ok=True)
             image = {
-                "view": name,
+                "view": label,
                 "mime_type": "image/png",
                 "width": width_height[0],
                 "height": width_height[1],
                 "sha256": hashlib.sha256(payload).hexdigest(),
             }
+            if preset == "qa_assembly_section":
+                image["camera_view"] = name
+                if shot_clip is not None:
+                    image["clip_plane"] = shot_clip
             if pixel_scale_mm is not None:
                 image["pixel_scale_mm"] = pixel_scale_mm
             if output_directory is not None:
-                output_path = destination_paths[name]
+                output_path = destination_paths[label]
                 staged.append((output_path, payload))
                 image["output_path"] = str(output_path)
                 image["byte_size"] = len(payload)
@@ -704,14 +912,20 @@ def capture_viewport(
                     for output_path in destination_paths.values()
                 ],
             ) from exc
-        result = {
+        result: dict[str, Any] = {
             "doc_name": target_name,
             "display_mode": display_mode,
+            "preset": preset,
             "clip_plane": normalized_clip_plane,
             "images": images,
             **({"output_dir": str(output_directory)} if output_directory else {}),
             **({"frame_object_name": frame_object_name} if frame_object_name else {}),
         }
+        if preset == "qa_assembly_section":
+            result["section_center"] = section_center
+            result["section_planes"] = [
+                shot["clip_plane"] for shot in shots if shot["clip_plane"] is not None
+            ]
         try:
             encode_message({"jsonrpc": "2.0", "id": 0, "result": result})
         except ProtocolViolation as exc:

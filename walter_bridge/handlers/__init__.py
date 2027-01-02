@@ -14,6 +14,7 @@ _READ_METHODS = {
     "get_selection",
     "capture_viewport",
     "audit_geometry",
+    "brep_local_clearance",
     "audit_dfm",
     "get_workbench_capabilities",
     "get_fem_capabilities",

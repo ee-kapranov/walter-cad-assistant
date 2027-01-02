@@ -2,10 +2,32 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal
+
+_AGENT_IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def normalize_agent_identifier(
+    value: str | None,
+    *,
+    field_name: str = "agent_name",
+) -> str | None:
+    """Validate and normalize an optional agent or role identifier."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a string")
+    stripped = value.strip()
+    if not _AGENT_IDENTIFIER_RE.match(stripped):
+        raise ValueError(
+            f"{field_name} must be a non-empty identifier "
+            "(1-64 chars, letters/digits/._-)"
+        )
+    return stripped
 
 CORE = {
     "bridge_hello",
@@ -32,6 +54,7 @@ CORE = {
     "query_document",
     "query_sub_elements",
     "audit_geometry",
+    "brep_local_clearance",
     "get_selection",
     "search_reusable_tools",
     "list_toolsets",
@@ -116,8 +139,11 @@ READ_ONLY = {
     "query_sub_elements",
     "query_mcp_result",
     "audit_geometry",
+    "brep_local_clearance",
     "audit_dfm",
     "get_selection",
+    "get_project_memory",
+    "query_project_memory",
     "get_project_handoff",
     "get_verification_results",
     "query_verification_results",
@@ -161,6 +187,7 @@ ROLE_TOOLSETS = {
     | {
         "audit_dfm",
         "export_semantic_snapshot",
+        "append_project_memory",
         "record_verification_result",
         "save_project_handoff",
     },
@@ -171,6 +198,7 @@ ROLE_TOOLSETS = {
     | {
         "audit_dfm",
         "export_semantic_snapshot",
+        "append_project_memory",
         "record_verification_result",
         "save_project_handoff",
     },
@@ -192,6 +220,7 @@ ROLE_TOOLSETS = {
     | {
         "audit_dfm",
         "export_semantic_snapshot",
+        "append_project_memory",
         "record_verification_result",
         "save_project_handoff",
     },
@@ -199,23 +228,38 @@ ROLE_TOOLSETS = {
     | (PARTDESIGN - {"execute_freecad_python", "run_reusable_tool"})
     | ASSEMBLY
     | FASTENERS
-    | {"export_semantic_snapshot", "record_verification_result", "save_project_handoff"},
+    | {
+        "export_semantic_snapshot",
+        "append_project_memory",
+        "record_verification_result",
+        "save_project_handoff",
+    },
     "reverse_engineer": READ_ONLY
     | (PARTDESIGN - {"execute_freecad_python"})
     | {
         "audit_dfm",
         "export_semantic_snapshot",
+        "append_project_memory",
         "record_verification_result",
         "save_project_handoff",
     },
     "analyst_fem": READ_ONLY
     | FEM
-    | {"export_semantic_snapshot", "record_verification_result", "save_project_handoff"},
+    | {
+        "export_semantic_snapshot",
+        "append_project_memory",
+        "record_verification_result",
+        "save_project_handoff",
+    },
     "drafter": READ_ONLY
     | {"create_document", "save_document_as", "open_document", "activate_document"}
     | EXPORT
     | ROBOTICS
-    | {"record_verification_result", "save_project_handoff"},
+    | {
+        "append_project_memory",
+        "record_verification_result",
+        "save_project_handoff",
+    },
 }
 
 

@@ -16,7 +16,11 @@ from walter_bridge.banner import write_banner
 from walter_bridge.runtime import ensure_bridge_token
 from walter_mcp.doctor import format_doctor, lmstudio_config_path, run_doctor
 from walter_mcp.help import WalterHelpFormatter
-from walter_mcp.toolsets import get_role_profile, parse_toolsets
+from walter_mcp.toolsets import (
+    get_role_profile,
+    normalize_agent_identifier,
+    parse_toolsets,
+)
 
 SUPPORTED_CLIENTS = (
     "antigravity",
@@ -304,6 +308,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Role profile identifier that restricts MCP access",
     )
     parser.add_argument(
+        "--agent-name",
+        metavar="NAME",
+        help="Display identifier of the calling agent or subagent (for example: walter-builder)",
+    )
+    parser.add_argument(
         "--pair-bridge",
         action="store_true",
         help="Generate the local bridge pairing token and exit",
@@ -403,6 +412,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     configure.set_defaults(action="configure")
 
+    trajectory = subparsers.add_parser(
+        "trajectory",
+        add_help=False,
+        help="Export opt-in verified MCP trajectories",
+    )
+    trajectory.add_argument("trajectory_args", nargs=argparse.REMAINDER)
+    trajectory.set_defaults(action="trajectory")
+
     parser.add_argument("--stdio", action="store_true", help=argparse.SUPPRESS)
     return parser.parse_args(argv)
 
@@ -448,6 +465,25 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 1
         os.environ["WALTER_MCP_ROLE"] = role.role_id
+    agent_name = args.agent_name or os.environ.get("WALTER_AGENT_NAME")
+    if agent_name is not None:
+        try:
+            normalized_agent_name = normalize_agent_identifier(agent_name)
+        except ValueError as exc:
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "error_code": "INVALID_AGENT_NAME",
+                        "message": str(exc),
+                    },
+                    separators=(",", ":"),
+                ),
+                file=sys.stderr,
+            )
+            return 1
+        if normalized_agent_name is not None:
+            os.environ["WALTER_AGENT_NAME"] = normalized_agent_name
     if args.action == "doctor":
         write_banner(
             sys.stdout,
@@ -456,6 +492,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(format_doctor(run_doctor(port=43871)))
         return 0
+    if args.action == "trajectory":
+        from walter_mcp.trajectory import main as trajectory_main
+
+        return trajectory_main(args.trajectory_args)
     if args.action == "install-addon":
         from scripts.install_addon import main as install_main
 

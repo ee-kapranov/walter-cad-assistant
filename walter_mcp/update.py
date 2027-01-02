@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import subprocess
 import sys
@@ -10,6 +11,12 @@ import tempfile
 from pathlib import Path
 
 from walter_bridge.runtime import available_ai_clis, mcp_command, register_mcp
+from walter_mcp.doctor import (
+    check_knowledge_index,
+    check_legacy_project_memory,
+    check_local_toolset_budget,
+    check_reusable_tools_registry,
+)
 from walter_mcp.help import WalterHelpFormatter
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,6 +89,11 @@ def sync_skills(source: Path = SKILL_SOURCE, destination: Path = SKILL_DESTINATI
 
 
 def refresh_mcp_tool(root: Path = ROOT) -> Path:
+    if not (root / "pyproject.toml").is_file():
+        raise RuntimeError(
+            "walter update refreshes editable source checkouts only. "
+            "For uvx installations, run: uvx --refresh --from walter-cad-assistant walter mcp"
+        )
     uv = shutil.which("uv")
     if uv is None:
         raise RuntimeError("uv is required; install uv before running walter update")
@@ -107,6 +119,36 @@ def refresh_mcp_registrations(port: int = 43871) -> list[str]:
     return refreshed
 
 
+def _detect_lmstudio_options(config_path: Path) -> tuple[bool, str]:
+    from walter_mcp.cli import DEFAULT_LMSTUDIO_TOOLSETS
+
+    use_uvx = False
+    toolsets = DEFAULT_LMSTUDIO_TOOLSETS
+    if not config_path.is_file():
+        return use_uvx, toolsets
+    try:
+        payload = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return use_uvx, toolsets
+    servers = payload.get("mcpServers") if isinstance(payload, dict) else None
+    walter = servers.get("walter") if isinstance(servers, dict) else None
+    if not isinstance(walter, dict):
+        return use_uvx, toolsets
+    command = walter.get("command")
+    if isinstance(command, str) and Path(command).name.casefold() in {"uvx", "uvx.exe"}:
+        use_uvx = True
+    args = walter.get("args")
+    if isinstance(args, list):
+        for idx, token in enumerate(args):
+            if token == "--toolsets" and idx + 1 < len(args) and isinstance(args[idx + 1], str):
+                toolsets = args[idx + 1]
+                break
+            if isinstance(token, str) and token.startswith("--toolsets="):
+                toolsets = token.split("=", 1)[1]
+                break
+    return use_uvx, toolsets
+
+
 def refresh_lmstudio_registration(port: int = 43871) -> bool:
     from walter_mcp.cli import configure_lmstudio
     from walter_mcp.doctor import lmstudio_config_path
@@ -114,28 +156,53 @@ def refresh_lmstudio_registration(port: int = 43871) -> bool:
     config_path = lmstudio_config_path()
     if not config_path.is_file() and not config_path.parent.is_dir():
         return False
-    configure_lmstudio(config_path=config_path, port=port)
+    use_uvx, toolsets = _detect_lmstudio_options(config_path)
+    configure_lmstudio(
+        config_path=config_path,
+        port=port,
+        use_uvx=use_uvx,
+        toolsets=toolsets,
+    )
     return True
 
 
-def check_installation(root: Path = ROOT) -> list[str]:
+def check_installation(root: Path = ROOT, *, cwd: Path | None = None) -> list[str]:
+    del cwd
     problems: list[str] = []
     executable = mcp_command()
     if not executable.is_file():
         problems.append(f"MCP executable missing: {executable}")
     if not _directory_matches(root / "skills", SKILL_DESTINATION):
         problems.append(f"Installed skills differ: {SKILL_DESTINATION}")
+    for check in (
+        check_reusable_tools_registry(root),
+        check_knowledge_index(),
+        check_local_toolset_budget(),
+    ):
+        if check["status"] == "FAIL":
+            problems.append(f"{check['name']}: {check['detail']}")
     return problems
+
+
+def check_installation_warnings(*, cwd: Path | None = None) -> list[str]:
+    warnings: list[str] = []
+    legacy = check_legacy_project_memory(cwd)
+    if legacy["status"] == "WARN":
+        warnings.append(f"{legacy['name']}: {legacy['detail']} ({legacy['fix']})")
+    return warnings
 
 
 def update_installed(*, check: bool = False, port: int = 43871) -> int:
     if check:
         problems = check_installation()
+        warnings = check_installation_warnings()
+        for warning in warnings:
+            print(f"WARN: {warning}", file=sys.stderr)
         if problems:
             for problem in problems:
                 print(f"FAIL: {problem}", file=sys.stderr)
             return 1
-        print("OK: installed W.A.L.T.E.R. MCP and skills are current")
+        print("OK: installed W.A.L.T.E.R. MCP, skills, registry, and FTS5 index are current")
         return 0
 
     refresh_mcp_tool()
@@ -144,6 +211,9 @@ def update_installed(*, check: bool = False, port: int = 43871) -> int:
     registrations = refresh_mcp_registrations(port=port)
     lmstudio_refreshed = refresh_lmstudio_registration(port=port)
     problems = check_installation()
+    warnings = check_installation_warnings()
+    for warning in warnings:
+        print(f"WARN: {warning}", file=sys.stderr)
     if problems:
         for problem in problems:
             print(f"FAIL: {problem}", file=sys.stderr)

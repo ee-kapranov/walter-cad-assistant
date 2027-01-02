@@ -78,6 +78,7 @@ MCP_CATEGORY_MAP: dict[str, str] = {
     "query_sub_elements": "Inspection & Lifecycle",
     # Audit & DFM
     "audit_geometry": "Audit & DFM",
+    "brep_local_clearance": "Audit & DFM",
     "audit_dfm": "Audit & DFM",
     # FEM
     "run_fem_analysis": "FEM",

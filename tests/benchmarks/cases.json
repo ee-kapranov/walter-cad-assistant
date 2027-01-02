@@ -1,0 +1,147 @@
+{
+  "schema_version": 1,
+  "description": "Local 80/20 headless CAD benchmark suite covering native PartDesign, FDM walter_tools, STL/3MF slicing, skeleton assemblies, and isolated QA.",
+  "budget_limits": {
+    "local_max_tools": 16,
+    "local_max_avg_schema_bytes": 1900,
+    "max_python_escape_ratio": 0.05,
+    "max_interference_mm3": 0.05,
+    "max_round_trip_delta_mm": 0.01
+  },
+  "cases": [
+    {
+      "id": "BM-01",
+      "title": "Parametric L-bracket with rib, Mirrored, 2D hole grid, tail Fillet",
+      "category": "partdesign",
+      "tests": [
+        "VarSet",
+        "add_pattern(mirrored)",
+        "add_pattern(MultiTransform)",
+        "add_dressup(fillet)",
+        "varset_sweep_25pct",
+        "transaction_rollback"
+      ],
+      "acceptance": {
+        "all_sketches_dof_zero": true,
+        "bop_errors": 0,
+        "sweep_errors": 0,
+        "undo_clean": true
+      }
+    },
+    {
+      "id": "BM-02",
+      "title": "Mounting plate with conical countersunk M4 holes on DatumPlane",
+      "category": "partdesign",
+      "tests": [
+        "add_datum_plane",
+        "add_countersunk_hole_pattern(hole_cut_type='countersink', 90deg)",
+        "query_sub_elements(coordinate_space='world')"
+      ],
+      "acceptance": {
+        "expected_cone_count": 4,
+        "cone_half_angle_deg": 45.0,
+        "cone_angle_tolerance_deg": 0.5,
+        "all_sketches_dof_zero": true,
+        "bop_errors": 0
+      }
+    },
+    {
+      "id": "BM-03",
+      "title": "PCB enclosure base with 4 Ruthex M3 heat-set insert bosses and captive nut pocket",
+      "category": "fdm_part",
+      "tests": [
+        "fdm_insert_boss",
+        "captive_nut_pocket",
+        "audit_dfm(fdm)",
+        "stl_slice_inspector"
+      ],
+      "acceptance": {
+        "min_radial_wall_mm": 1.6,
+        "critical_dfm_violations": 0,
+        "stl_slice_pass": true,
+        "bop_errors": 0
+      }
+    },
+    {
+      "id": "BM-04",
+      "title": "Threaded lid and housing with printed M20x2.5 helix thread",
+      "category": "fdm_thread",
+      "tests": [
+        "parametric_helix_thread(external)",
+        "parametric_helix_thread(internal)",
+        "interference_check",
+        "stl_slice_inspector"
+      ],
+      "acceptance": {
+        "clearance_mm": 0.25,
+        "max_interference_mm3": 0.0,
+        "bop_errors": 0,
+        "stl_slice_pass": true
+      }
+    },
+    {
+      "id": "BM-05",
+      "title": "Thin-walled lofted duct with 3MF round-trip, Z/oblique slices, and OrcaSlicer check",
+      "category": "fdm_loft_export",
+      "tests": [
+        "add_loft",
+        "export_manufacturing(3mf)",
+        "stl_slice_inspector(25 Z + oblique)",
+        "slice_for_3d_printing"
+      ],
+      "acceptance": {
+        "max_round_trip_delta_mm": 0.01,
+        "min_global_wall_mm": 1.2,
+        "stl_slice_pass": true
+      }
+    },
+    {
+      "id": "BM-06",
+      "title": "Enclosure with cantilever_snap_fit, enclosure_lip_and_groove, and measure_pairs",
+      "category": "fdm_mating",
+      "tests": [
+        "enclosure_lip_and_groove",
+        "cantilever_snap_fit",
+        "audit_geometry(measure_pairs)"
+      ],
+      "acceptance": {
+        "target_clearance_mm": 0.2,
+        "clearance_tolerance_mm": 0.02,
+        "max_interference_mm3": 0.0,
+        "python_escape_count": 0
+      }
+    },
+    {
+      "id": "BM-07",
+      "title": "3-file skeleton assembly (00_master -> 01_parts -> 03_assembly)",
+      "category": "assembly",
+      "tests": [
+        "cross_doc_app_link",
+        "partial_doc_guard",
+        "add_assembly_joint",
+        "assembly_skeleton_audit",
+        "verification_log_markdown"
+      ],
+      "acceptance": {
+        "broken_links": 0,
+        "max_interference_mm3": 0.05,
+        "verification_md_written": true
+      }
+    },
+    {
+      "id": "BM-08",
+      "title": "Assembly component replacement v1->v2 with isolated QA section capture",
+      "category": "assembly_qa",
+      "tests": [
+        "add_assembly_component(replace_link_name)",
+        "strict_joints",
+        "capture_viewport(preset='qa_assembly_section')"
+      ],
+      "acceptance": {
+        "joints_valid_after_replace": true,
+        "camera_and_clip_restored": true,
+        "inline_base64_count": 0
+      }
+    }
+  ]
+}

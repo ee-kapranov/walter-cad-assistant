@@ -9,6 +9,7 @@ import stat
 import tempfile
 import threading
 import time
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from datetime import datetime, timezone
 from pathlib import Path
@@ -40,9 +41,7 @@ _SECRET_PATTERN = re.compile(
     r"|(?:AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})"
 )
 _DAG_GEOMETRY_PATTERN = re.compile(
-    r"(?ix)"
-    r"\b\d+(?:[.,]\d+)?\s*(?:mm|cm|m|in(?:ch(?:es)?)?|deg(?:ree)?s?|°)\b"
-    r"|\b(?:Body\d*|Sketch\d*|Pad\d*|Pocket\d*|Fillet\d*)\b"
+    r"\b(?:Body|Sketch|Pad|Pocket|Fillet|Chamfer|DatumPlane|SubShapeBinder)\d+\b"
 )
 _CONTROL_CHAR_PATTERN = re.compile(r"[\x00-\x1f\x7f]")
 _V1_ENTRY_FIELDS = {
@@ -368,7 +367,7 @@ class ProjectMemoryStore:
         except ProjectMemoryError as exc:
             raise ProjectMemoryError(f"{name} must be a valid ISO-8601 timestamp") from exc
 
-    def append(
+    def _build_entry(
         self,
         category: str,
         content: str,
@@ -391,8 +390,8 @@ class ProjectMemoryStore:
             )
         if _DAG_GEOMETRY_PATTERN.search(normalized_content):
             raise ProjectMemoryError(
-                "project memory stores non-DAG intent only; keep dimensions and "
-                "feature-tree objects in the live FreeCAD document"
+                "project memory stores non-DAG intent only; keep numbered "
+                "FreeCAD feature-tree object IDs in part_ref or the live document"
             )
         if _SECRET_PATTERN.search(normalized_content):
             raise ProjectMemoryError(
@@ -406,7 +405,7 @@ class ProjectMemoryStore:
         )
         normalized_part = normalize_part_ref(part_ref)
         normalized_supersedes = self._validate_supersedes(supersedes)
-        entry = {
+        return {
             "id": str(uuid4()),
             "category": normalized_category,
             "content": normalized_content,
@@ -416,6 +415,26 @@ class ProjectMemoryStore:
             "status": "active",
             "supersedes": normalized_supersedes,
         }
+
+    def append(
+        self,
+        category: str,
+        content: str,
+        *,
+        document_path: str | Path | None = None,
+        document_ref: str | None = None,
+        part_ref: str | None = None,
+        supersedes: str | None = None,
+    ) -> dict[str, Any]:
+        entry = self._build_entry(
+            category,
+            content,
+            document_path=document_path,
+            document_ref=document_ref,
+            part_ref=part_ref,
+            supersedes=supersedes,
+        )
+        normalized_supersedes = entry["supersedes"]
         with self._lock:
             entries = self._load_entries()
             if normalized_supersedes is not None:
@@ -450,6 +469,73 @@ class ProjectMemoryStore:
             "markdown_path": str(self.markdown_path),
             "entry_id": entry["id"],
             "timestamp": entry["created_at"],
+        }
+
+    def append_many(
+        self,
+        items: Sequence[Mapping[str, Any]],
+        *,
+        document_path: str | Path | None = None,
+        default_document_ref: str | None = None,
+    ) -> dict[str, Any]:
+        """Atomically validate and append a batch of entries (1..50) in one write."""
+        if not items:
+            raise ProjectMemoryError("entries must contain at least 1 item")
+        if len(items) > 50:
+            raise ProjectMemoryError("entries must contain at most 50 items")
+        created: list[dict[str, Any]] = []
+        for idx, raw in enumerate(items):
+            if not isinstance(raw, Mapping):
+                raise ProjectMemoryError(f"entries[{idx}] must be an object")
+            category = raw.get("category")
+            content = raw.get("content")
+            if not isinstance(category, str) or not isinstance(content, str):
+                raise ProjectMemoryError(
+                    f"entries[{idx}] requires string category and content"
+                )
+            item_ref = raw.get("document_ref")
+            created.append(
+                self._build_entry(
+                    category,
+                    content,
+                    document_path=document_path,
+                    document_ref=item_ref if item_ref is not None else default_document_ref,
+                    part_ref=raw.get("part_ref"),
+                    supersedes=raw.get("supersedes"),
+                )
+            )
+        with self._lock:
+            entries = self._load_entries()
+            by_id = {existing["id"]: existing for existing in entries}
+            for entry in created:
+                target_id = entry["supersedes"]
+                if target_id is not None:
+                    if target_id not in by_id:
+                        raise ProjectMemoryError(
+                            f"supersedes entry ID not found: {target_id}"
+                        )
+                    by_id[target_id]["status"] = "superseded"
+                entries.append(entry)
+                by_id[entry["id"]] = entry
+            encoded = self._encode_entries(entries)
+            if len(encoded) > self.max_bytes:
+                raise ProjectMemoryError(
+                    f"Appending batch would exceed the {self.max_bytes}-byte safety limit"
+                )
+            self._ensure_directory()
+            self._write_atomic(self.path, encoded, mode=0o600)
+            self._write_atomic(
+                self.markdown_path,
+                render_project_memory(entries).encode("utf-8"),
+                mode=0o600,
+            )
+        return {
+            "status": "appended",
+            "appended_count": len(created),
+            "entries": created,
+            "entry_ids": [entry["id"] for entry in created],
+            "path": str(self.path),
+            "markdown_path": str(self.markdown_path),
         }
 
     def ensure_scaffold(self) -> Path:
@@ -615,7 +701,8 @@ class ProjectMemoryStore:
             raise ProjectMemoryError("entry content appears to contain a secret")
         if _DAG_GEOMETRY_PATTERN.search(normalized_entry["content"]):
             raise ProjectMemoryError(
-                "project memory must not contain DAG geometry dimensions or feature-tree names"
+                "project memory must not contain numbered FreeCAD feature-tree "
+                "object IDs; use part_ref instead"
             )
         _parse_timestamp(normalized_entry["created_at"])
         normalize_document_ref(self.root, document_ref=normalized_entry["document_ref"])

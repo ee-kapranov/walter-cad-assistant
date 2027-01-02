@@ -1,4 +1,4 @@
-# ADR-0085: UA/EU Engineering Knowledge Expansion and Markdown FTS5 Indexing
+# ADR-0089: UA/EU Engineering Knowledge Expansion and Markdown FTS5 Indexing
 
 - **Status:** Accepted
 - **Date:** 2026-12-31

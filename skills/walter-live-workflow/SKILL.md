@@ -57,9 +57,9 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
 7. Prefer one atomic MCP operation for one engineering intent. Report the transaction and revision so one native Undo can revert the operation.
 8. After structural work, inspect the recomputed live DAG and use native viewport
    capture for visual verification. Append only engineer-confirmed durable facts
-   with `append_project_memory`. First show its exact `project_memory_path` and
-   ask whether that path is correct; submit the returned `confirmation_token`
-   only after explicit approval. Project memory never replaces the live DAG.
+   directly with `append_project_memory` against the active saved `.FCStd`
+   document (never for an unsaved document or from the MCP working directory).
+   Project memory never replaces the live DAG.
    Persist cross-session and cross-agent working progress with
    `save_project_handoff` into `<project_root>/walter_docs/handoff.json` /
    `HANDOFF.md` at milestone completion or before ending/resetting a session.
@@ -110,6 +110,32 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
     `compare_cad_to_photo`; repeat native corrections until `passed = true`.
     Never raise the threshold or hide mismatched geometry to force a pass.
 
+## Multi-File Project Initialization
+
+When initializing or onboarding a multi-file FreeCAD project (e.g., `Init Walter project`):
+
+1. **Bootstrap & verify root docs:** Call `bridge_hello`, `inspect_document`,
+   `get_project_memory`, and `get_project_handoff` first. Confirm that all
+   project documentation resolves to the single shared `<project_root>/walter_docs/`
+   directory (never create nested `walter_docs/` inside part or assembly subfolders).
+2. **Batch-migrate legacy memory:** If legacy `.walter/project_memory.json`
+   is detected, migrate all confirmed entries in a **single** call using
+   `append_project_memory(entries=[...])` instead of sequential single-entry calls.
+3. **Batched document inventory:** Inventory multiple open `.FCStd` files with
+   one `query_document(queries=[...], compact=True)` call, then drill into a
+   specific batch slice via `query_mcp_result(item_path="results[i].objects", ...)`.
+4. **Bounded baseline audit:** Run baseline `audit_geometry` with
+   `scope="validity_only"` or `scope="bbox_prefiltered"`, `skip_cots_step=True`,
+   and an explicit `timeout_s` instead of running full pairwise BOP across heavy
+   COTS/STEP groups on initial onboarding.
+5. **Workspace discipline:** Do not run out-of-workspace shell commands (`find`,
+   `ls`, `python`, `unzip` on external project folders) when W.A.L.T.E.R. MCP
+   tools already expose the required state — avoids unnecessary approval stalls
+   and context bloat.
+6. **Close init with revision-explicit handoff:** Save one `save_project_handoff`
+   recording explicit `audit_revision` and `live_revision` whenever activating
+   or focusing a document shifts the live revision after the baseline audit.
+
 ## Multi-File Link Lifecycle
 
 When the hybrid project standard is selected:
@@ -135,6 +161,15 @@ When the hybrid project standard is selected:
    `.fcstd.snapshot.json` companions, and store binary CAD assets with Git LFS.
    Generated manufacturing files remain in `99_exports/` and follow the
    repository's export policy.
+
+### Hybrid Workflow with O.S.C.A.R.
+
+For FreeCAD projects, **O.S.C.A.R.** is used only for isolated rebuilds of
+individual parts or scans (with `rebuild.py` verification and a manual script
+review gate before running generated scripts). Integration into multi-file
+assemblies, cross-file links, live DAG edits, verification runs, and
+`<project_root>/walter_docs/` memory/handoff/verification state always goes
+through **W.A.L.T.E.R.**
 
 This skill does not define pre-mutation engineering alignment,
 geometry-construction strategy, sketch constraint policy, analysis, exports,

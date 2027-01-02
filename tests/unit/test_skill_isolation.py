@@ -282,3 +282,27 @@ def test_skill_files_have_no_forbidden_legacy_references() -> None:
         if forbidden.casefold() in content
     ]
     assert found == []
+
+
+def test_modify_in_place_over_recreate_policy_is_consistent() -> None:
+    native_modeling = (
+        SKILLS / "walter-native-modeling" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+    design_alignment = (
+        SKILLS / "walter-design-alignment" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+    builder = (SKILLS / "agents" / "walter-builder.md").read_text(encoding="utf-8")
+    orchestrator = (SKILLS / "agents" / "walter.md").read_text(encoding="utf-8")
+
+    assert "Modify in place before recreating" in native_modeling
+    assert "repairing any resulting recompute, TNP, or dress-up issues" in native_modeling
+    assert "demonstrably more reasonable" in native_modeling
+
+    assert "in-place parametric modification" in design_alignment
+    assert "state the reason briefly in the plan" in design_alignment
+
+    assert "in-place parametric edits" in builder
+    assert "demonstrably less reasonable" in builder
+
+    assert "in-place parametric modification" in orchestrator
+    assert "demonstrably more reasonable" in orchestrator

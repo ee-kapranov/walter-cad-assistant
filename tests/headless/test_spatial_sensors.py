@@ -384,3 +384,93 @@ def test_audit_geometry_measure_pairs_and_selection_distance(
     )
 
     assert bridge.revisions.revision(document) == rev_before
+
+
+def test_brep_local_clearance_identical_global_boundbox(
+    bridge_session: tuple[BridgeDispatcher, Any],
+) -> None:
+    bridge, document = bridge_session
+
+    # Two interlocking shapes with identical global BoundBox [0,0,0]..[40,20,10]:
+    # - Touching flange at x=[0, 2] (so global distToShape == 0.0)
+    # - Clear internal gap of 1.5 mm near x=20 (part A ends at y=8.5, part B starts at y=10.0)
+    # - Local protruding collision boss near x=35 (overlap volume > 0)
+    flange_a = Part.makeBox(2.0, 20.0, 10.0, App.Vector(0.0, 0.0, 0.0))
+    body_a = Part.makeBox(38.0, 8.5, 10.0, App.Vector(2.0, 0.0, 0.0))
+    boss_a = Part.makeBox(2.0, 3.0, 4.0, App.Vector(34.0, 8.5, 3.0))  # extends to y=11.5
+    shape_a = flange_a.fuse(body_a).fuse(boss_a)
+
+    flange_b = Part.makeBox(2.0, 20.0, 10.0, App.Vector(0.0, 0.0, 0.0))
+    body_b = Part.makeBox(38.0, 10.0, 10.0, App.Vector(2.0, 10.0, 0.0))
+    shape_b = flange_b.fuse(body_b)
+
+    obj_a = document.addObject("Part::Feature", "FrameA")
+    obj_a.Shape = shape_a
+    obj_b = document.addObject("Part::Feature", "FrameB")
+    obj_b.Shape = shape_b
+    document.recompute()
+
+    # Confirm both solids share the exact same global BoundBox
+    bb_a = obj_a.Shape.BoundBox
+    bb_b = obj_b.Shape.BoundBox
+    assert bb_a.XMin == pytest.approx(bb_b.XMin, abs=1e-4)
+    assert bb_a.YMin == pytest.approx(bb_b.YMin, abs=1e-4)
+    assert bb_a.ZMin == pytest.approx(bb_b.ZMin, abs=1e-4)
+    assert bb_a.XMax == pytest.approx(bb_b.XMax, abs=1e-4)
+    assert bb_a.YMax == pytest.approx(bb_b.YMax, abs=1e-4)
+    assert bb_a.ZMax == pytest.approx(bb_b.ZMax, abs=1e-4)
+    assert obj_a.Shape.distToShape(obj_b.Shape)[0] == pytest.approx(0.0, abs=1e-4)
+
+    rev_before = bridge.revisions.revision(document)
+
+    # ROI 1: Clear internal gap region around x=20 (gap = 1.5 mm) with section plane at z=5
+    clear_res = bridge.execute(
+        "brep_local_clearance",
+        {
+            "object_names": ["FrameA", "FrameB"],
+            "region_box": [15.0, 4.0, 1.0, 25.0, 16.0, 9.0],
+            "min_required_clearance_mm": 1.0,
+            "section_plane": {"point": [20.0, 10.0, 5.0], "normal": [0.0, 0.0, 1.0]},
+        },
+    )
+    assert clear_res["verification_scope"] == "brep_local_3d"
+    assert clear_res["passed"] is True
+    assert clear_res["interference"] is False
+    clear_pair = clear_res["pairs"][0]
+    assert clear_pair["status"] == "clear"
+    assert clear_pair["local_distance_mm"] == pytest.approx(1.5, abs=1e-4)
+    assert clear_pair["section_in_plane"] is True
+    assert clear_pair["section_distance_mm"] == pytest.approx(1.5, abs=1e-4)
+    assert clear_pair["section_overlap"] is False
+
+    # ROI 2: Colliding boss region around x=35 (2.0 x 1.5 x 4.0 = 12.0 mm^3 overlap)
+    hit_res = bridge.execute(
+        "brep_local_clearance",
+        {
+            "object_names": ["FrameA", "FrameB"],
+            "center": [35.0, 10.5, 5.0],
+            "half_extents": [4.0, 4.0, 4.0],
+        },
+    )
+    assert hit_res["passed"] is False
+    assert hit_res["interference"] is True
+    hit_pair = hit_res["pairs"][0]
+    assert hit_pair["status"] == "interference"
+    assert hit_pair["fit_class"] == "interference"
+    assert hit_pair["local_common_volume_mm3"] == pytest.approx(12.0, abs=1e-3)
+
+    # ROI 3: Outside both solids
+    out_res = bridge.execute(
+        "brep_local_clearance",
+        {
+            "object_names": ["FrameA", "FrameB"],
+            "center": [100.0, 100.0, 100.0],
+            "radius": 5.0,
+        },
+    )
+    assert out_res["passed"] is True
+    assert out_res["pairs"][0]["status"] == "outside_region"
+    assert out_res["pairs"][0]["fit_class"] == "outside_region"
+    assert out_res["min_clearance_mm"] is None
+
+    assert bridge.revisions.revision(document) == rev_before

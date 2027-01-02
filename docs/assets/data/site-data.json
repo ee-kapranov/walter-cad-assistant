@@ -2,22 +2,22 @@
   "project": {
     "name": "W.A.L.T.E.R.",
     "full_name": "Workbench Assistant for Live Topology, Engineering & Review",
-    "protocol_version": "0.5.0",
+    "protocol_version": "1.0.0",
     "bridge_host": "127.0.0.1",
     "bridge_port": 43871,
     "freecad_version": "1.1.1"
   },
   "counts": {
-    "mcp_tools": 76,
-    "reusable_tools": 14,
-    "adrs": 84,
-    "unit_tests": 621,
-    "headless_tests": 92,
+    "mcp_tools": 77,
+    "reusable_tools": 16,
+    "adrs": 89,
+    "unit_tests": 696,
+    "headless_tests": 103,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
   "mcp_categories": {
-    "Audit & DFM": 2,
+    "Audit & DFM": 3,
     "Inspection & Lifecycle": 31,
     "CAM": 6,
     "FEM": 1,
@@ -37,6 +37,30 @@
       "optional_params": [
         "interference_threshold",
         "measure_pairs",
+        "scope",
+        "skip_cots_step",
+        "timeout_s",
+        "doc_name"
+      ]
+    },
+    {
+      "name": "brep_local_clearance",
+      "category": "Audit & DFM",
+      "description": "Verify local OpenCASCADE B-Rep clearance/interference inside a world-space 3D ROI.",
+      "required_params": [
+        "object_names"
+      ],
+      "optional_params": [
+        "region_box",
+        "center",
+        "half_extents",
+        "radius",
+        "section_plane",
+        "interference_threshold",
+        "min_required_clearance_mm",
+        "contact_max_mm",
+        "tight_fit_max_mm",
+        "clearance_fit_max_mm",
         "doc_name"
       ]
     },
@@ -473,7 +497,7 @@
     {
       "name": "capture_viewport",
       "category": "Inspection & Lifecycle",
-      "description": "Capture native FreeCAD views, optionally staging PNGs for O.S.C.A.R. without images.",
+      "description": "Capture native FreeCAD views, optionally using QA presets or staging PNGs for O.S.C.A.R.",
       "required_params": [],
       "optional_params": [
         "doc_name",
@@ -484,6 +508,8 @@
         "output_dir",
         "overwrite",
         "frame_object_name",
+        "preset",
+        "section_axis",
         "stage_for_oscar",
         "return_images"
       ]
@@ -507,6 +533,8 @@
         "tool_names",
         "methods",
         "statuses",
+        "agent_names",
+        "agent_roles",
         "trace_id",
         "contains",
         "since",
@@ -577,16 +605,18 @@
     {
       "name": "append_project_memory",
       "category": "Inspection & Lifecycle",
-      "description": "Stage or confirm one active-document, non-DAG decision-log entry.",
-      "required_params": [
-        "category",
-        "content"
-      ],
+      "description": "Append one or a batch of engineer-confirmed, non-DAG decision entries.",
+      "required_params": [],
       "optional_params": [
+        "category",
+        "content",
+        "entries",
         "document_ref",
         "part_ref",
         "supersedes",
-        "confirmation_token"
+        "confirmation_token",
+        "project_dir",
+        "document_path"
       ]
     },
     {
@@ -614,6 +644,10 @@
         "active_files",
         "document_ref",
         "state_revision",
+        "audit_revision",
+        "live_revision",
+        "project_dir",
+        "document_path",
         "agent"
       ]
     },
@@ -662,6 +696,8 @@
         "metrics",
         "defects",
         "document_ref",
+        "project_dir",
+        "document_path",
         "source"
       ]
     },
@@ -1039,7 +1075,7 @@
     {
       "name": "add_assembly_component",
       "category": "Assembly & SheetMetal",
-      "description": "Link a component into an Assembly (same-doc or via source_doc_name / DocName#ObjectName).",
+      "description": "Link a component into an Assembly or safely replace an existing link.",
       "required_params": [
         "component_name",
         "expected_revision"
@@ -1049,6 +1085,8 @@
         "object_name",
         "label",
         "source_doc_name",
+        "replace_link_name",
+        "strict_joints",
         "doc_name"
       ]
     },
@@ -1301,12 +1339,12 @@
     {
       "id": "assembly_clearance_matrix",
       "category": "analysis",
-      "description": "Report pairwise world-space clearances and interference volumes.",
+      "description": "Report pairwise clearances, fit bands, and interference volumes.",
       "tags": [
         "assembly",
         "clearance",
+        "fit",
         "interference",
-        "collision",
         "analysis"
       ],
       "test_status": "passing",
@@ -1548,6 +1586,44 @@
         "body_name",
         "thread_type",
         "length_mm"
+      ]
+    },
+    {
+      "id": "assembly_skeleton_audit",
+      "category": "analysis",
+      "description": "Audit assembly skeleton docs, links, binders, expressions, joints, and fit clearances.",
+      "tags": [
+        "assembly",
+        "skeleton",
+        "partialdoc",
+        "clearance",
+        "analysis"
+      ],
+      "test_status": "passing",
+      "verified_freecad_version": "1.1.1",
+      "native_objects_created": [],
+      "required_params": []
+    },
+    {
+      "id": "brep_local_clearance",
+      "category": "analysis",
+      "description": "Read-only local OpenCASCADE B-Rep clearance, Z-band section slicing, and protrusion check between two objects without mutating the document.",
+      "tags": [
+        "clearance",
+        "brep",
+        "protrusion",
+        "tangent",
+        "z-slice",
+        "qa",
+        "analysis",
+        "read-only"
+      ],
+      "test_status": "passing",
+      "verified_freecad_version": "1.1.1",
+      "native_objects_created": [],
+      "required_params": [
+        "source_object_name",
+        "target_object_name"
       ]
     }
   ],
@@ -2660,8 +2736,74 @@
       ]
     },
     {
+      "id": "ADR-0084",
+      "href": "adr/0084-safe-assembly-component-replacement.md",
+      "title": "Safe Assembly Component Replacement with Joint Validation and Rollback",
+      "status": "Accepted",
+      "date": "2027-01-01",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "tests",
+        "docs"
+      ]
+    },
+    {
       "id": "ADR-0085",
-      "href": "adr/0085-ua-eu-engineering-knowledge-and-markdown-fts5.md",
+      "href": "adr/0085-streamlined-decision-log-recording.md",
+      "title": "Streamlined Decision Log Recording and Role Toolset Exposure",
+      "status": "Accepted",
+      "date": "2027-01-02",
+      "affected_modules": [
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0086",
+      "href": "adr/0086-opt-in-verified-trajectory-logging.md",
+      "title": "Opt-In Verified Trajectory JSONL Logging and Privacy Scrubbing",
+      "status": "Accepted",
+      "date": "2027-01-02",
+      "affected_modules": [
+        "walter_mcp",
+        "tests",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0087",
+      "href": "adr/0087-brep-local-clearance-and-visual-triggers-math.md",
+      "title": "Local B-Rep Clearance Verification and Visual-Triggers-Math QA Contract",
+      "status": "Accepted",
+      "date": "2027-01-02",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0088",
+      "href": "adr/0088-subagent-role-visibility.md",
+      "title": "End-to-End Subagent and Role Visibility",
+      "status": "Accepted",
+      "date": "2027-01-01",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
+    },
+    {
+      "id": "ADR-0089",
+      "href": "adr/0089-ua-eu-engineering-knowledge-and-markdown-fts5.md",
       "title": "UA/EU Engineering Knowledge Expansion and Markdown FTS5 Indexing",
       "status": "Accepted",
       "date": "2026-12-31",
@@ -2678,11 +2820,11 @@
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 621,
-    "unit_test_functions": 452,
-    "unit_test_files": 43,
-    "headless_tests": 92,
-    "headless_test_files": 19,
+    "unit_tests": 696,
+    "unit_test_functions": 506,
+    "unit_test_files": 47,
+    "headless_tests": 103,
+    "headless_test_files": 21,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",
       "tests/gui/run_phase5_launch_smoke.py",

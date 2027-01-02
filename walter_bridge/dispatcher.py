@@ -102,6 +102,8 @@ class QueuedCall:
     future: Future[dict[str, Any]]
     request_id: str | None = None
     deadline_ms: int | None = None
+    agent_role: str | None = None
+    agent_name: str | None = None
 
 
 @dataclass(slots=True)
@@ -178,6 +180,8 @@ class BridgeDispatcher:
         params: dict[str, Any],
         *,
         session_mode: str = "write",
+        agent_role: str | None = None,
+        agent_name: str | None = None,
     ) -> Future[dict[str, Any]]:
         enforce_session_mode(method, session_mode)
         future: Future[dict[str, Any]] = Future()
@@ -212,6 +216,8 @@ class BridgeDispatcher:
             future,
             request_id=request_id,
             deadline_ms=deadline_ms,
+            agent_role=agent_role,
+            agent_name=agent_name,
         )
         self._set_active_request(call, "queued")
         self._queue.put(call)
@@ -284,7 +290,15 @@ class BridgeDispatcher:
                     self._background_calls[job.job_id] = call
                 continue
             try:
-                result = self.execute(call.method, call.params)
+                if call.agent_role is None and call.agent_name is None:
+                    result = self.execute(call.method, call.params)
+                else:
+                    result = self.execute(
+                        call.method,
+                        call.params,
+                        agent_role=call.agent_role,
+                        agent_name=call.agent_name,
+                    )
                 call.future.set_result(result)
                 if call.request_id is not None:
                     self._journal_update(
@@ -306,7 +320,14 @@ class BridgeDispatcher:
                 processed += 1
         return processed
 
-    def execute(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    def execute(
+        self,
+        method: str,
+        params: dict[str, Any],
+        *,
+        agent_role: str | None = None,
+        agent_name: str | None = None,
+    ) -> dict[str, Any]:
         """Execute a validated call on the Qt main thread."""
         inferred_state = self._inferred_status(method)
         active_job_id = self.agent_status.snapshot()["active_job_id"]
@@ -315,15 +336,24 @@ class BridgeDispatcher:
             self.agent_status.set(
                 inferred_state,
                 self._stage_label(method, params),
+                agent_name=agent_name,
+                agent_role=agent_role,
             )
         try:
-            return self._execute(method, params)
+            return self._execute(
+                method,
+                params,
+                agent_role=agent_role,
+                agent_name=agent_name,
+            )
         except BaseException as exc:
             if getattr(exc, "error_code", None) == "BUSY_IN_EDIT_MODE":
                 preserve_status = True
                 self.agent_status.set(
                     "paused_edit_mode",
                     "Waiting for FreeCAD edit mode to close",
+                    agent_name=agent_name,
+                    agent_role=agent_role,
                 )
             raise
         finally:
@@ -336,7 +366,19 @@ class BridgeDispatcher:
             ):
                 self.agent_status.idle()
 
-    def _execute(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    def _execute(
+        self,
+        method: str,
+        params: dict[str, Any],
+        *,
+        agent_role: str | None = None,
+        agent_name: str | None = None,
+    ) -> dict[str, Any]:
+        agent_fields: dict[str, Any] = {}
+        if agent_role is not None:
+            agent_fields["agent_role"] = agent_role
+        if agent_name is not None:
+            agent_fields["agent_name"] = agent_name
         if method in _JOURNALED_METHODS:
             started = time.perf_counter()
             summary = None
@@ -360,6 +402,7 @@ class BridgeDispatcher:
                         "status": "aborted",
                         "duration_ms": round((time.perf_counter() - started) * 1000, 3),
                         "error_code": getattr(exc, "error_code", "INTERNAL_ERROR"),
+                        **agent_fields,
                         **({"summary": summary} if summary is not None else {}),
                     }
                 )
@@ -370,17 +413,30 @@ class BridgeDispatcher:
                     "status": "committed",
                     "duration_ms": round((time.perf_counter() - started) * 1000, 3),
                     "state_revision": result.get("state_revision"),
+                    **agent_fields,
                     **({"summary": summary} if summary is not None else {}),
                 }
             )
             return result
+        if method == "set_agent_status":
+            return self._set_agent_status(
+                params,
+                agent_role=agent_role,
+                agent_name=agent_name,
+            )
         return execute_read(self, method, params)
 
     @staticmethod
     def _inferred_status(method: str) -> str | None:
-        if method in {"inspect_document", "query_document", "query_sub_elements", "get_selection"}:
+        if method in {
+            "inspect_document",
+            "query_document",
+            "query_sub_elements",
+            "get_selection",
+            "capture_viewport",
+        }:
             return "inspecting"
-        if method in {"audit_geometry", "audit_dfm"}:
+        if method in {"audit_geometry", "brep_local_clearance", "audit_dfm"}:
             return "auditing"
         if method == "run_fem_analysis":
             return "solving"
@@ -396,7 +452,13 @@ class BridgeDispatcher:
         suffix = f" ({object_name})" if isinstance(object_name, str) else ""
         return f"{method.replace('_', ' ')}{suffix}"[:160]
 
-    def _set_agent_status(self, params: dict[str, Any]) -> dict[str, Any]:
+    def _set_agent_status(
+        self,
+        params: dict[str, Any],
+        *,
+        agent_role: str | None = None,
+        agent_name: str | None = None,
+    ) -> dict[str, Any]:
         state = params.get("state")
         label = params.get("stage_label", "")
         ttl = params.get("ttl_seconds", 60)
@@ -406,7 +468,13 @@ class BridgeDispatcher:
                 "state and stage_label must be strings",
             )
         try:
-            return self.agent_status.set(state, label, ttl_seconds=ttl)
+            return self.agent_status.set(
+                state,
+                label,
+                ttl_seconds=ttl,
+                agent_name=agent_name,
+                agent_role=agent_role,
+            )
         except (TypeError, ValueError) as exc:
             raise WalterRpcError("INVALID_REQUEST", str(exc)) from exc
 
@@ -486,13 +554,18 @@ class BridgeDispatcher:
 
     def _set_active_request(self, call: QueuedCall, status: str) -> None:
         with self._active_request_lock:
-            self._active_requests[id(call)] = {
+            entry: dict[str, Any] = {
                 "method": call.method,
                 "status": status,
                 "queued_at": (
                     self._active_requests.get(id(call), {}).get("queued_at") or time.monotonic()
                 ),
             }
+            if call.agent_role is not None:
+                entry["agent_role"] = call.agent_role
+            if call.agent_name is not None:
+                entry["agent_name"] = call.agent_name
+            self._active_requests[id(call)] = entry
 
     def _clear_active_request(self, call: QueuedCall) -> None:
         with self._active_request_lock:
