@@ -115,7 +115,7 @@ class WalterClient:
         *,
         host: str = "127.0.0.1",
         port: int | None = None,
-        timeout: float = 10.0,
+        timeout: float | None = None,
         auth_token: str | None = None,
         session_mode: str = "write",
     ) -> None:
@@ -124,13 +124,18 @@ class WalterClient:
         raw_port = port if port is not None else int(os.environ.get("WALTER_BRIDGE_PORT", "43871"))
         if not 1 <= raw_port <= 65535:
             raise ValueError(f"Invalid Walter bridge port: {raw_port}")
-        if timeout <= 0 or timeout > 60:
+        resolved_timeout = (
+            float(os.environ.get("WALTER_BRIDGE_TIMEOUT", "10.0"))
+            if timeout is None
+            else timeout
+        )
+        if resolved_timeout <= 0 or resolved_timeout > 60:
             raise ValueError("timeout must be greater than zero and at most 60 seconds")
         if session_mode not in {"read_only", "write"}:
             raise ValueError("session_mode must be 'read_only' or 'write'")
         self.host = host
         self.port = raw_port
-        self.timeout = timeout
+        self.timeout = resolved_timeout
         self.auth_token = auth_token
         self.session_mode = session_mode
         self._auth_token_explicit = auth_token is not None

@@ -26,27 +26,21 @@ def resolve_project_root(
     *,
     project_rooted: bool = False,
 ) -> Path:
-    """Resolve a project, retaining legacy document memory behavior by default."""
+    """Resolve the canonical project root containing `walter_docs/` (ADR-0038)."""
     path = Path(doc_path).expanduser()
     path = path.resolve() if path.is_absolute() else (Path.cwd() / path).resolve()
-    if not project_rooted:
-        start = path.parent
-        candidate = start
-        for _ in range(5):
-            if candidate.name in KNOWN_CAD_SUBFOLDERS:
-                return candidate.parent
-            if candidate.parent == candidate:
-                break
-            candidate = candidate.parent
-        return start
     start = path.parent if path.is_file() or path.suffix.casefold() == ".fcstd" else path
     home = Path.home().resolve()
     candidate = start
     while True:
-        if (candidate / "walter_docs").is_dir() or (candidate / ".git").exists():
-            return candidate
         if candidate.name in KNOWN_CAD_SUBFOLDERS:
             return candidate.parent
+        if (candidate / "walter_docs").is_dir() or any(
+            (candidate / sub).is_dir() for sub in KNOWN_CAD_SUBFOLDERS
+        ):
+            return candidate
+        if project_rooted and (candidate / ".git").exists():
+            return candidate
         if candidate == home or candidate.parent == candidate:
             break
         candidate = candidate.parent

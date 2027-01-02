@@ -132,6 +132,14 @@ class ResultFilterCondition(_StrictModel):
     value: Any = None
 
 
+class ProjectMemoryEntryInput(_StrictModel):
+    category: Literal["constraint", "decision", "note", "preference", "workflow"]
+    content: Annotated[str, Field(min_length=1, max_length=8_000)]
+    document_ref: Annotated[str | None, Field(min_length=1)] = None
+    part_ref: Annotated[str | None, Field(min_length=1)] = None
+    supersedes: Annotated[str | None, Field(min_length=1)] = None
+
+
 class FemForceLoad(_StrictModel):
     type: Literal["force"]
     references: Annotated[

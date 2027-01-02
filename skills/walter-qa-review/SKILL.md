@@ -6,6 +6,12 @@ description: Review native geometry with BOP and collision audits, multi-view or
 # Native QA review
 
 1. After a structural edit, inspect the live document again and run `audit_geometry` on the affected internal object `Name` values.
+   For heavy COTS/STEP groups (e.g., `Toolhead_COTS_STEP`), run assembly-level
+   `audit_geometry` with `skip_cots_step=True`, `scope="bbox_prefiltered"` (or
+   `"validity_only"` for baseline onboarding), and an explicit `timeout_s`.
+   Audit heavy COTS/STEP groups in isolation once and cache the verdict in
+   `walter_docs/verification.json` / `VERIFICATION.md`; do not re-run full
+   pairwise BOP on unchanged COTS unless the group or a mating interface changes.
 2. Treat invalid BOP state, non-manifold solids, multi-solid Bodies, or thresholded collisions as stop conditions until corrected.
 3. Prefer exact B-Rep queries (`audit_geometry`, `query_document`) before
    rendering. When visual checks are needed, call `capture_viewport` with a

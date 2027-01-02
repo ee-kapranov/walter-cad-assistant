@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import time
 from itertools import combinations
 from typing import Any
 
@@ -39,6 +40,87 @@ MAX_BOP_CHECK_FACES = 1500
 MAX_MEASURE_PAIRS = 32
 MAX_LOCAL_CLEARANCE_OBJECTS = 16
 DEFAULT_SECTION_TOLERANCE_MM = 1e-4
+VALID_AUDIT_SCOPES = frozenset({"full", "validity_only", "bbox_prefiltered"})
+MIN_AUDIT_TIMEOUT_S = 1.0
+MAX_AUDIT_TIMEOUT_S = 120.0
+COTS_COMPOUND_FACE_THRESHOLD = 500
+
+
+def _validate_scope(value: Any) -> str:
+    if value is None:
+        return "full"
+    if not isinstance(value, str) or value not in VALID_AUDIT_SCOPES:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"scope must be one of {sorted(VALID_AUDIT_SCOPES)}",
+            data={"scope": value},
+        )
+    return value
+
+
+def _validate_timeout_s(value: Any) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "timeout_s must be a finite number between 1.0 and 120.0",
+        )
+    result = float(value)
+    if not math.isfinite(result) or result < MIN_AUDIT_TIMEOUT_S or result > MAX_AUDIT_TIMEOUT_S:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"timeout_s must be between {MIN_AUDIT_TIMEOUT_S} and {MAX_AUDIT_TIMEOUT_S}",
+            data={"timeout_s": result},
+        )
+    return result
+
+
+def _bboxes_overlap(first_shape: Any, second_shape: Any) -> bool:
+    first_box = getattr(first_shape, "BoundBox", None)
+    second_box = getattr(second_shape, "BoundBox", None)
+    if first_box is None or second_box is None:
+        return True
+    try:
+        return not (
+            float(first_box.XMax) < float(second_box.XMin)
+            or float(second_box.XMax) < float(first_box.XMin)
+            or float(first_box.YMax) < float(second_box.YMin)
+            or float(second_box.YMax) < float(first_box.YMin)
+            or float(first_box.ZMax) < float(second_box.ZMin)
+            or float(second_box.ZMax) < float(first_box.ZMin)
+        )
+    except Exception:
+        return True
+
+
+def _is_cots_or_step_object(
+    document: Any,
+    obj: Any,
+    shape: Any | None = None,
+) -> tuple[bool, str | None]:
+    if _same_body_target(document, obj) is not None:
+        return False, None
+    linked_obj = getattr(obj, "LinkedObject", None)
+    linked_doc = getattr(linked_obj, "Document", None) if linked_obj is not None else None
+    linked_file = str(getattr(linked_doc, "FileName", "") or "")
+    name_label = f"{getattr(obj, 'Name', '')} {getattr(obj, 'Label', '')}".casefold()
+    combined = f"{linked_file.casefold()} {name_label}"
+    if "90_library_cots" in combined:
+        return True, "COTS_LIBRARY_REFERENCE"
+    if ".step" in combined or ".stp" in combined:
+        return True, "STEP_REFERENCE"
+    type_id = str(getattr(obj, "TypeId", "") or "")
+    if type_id.startswith("App::Link") or type_id.startswith("Part::Feature"):
+        target_shape = shape if shape is not None else getattr(obj, "Shape", None)
+        if target_shape is not None and not getattr(target_shape, "isNull", lambda: True)():
+            face_count = len(getattr(target_shape, "Faces", ()))
+            shape_type = str(getattr(target_shape, "ShapeType", ""))
+            if face_count > MAX_BOP_CHECK_FACES:
+                return True, "HIGH_FACE_COUNT_EXTERNAL_OR_PART_FEATURE"
+            if shape_type == "Compound" and face_count >= COTS_COMPOUND_FACE_THRESHOLD:
+                return True, "HEAVY_COMPOUND_EXTERNAL_OR_PART_FEATURE"
+    return False, None
 
 
 def _object_names(value: Any) -> list[str]:
@@ -364,6 +446,10 @@ def audit_geometry(
     threshold = _threshold(
         params.get("interference_threshold", DEFAULT_INTERFERENCE_THRESHOLD)
     )
+    scope = _validate_scope(params.get("scope", "full"))
+    skip_cots_step = bool(params.get("skip_cots_step", False))
+    timeout_s = _validate_timeout_s(params.get("timeout_s"))
+    deadline = (time.monotonic() + timeout_s) if timeout_s is not None else None
     distance_measurements = _measure_pairs(document, params.get("measure_pairs"))
     objects = []
     for name in names:
@@ -375,8 +461,29 @@ def audit_geometry(
                 data={"object_name": name},
             )
         objects.append(obj)
-    groups: dict[str, list[tuple[Any, Any, Any | None]]] = {}
     warnings: list[dict[str, Any]] = []
+    skipped_objects: list[dict[str, Any]] = []
+    if skip_cots_step:
+        kept_objects = []
+        for obj in objects:
+            is_cots, reason = _is_cots_or_step_object(document, obj)
+            if is_cots:
+                skipped_objects.append({"Name": obj.Name, "reason": reason})
+                warnings.append(
+                    {
+                        "code": "COTS_STEP_OBJECT_SKIPPED",
+                        "object_name": obj.Name,
+                        "reason": reason,
+                        "message": (
+                            f"Skipped heavy COTS/STEP object {obj.Name!r} "
+                            "because skip_cots_step=True."
+                        ),
+                    }
+                )
+            else:
+                kept_objects.append(obj)
+        objects = kept_objects
+    groups: dict[str, list[tuple[Any, Any, Any | None]]] = {}
     for obj in objects:
         body_target = _same_body_target(document, obj)
         if body_target is None:
@@ -419,10 +526,15 @@ def audit_geometry(
         for obj in objects
     ]
     force_bop_check = bool(params.get("force_bop_check", False))
-    object_results = [
-        _shape_result(obj, shape, force_bop_check=force_bop_check)
-        for obj, shape in selected_world_objects
-    ]
+    degraded = False
+    object_results: list[dict[str, Any]] = []
+    for obj, shape in selected_world_objects:
+        if deadline is not None and time.monotonic() >= deadline:
+            degraded = True
+            break
+        object_results.append(
+            _shape_result(obj, shape, force_bop_check=force_bop_check)
+        )
     for item in object_results:
         if item["bop_check"].get("skipped"):
             warnings.append(
@@ -434,18 +546,70 @@ def audit_geometry(
                     "message": item["bop_check"]["messages"][0],
                 }
             )
-    pairs = [
-        _pair_result(first, first_shape, second, second_shape, threshold)
-        for (first, first_shape), (second, second_shape) in combinations(
-            pair_world_objects,
-            2,
+    pairs: list[dict[str, Any]] = []
+    all_pairs = list(combinations(pair_world_objects, 2))
+    total_pair_count = 0 if scope == "validity_only" else len(all_pairs)
+    if scope == "validity_only":
+        warnings.append(
+            {
+                "code": "PAIRWISE_INTERFERENCE_SKIPPED_BY_SCOPE",
+                "message": (
+                    "Pairwise solid interference checks were skipped because "
+                    "scope='validity_only'."
+                ),
+            }
         )
-    ]
+    else:
+        for (first, first_shape), (second, second_shape) in all_pairs:
+            if deadline is not None and time.monotonic() >= deadline:
+                degraded = True
+                break
+            if scope == "bbox_prefiltered" and not _bboxes_overlap(
+                first_shape, second_shape
+            ):
+                pairs.append(
+                    {
+                        "first": first.Name,
+                        "second": second.Name,
+                        "common_volume": 0.0,
+                        "interference_threshold": threshold,
+                        "classification": "clear",
+                        "interference": False,
+                        "prefiltered_by_bbox": True,
+                    }
+                )
+            else:
+                pairs.append(
+                    _pair_result(first, first_shape, second, second_shape, threshold)
+                )
+    if degraded:
+        warnings.append(
+            {
+                "code": "AUDIT_TIME_BUDGET_EXCEEDED",
+                "timeout_s": timeout_s,
+                "completed_object_count": len(object_results),
+                "total_object_count": len(selected_world_objects),
+                "completed_pair_count": len(pairs),
+                "total_pair_count": total_pair_count,
+                "message": (
+                    "Geometry audit reached its cooperative time budget and "
+                    "returned a partial result."
+                ),
+                "hint": (
+                    "Narrow scope with scope='bbox_prefiltered' or "
+                    "scope='validity_only', set skip_cots_step=True for heavy "
+                    "COTS/STEP nodes, or inspect a targeted 3D ROI with "
+                    "brep_local_clearance."
+                ),
+            }
+        )
     result: dict[str, Any] = {
         "doc_name": document.Name,
         "file_path": sanitize_model_string(getattr(document, "FileName", "") or "") or None,
         "state_revision": state_revision,
         "interference_threshold": threshold,
+        "scope": scope,
+        "degraded": degraded,
         "objects": object_results,
         "pairs": pairs,
         "valid_geometry": all(item["valid_geometry"] for item in object_results),
@@ -460,6 +624,16 @@ def audit_geometry(
             ),
         ),
     }
+    if degraded:
+        result["partial"] = True
+        result["timeout_s"] = timeout_s
+        result["completed_object_count"] = len(object_results)
+        result["total_object_count"] = len(selected_world_objects)
+        result["completed_pair_count"] = len(pairs)
+        result["total_pair_count"] = total_pair_count
+        result["skipped_pairs_count"] = max(0, total_pair_count - len(pairs))
+    if skipped_objects:
+        result["skipped_objects"] = skipped_objects
     if distance_measurements is not None:
         result["distance_measurements"] = distance_measurements
     return result

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -582,21 +583,48 @@ class McpAuditLog:
             item["error_code"] = record.get("error_code")
         return item
 
-    @staticmethod
-    def _resolve_dot_path(value: Any, path: str) -> tuple[bool, Any]:
+    _BRACKET_SEGMENT_RE = re.compile(r"^([^\[\]]*)((?:\[\d+\])+)$")
+    _BRACKET_INDEX_RE = re.compile(r"\[(\d+)\]")
+
+    @classmethod
+    def _parse_path_tokens(cls, path: str) -> list[str | int]:
         segments = path.split(".")
         if not segments or len(segments) > 10 or any(not seg for seg in segments):
             raise ValueError(f"invalid dot-path {path!r}")
-        current = value
+        tokens: list[str | int] = []
         for segment in segments:
-            if isinstance(current, Mapping):
-                if segment not in current:
+            if "[" not in segment and "]" not in segment:
+                tokens.append(segment)
+                continue
+            match = cls._BRACKET_SEGMENT_RE.fullmatch(segment)
+            if match is None:
+                raise ValueError(f"invalid dot-path {path!r}")
+            key_part, brackets = match.groups()
+            if key_part:
+                tokens.append(key_part)
+            for idx_str in cls._BRACKET_INDEX_RE.findall(brackets):
+                tokens.append(int(idx_str))
+        if not tokens or len(tokens) > 12:
+            raise ValueError(f"invalid dot-path {path!r}")
+        return tokens
+
+    @classmethod
+    def _resolve_dot_path(cls, value: Any, path: str) -> tuple[bool, Any]:
+        tokens = cls._parse_path_tokens(path)
+        current = value
+        for token in tokens:
+            if isinstance(token, int):
+                if not isinstance(current, list) or token < 0 or token >= len(current):
                     return False, None
-                current = current[segment]
+                current = current[token]
+            elif isinstance(current, Mapping):
+                if token not in current:
+                    return False, None
+                current = current[token]
             elif isinstance(current, list):
-                if not segment.isdigit():
+                if not token.isdigit():
                     return False, None
-                idx = int(segment)
+                idx = int(token)
                 if idx < 0 or idx >= len(current):
                     return False, None
                 current = current[idx]

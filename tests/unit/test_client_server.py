@@ -1338,6 +1338,12 @@ def test_verification_tools_and_auto_recording(
         timeout: float | None = None,
     ) -> dict[str, Any]:
         del params, timeout
+        if method == "walter.hello":
+            return {
+                "active_document": "Bracket",
+                "active_document_file_path": str(document),
+                "state_revision": 6,
+            }
         if method == "inspect_document":
             return {"file_path": str(document)}
         if method == "audit_geometry":
@@ -1478,8 +1484,12 @@ def test_project_handoff_mcp_tools_round_trip(
 
     class _FakeClient:
         def call(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-            assert method == "inspect_document"
-            return {"has_active_document": True, "file_path": str(doc_path)}
+            assert method == "walter.hello"
+            return {
+                "active_document": "Bracket",
+                "active_document_file_path": str(doc_path),
+                "state_revision": 12,
+            }
 
     monkeypatch.setattr("walter_mcp.server.client", _FakeClient())
 
@@ -2133,9 +2143,13 @@ def test_project_knowledge_tools_resolve_active_saved_document(
     monkeypatch.setattr(
         "walter_mcp.server.client.call",
         lambda method, params=None, **_kwargs: (
-            {"file_path": str(document)}
-            if method == "inspect_document"
-            else pytest.fail((method, params))
+            {
+                "active_document": "bracket",
+                "active_document_file_path": str(document),
+                "state_revision": 1,
+            }
+            if method == "walter.hello"
+            else pytest.fail(f"Unexpected method: {method} ({params})")
         ),
     )
 
@@ -2402,6 +2416,75 @@ def test_audit_query_result_filters_projects_and_sorts(tmp_path: Path) -> None:
     # Invalid dot-path raises ValueError
     with pytest.raises(ValueError, match="dot-path"):
         audit.query_result(result_id=result_id, select=["bad..path"])
+
+
+def test_audit_query_result_supports_bracket_array_indexing_on_batch_query_document(
+    tmp_path: Path,
+) -> None:
+    audit = McpAuditLog(tmp_path / "audit.jsonl")
+    result_id = audit.store_result(
+        method="query_document",
+        bridge_request_id=77,
+        result={
+            "batch": True,
+            "count": 4,
+            "results": [
+                {"doc_name": "Doc0", "objects": [{"Name": "Part0", "TypeId": "PartDesign::Body"}]},
+                {"doc_name": "Doc1", "objects": [{"Name": "Part1", "TypeId": "PartDesign::Body"}]},
+                {"doc_name": "Doc2", "objects": [{"Name": "Part2", "TypeId": "App::VarSet"}]},
+                {
+                    "doc_name": "Assembly___Full",
+                    "objects": [
+                        {"Name": "Frame", "TypeId": "App::Link", "volume": 120.0},
+                        {"Name": "Toolhead_COTS_STEP", "TypeId": "Part::Feature", "volume": 450.0},
+                        {"Name": "Gantry", "TypeId": "App::Link", "volume": 310.0},
+                    ],
+                },
+            ],
+        },
+    )
+    assert result_id is not None
+
+    # Bracket indexing on batched query_document result
+    queried = audit.query_result(
+        result_id=result_id,
+        item_path="results[3].objects",
+        where=[{"field": "volume", "op": "gte", "value": 200.0}],
+        select=["Name", "TypeId", "volume"],
+        sort_by="volume",
+        descending=True,
+    )
+    assert queried["found"] is True
+    assert queried["item_path"] == "results[3].objects"
+    assert queried["total_count"] == 3
+    assert queried["matched_count"] == 2
+    assert queried["items"] == [
+        {"Name": "Toolhead_COTS_STEP", "TypeId": "Part::Feature", "volume": 450.0},
+        {"Name": "Gantry", "TypeId": "App::Link", "volume": 310.0},
+    ]
+
+    # Deep chained bracket indexing
+    nested_name = audit.query_result(
+        result_id=result_id,
+        item_path="results[3].objects[0].Name",
+    )
+    assert nested_name["value"] == "Frame"
+
+    # Backward-compatible dot-numeric indexing
+    dot_numeric = audit.query_result(
+        result_id=result_id,
+        item_path="results.3.objects",
+    )
+    assert dot_numeric["total_count"] == 3
+
+    # Out-of-bounds index raises ValueError matching item_path
+    with pytest.raises(ValueError, match="item_path"):
+        audit.query_result(result_id=result_id, item_path="results[99].objects")
+
+    # Malformed bracket syntax raises ValueError matching dot-path
+    for bad_path in ("results[]", "results[-1]", "results[abc]", "results[0", "results[0]extra"):
+        with pytest.raises(ValueError, match="dot-path"):
+            audit.query_result(result_id=result_id, item_path=bad_path)
 
 
 def _make_compact_faces_payload(count: int) -> dict[str, Any]:

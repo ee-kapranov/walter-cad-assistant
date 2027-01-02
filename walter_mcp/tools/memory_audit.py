@@ -12,10 +12,12 @@ from walter_mcp import server as _srv
 from walter_mcp.project_handoff import ProjectHandoffStore
 from walter_mcp.project_memory import ProjectMemoryError, ProjectMemoryStore, normalize_part_ref
 from walter_mcp.schemas import (
+    ProjectMemoryEntryInput,
     ResultFilterCondition,
 )
 from walter_mcp.server import server
 from walter_mcp.tools._helpers import (
+    _active_document_context,
     _active_project_document_path,
     _active_project_memory_target,
     _project_handoff_store,
@@ -219,30 +221,64 @@ def query_project_memory(
 
 @server.tool()
 def append_project_memory(
-    category: Literal["constraint", "decision", "note", "preference", "workflow"],
-    content: Annotated[str, Field(min_length=1, max_length=8_000)],
+    category: Literal["constraint", "decision", "note", "preference", "workflow"] | None = None,
+    content: Annotated[str, Field(min_length=1, max_length=8_000)] | None = None,
+    entries: Annotated[
+        list[ProjectMemoryEntryInput],
+        Field(min_length=1, max_length=50),
+    ]
+    | None = None,
     document_ref: Annotated[str | None, Field(min_length=1)] = None,
     part_ref: Annotated[str | None, Field(min_length=1)] = None,
     supersedes: Annotated[str | None, Field(min_length=1)] = None,
     confirmation_token: Annotated[str | None, Field(min_length=1)] = None,
+    project_dir: Annotated[str | None, Field(min_length=1)] = None,
+    document_path: Annotated[str | None, Field(min_length=1)] = None,
 ) -> dict[str, Any]:
-    """Append one engineer-confirmed, non-DAG decision entry for the active saved document."""
+    """Append one or a batch of engineer-confirmed, non-DAG decision entries."""
     del confirmation_token  # Retained as an optional parameter for backward compatibility.
-    store, document_path, active_document_ref = _active_project_memory_target()
+    if entries is not None:
+        if category is not None or content is not None:
+            raise ProjectMemoryError(
+                "Pass either (category, content) or entries, not both"
+            )
+        store, resolved_document_path, active_document_ref = _active_project_memory_target(
+            project_dir=project_dir,
+            document_path=document_path,
+        )
+        appended = store.append_many(
+            [item.model_dump() for item in entries],
+            document_path=resolved_document_path,
+            default_document_ref=document_ref or active_document_ref,
+        )
+        return {
+            **appended,
+            "active_document_path": resolved_document_path,
+            "project_dir": str(store.root),
+            "project_memory_path": str(store.path),
+        }
+    if category is None or content is None:
+        raise ProjectMemoryError(
+            "Both category and content are required when entries is not provided"
+        )
+    store, resolved_document_path, active_document_ref = _active_project_memory_target(
+        project_dir=project_dir,
+        document_path=document_path,
+    )
     resolved_ref = document_ref or active_document_ref
     resolved_part = normalize_part_ref(part_ref)
     resolved_supersedes = ProjectMemoryStore._validate_supersedes(supersedes)
     appended = store.append(
         category,
         content,
-        document_path=document_path,
+        document_path=resolved_document_path,
         document_ref=resolved_ref,
         part_ref=resolved_part,
         supersedes=resolved_supersedes,
     )
     return {
         **appended,
-        "active_document_path": document_path,
+        "active_document_path": resolved_document_path,
         "project_dir": str(store.root),
         "project_memory_path": str(store.path),
     }
@@ -287,14 +323,28 @@ def save_project_handoff(
     | None = None,
     document_ref: Annotated[str | None, Field(min_length=1)] = None,
     state_revision: Annotated[int | None, Field(ge=0)] = None,
+    audit_revision: Annotated[int | None, Field(ge=0)] = None,
+    live_revision: Annotated[int | None, Field(ge=0)] = None,
+    project_dir: Annotated[str | None, Field(min_length=1)] = None,
+    document_path: Annotated[str | None, Field(min_length=1)] = None,
     agent: Annotated[str, Field(min_length=1, max_length=120)] = "walter",
 ) -> dict[str, Any]:
     """Save portable cross-session handoff state into the active project's walter_docs/."""
-    document_path = _active_project_document_path()
-    store = ProjectHandoffStore.for_document(document_path)
+    resolved_live_rev = live_revision
+    resolved_doc_path = document_path
+    if project_dir is None and document_path is None:
+        resolved_doc_path, bridge_live_rev = _active_document_context()
+        if resolved_live_rev is None:
+            resolved_live_rev = bridge_live_rev
+        store = ProjectHandoffStore.for_document(resolved_doc_path)
+    else:
+        store = _project_handoff_store(
+            project_dir=project_dir,
+            document_path=document_path,
+        )
     resolved_ref = document_ref or normalize_document_ref(
         store.root,
-        document_path=document_path,
+        document_path=resolved_doc_path,
     )
     return store.save(
         goal=goal,
@@ -303,9 +353,11 @@ def save_project_handoff(
         next_steps=next_steps,
         open_questions=open_questions,
         active_files=active_files,
-        document_path=document_path,
+        document_path=resolved_doc_path,
         document_ref=resolved_ref,
         state_revision=state_revision,
+        audit_revision=audit_revision,
+        live_revision=resolved_live_rev,
         agent=agent,
     )
 
@@ -402,20 +454,29 @@ def record_verification_result(
     metrics: dict[str, Any] | None = None,
     defects: list[dict[str, Any]] | None = None,
     document_ref: Annotated[str | None, Field(min_length=1)] = None,
+    project_dir: Annotated[str | None, Field(min_length=1)] = None,
+    document_path: Annotated[str | None, Field(min_length=1)] = None,
     source: Annotated[str, Field(min_length=1, max_length=120)] = "manual",
 ) -> dict[str, Any]:
     """Record one verification result for the active saved FCStd document."""
-    document_path = _active_project_document_path()
-    store = VerificationLogStore.for_document(document_path)
+    if project_dir is None and document_path is None:
+        resolved_doc_path: str | None = _active_project_document_path()
+        store = VerificationLogStore.for_document(resolved_doc_path)
+    else:
+        resolved_doc_path = document_path
+        store = _verification_log_store(
+            project_dir=project_dir,
+            document_path=document_path,
+        )
     resolved_ref = document_ref or normalize_document_ref(
         store.root,
-        document_path=document_path,
+        document_path=resolved_doc_path,
     )
     return store.append(
         check_type=check_type,
         status=status,
         summary=summary,
-        document_path=document_path,
+        document_path=resolved_doc_path,
         document_ref=resolved_ref,
         part_ref=part_ref,
         state_revision=state_revision,
@@ -458,13 +519,13 @@ def search_engineering_knowledge(
 ) -> list[dict[str, Any]]:
     """Search global knowledge and optional visible project memory with provenance."""
     if scope == "project" and project_dir is None and document_path is None:
-        inspection = _srv.client.call("inspect_document")
-        document_path = inspection.get("file_path")
-        if not isinstance(document_path, str) or not document_path.strip():
+        try:
+            document_path = _active_project_document_path()
+        except ProjectMemoryError as exc:
             raise ProjectMemoryError(
                 "A saved active FCStd document or explicit project_dir is required "
                 "for project-scoped knowledge search"
-            )
+            ) from exc
     return _srv.search_local_engineering_knowledge(
         query,
         process=process,
@@ -497,13 +558,13 @@ def record_engineering_lesson(
 ) -> dict[str, Any]:
     """Persist one validated lesson in global or project-scoped memory."""
     if scope == "project" and project_dir is None and document_path is None:
-        inspection = _srv.client.call("inspect_document")
-        document_path = inspection.get("file_path")
-        if not isinstance(document_path, str) or not document_path.strip():
+        try:
+            document_path = _active_project_document_path()
+        except ProjectMemoryError as exc:
             raise ProjectMemoryError(
                 "A saved active FCStd document or explicit project_dir is required "
                 "before recording a project lesson"
-            )
+            ) from exc
     if scope == "project" and project_dir is None and document_path is None:
         raise ProjectMemoryError(
             "project_dir or document_path is required before recording a project lesson"

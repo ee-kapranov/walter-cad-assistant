@@ -34,14 +34,39 @@ def _project_memory_store(
 
 
 
-def _active_project_document_path() -> str:
-    inspection = _srv.client.call("inspect_document")
-    document_path = inspection.get("file_path")
-    if not isinstance(document_path, str) or not document_path.strip():
+def _active_document_context() -> tuple[str, int | None]:
+    """Return `(resolved_file_path, live_state_revision)` via lightweight `walter.hello`."""
+    hello = _srv.client.call("walter.hello")
+    raw_rev = hello.get("state_revision")
+    live_rev = (
+        raw_rev
+        if isinstance(raw_rev, int) and not isinstance(raw_rev, bool) and raw_rev >= 0
+        else None
+    )
+    if "active_document_file_path" in hello:
+        file_path = hello.get("active_document_file_path")
+    else:
+        inspection = _srv.client.call("inspect_document")
+        file_path = inspection.get("file_path")
+        if live_rev is None:
+            fallback_rev = inspection.get("state_revision")
+            live_rev = (
+                fallback_rev
+                if isinstance(fallback_rev, int)
+                and not isinstance(fallback_rev, bool)
+                and fallback_rev >= 0
+                else None
+            )
+    if not isinstance(file_path, str) or not file_path.strip():
         raise ProjectMemoryError(
             "A saved active FCStd document is required for project memory"
         )
-    return str(Path(document_path).expanduser().resolve())
+    return str(Path(file_path).expanduser().resolve()), live_rev
+
+
+def _active_project_document_path() -> str:
+    document_path, _live_rev = _active_document_context()
+    return document_path
 
 
 
@@ -258,12 +283,28 @@ def _auto_record_assembly_skeleton_verification(
 
 
 
-def _active_project_memory_target() -> tuple[ProjectMemoryStore, str, str]:
-    document_path = _active_project_document_path()
-    store = ProjectMemoryStore.for_document(document_path)
-    return (
-        store,
-        str(Path(document_path).expanduser().resolve()),
-        normalize_document_ref(store.root, document_path=document_path),
-    )
+def _active_project_memory_target(
+    *,
+    project_dir: str | None = None,
+    document_path: str | None = None,
+) -> tuple[ProjectMemoryStore, str | None, str]:
+    if project_dir is None and document_path is None:
+        document_path = _active_project_document_path()
+    if document_path is not None:
+        resolved_doc_path = str(Path(document_path).expanduser().resolve())
+        store = ProjectMemoryStore.for_document(resolved_doc_path)
+        if (
+            project_dir is not None
+            and store.root != Path(project_dir).expanduser().resolve()
+        ):
+            raise ProjectMemoryError(
+                "project_dir does not match the root resolved from document_path"
+            )
+        return (
+            store,
+            resolved_doc_path,
+            normalize_document_ref(store.root, document_path=resolved_doc_path),
+        )
+    assert project_dir is not None
+    return ProjectMemoryStore(Path(project_dir)), None, "*"
 

@@ -16,6 +16,7 @@ from walter_bridge.inspector import (
     query_document_batch,
     query_sub_elements,
     resolve_document,
+    sanitize_model_string,
 )
 from walter_bridge.protocol import PROTOCOL_VERSION, WalterRpcError
 from walter_bridge.viewport import capture_viewport
@@ -47,6 +48,11 @@ def execute_read(dispatcher: Any, method: str, params: dict[str, Any]) -> dict[s
                 if bool(getattr(doc, "Partial", False))
             ),
             "active_document": document.Name if document is not None else None,
+            "active_document_file_path": (
+                sanitize_model_string(getattr(document, "FileName", "") or "") or None
+                if document is not None
+                else None
+            ),
             "state_revision": dispatcher.revisions.revision(document) if document else 0,
             "agent_status": dispatcher.agent_status.snapshot(),
         }
