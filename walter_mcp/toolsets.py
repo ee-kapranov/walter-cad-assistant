@@ -118,6 +118,8 @@ READ_ONLY = {
     "audit_geometry",
     "audit_dfm",
     "get_selection",
+    "get_project_memory",
+    "query_project_memory",
     "get_project_handoff",
     "get_verification_results",
     "query_verification_results",
@@ -161,6 +163,7 @@ ROLE_TOOLSETS = {
     | {
         "audit_dfm",
         "export_semantic_snapshot",
+        "append_project_memory",
         "record_verification_result",
         "save_project_handoff",
     },
@@ -171,6 +174,7 @@ ROLE_TOOLSETS = {
     | {
         "audit_dfm",
         "export_semantic_snapshot",
+        "append_project_memory",
         "record_verification_result",
         "save_project_handoff",
     },
@@ -192,6 +196,7 @@ ROLE_TOOLSETS = {
     | {
         "audit_dfm",
         "export_semantic_snapshot",
+        "append_project_memory",
         "record_verification_result",
         "save_project_handoff",
     },
@@ -199,23 +204,38 @@ ROLE_TOOLSETS = {
     | (PARTDESIGN - {"execute_freecad_python", "run_reusable_tool"})
     | ASSEMBLY
     | FASTENERS
-    | {"export_semantic_snapshot", "record_verification_result", "save_project_handoff"},
+    | {
+        "export_semantic_snapshot",
+        "append_project_memory",
+        "record_verification_result",
+        "save_project_handoff",
+    },
     "reverse_engineer": READ_ONLY
     | (PARTDESIGN - {"execute_freecad_python"})
     | {
         "audit_dfm",
         "export_semantic_snapshot",
+        "append_project_memory",
         "record_verification_result",
         "save_project_handoff",
     },
     "analyst_fem": READ_ONLY
     | FEM
-    | {"export_semantic_snapshot", "record_verification_result", "save_project_handoff"},
+    | {
+        "export_semantic_snapshot",
+        "append_project_memory",
+        "record_verification_result",
+        "save_project_handoff",
+    },
     "drafter": READ_ONLY
     | {"create_document", "save_document_as", "open_document", "activate_document"}
     | EXPORT
     | ROBOTICS
-    | {"record_verification_result", "save_project_handoff"},
+    | {
+        "append_project_memory",
+        "record_verification_result",
+        "save_project_handoff",
+    },
 }
 
 

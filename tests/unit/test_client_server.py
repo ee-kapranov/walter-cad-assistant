@@ -570,7 +570,7 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
     assert "not observable in the MCP audit log" in mcp_server.instructions
     assert "get_project_memory" in mcp_server.instructions
     assert "append_project_memory" in mcp_server.instructions
-    assert "show the returned active-document project_memory_path" in mcp_server.instructions
+    assert "record it directly with append_project_memory" in mcp_server.instructions
     assert "start the W.A.L.T.E.R. bridge" in mcp_server.instructions
 
     tools = {tool.name: tool for tool in asyncio.run(mcp_server.list_tools())}
@@ -1271,26 +1271,16 @@ def test_project_memory_requires_active_path_confirmation(
         else {},
     )
 
-    staged = append_project_memory_tool(
-        category="decision",
-        content="Use a common manufacturing datum strategy.",
-    )
-
-    assert staged["status"] == "confirmation_required"
-    assert staged["requires_engineer_confirmation"] is True
-    assert staged["active_document_path"] == str(document)
-    assert staged["project_memory_path"] == str(
-        document.parent / "walter_docs" / "decisions.json"
-    )
-    assert not Path(staged["project_memory_path"]).exists()
-
     appended = append_project_memory_tool(
         category="decision",
         content="Use a common manufacturing datum strategy.",
-        confirmation_token=staged["confirmation_token"],
     )
 
     assert appended["status"] == "appended"
+    assert appended["active_document_path"] == str(document)
+    assert appended["project_memory_path"] == str(
+        document.parent / "walter_docs" / "decisions.json"
+    )
     assert appended["document_ref"] == "Bracket.FCStd"
     assert appended["part_ref"] == "*"
     assert Path(appended["path"]).is_file()
@@ -1310,32 +1300,19 @@ def test_project_memory_supports_part_ref_and_supersedes_confirmation(
         else {},
     )
 
-    first_staged = append_project_memory_tool(
-        category="decision",
-        content="Use PETG for the clamp.",
-        part_ref="Body_Clamp",
-    )
     first = append_project_memory_tool(
         category="decision",
         content="Use PETG for the clamp.",
         part_ref="Body_Clamp",
-        confirmation_token=first_staged["confirmation_token"],
     )
-    second_staged = append_project_memory_tool(
-        category="decision",
-        content="Switch clamp material to ABS for thermal stability.",
-        part_ref="Body_Clamp",
-        supersedes=first["entry_id"],
-    )
-    assert second_staged["part_ref"] == "Body_Clamp"
-    assert second_staged["supersedes"] == first["entry_id"]
     second = append_project_memory_tool(
         category="decision",
         content="Switch clamp material to ABS for thermal stability.",
         part_ref="Body_Clamp",
         supersedes=first["entry_id"],
-        confirmation_token=second_staged["confirmation_token"],
+        confirmation_token="legacy-optional-token",
     )
+    assert second["status"] == "appended"
     assert second["supersedes"] == first["entry_id"]
     assert second["part_ref"] == "Body_Clamp"
 
@@ -1560,7 +1537,7 @@ def test_project_memory_reads_from_active_document_not_mcp_directory(
     )
 
 
-def test_project_memory_rejects_confirmation_after_active_document_changes(
+def test_project_memory_routes_append_to_current_active_document(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1577,20 +1554,24 @@ def test_project_memory_rejects_confirmation_after_active_document_changes(
         else {},
     )
 
-    staged = append_project_memory_tool(
+    first_entry = append_project_memory_tool(
         category="workflow",
         content="Run manufacturing review after the native model is stable.",
     )
     active["path"] = second
+    second_entry = append_project_memory_tool(
+        category="decision",
+        content="Use stainless fasteners for the second project.",
+    )
 
-    with pytest.raises(ProjectMemoryError, match="changed"):
-        append_project_memory_tool(
-            category="workflow",
-            content="Run manufacturing review after the native model is stable.",
-            confirmation_token=staged["confirmation_token"],
-        )
-    assert not (first.parent / "walter_docs" / "decisions.json").exists()
-    assert not (second.parent / "walter_docs" / "decisions.json").exists()
+    assert first_entry["project_memory_path"] == str(
+        first.parent / "walter_docs" / "decisions.json"
+    )
+    assert second_entry["project_memory_path"] == str(
+        second.parent / "walter_docs" / "decisions.json"
+    )
+    assert (first.parent / "walter_docs" / "decisions.json").is_file()
+    assert (second.parent / "walter_docs" / "decisions.json").is_file()
 
 
 def test_mcp_viewport_preserves_image_metadata(monkeypatch: pytest.MonkeyPatch) -> None:

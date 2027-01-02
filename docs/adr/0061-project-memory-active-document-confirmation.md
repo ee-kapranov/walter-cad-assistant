@@ -72,3 +72,7 @@ also had no explicit path-confirmation step for the engineer.
   `<project_root>/walter_docs/decisions.json` and `DECISIONS.md` (with read
   fallback for legacy `.walter/project_memory.json`). Active-document targeting
   and two-phase path confirmation remain unchanged.
+- 2027-01-02: Per-entry two-phase `confirmation_token` staging superseded by
+  ADR-0085 in favor of direct active-document writes (matching ADR-0073 and
+  ADR-0077). Active-document targeting and unsaved-document rejection remain
+  unchanged.

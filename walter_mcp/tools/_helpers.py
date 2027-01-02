@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import threading
 from pathlib import Path
 from typing import Any
 
@@ -11,10 +10,6 @@ from walter_mcp import server as _srv
 from walter_mcp.project_handoff import ProjectHandoffError, ProjectHandoffStore
 from walter_mcp.project_memory import ProjectMemoryError, ProjectMemoryStore
 from walter_mcp.verification_log import VerificationLogError, VerificationLogStore
-
-_PROJECT_MEMORY_CONFIRMATION_TTL_SECONDS = 10 * 60
-_project_memory_confirmations: dict[str, dict[str, Any]] = {}
-_project_memory_confirmations_lock = threading.Lock()
 
 
 def _project_memory_store(

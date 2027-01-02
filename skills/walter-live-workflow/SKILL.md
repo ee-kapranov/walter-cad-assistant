@@ -57,9 +57,9 @@ description: Inspect, open, activate, or safely edit the live FreeCAD document, 
 7. Prefer one atomic MCP operation for one engineering intent. Report the transaction and revision so one native Undo can revert the operation.
 8. After structural work, inspect the recomputed live DAG and use native viewport
    capture for visual verification. Append only engineer-confirmed durable facts
-   with `append_project_memory`. First show its exact `project_memory_path` and
-   ask whether that path is correct; submit the returned `confirmation_token`
-   only after explicit approval. Project memory never replaces the live DAG.
+   directly with `append_project_memory` against the active saved `.FCStd`
+   document (never for an unsaved document or from the MCP working directory).
+   Project memory never replaces the live DAG.
    Persist cross-session and cross-agent working progress with
    `save_project_handoff` into `<project_root>/walter_docs/handoff.json` /
    `HANDOFF.md` at milestone completion or before ending/resetting a session.

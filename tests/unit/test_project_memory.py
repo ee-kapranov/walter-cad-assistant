@@ -192,7 +192,6 @@ def test_project_memory_uses_active_file_directory_instead_of_git_root(
         ("note", "password = hunter2"),
         ("note", "-----BEGIN OPENSSH PRIVATE KEY-----"),
         ("note", "token: ghp_" + "a" * 24),
-        ("constraint", "Maintain a 1.2 mm minimum wall."),
         ("note", "Duplicate Body001 and Sketch002 from the live DAG."),
     ],
 )
@@ -207,6 +206,27 @@ def test_project_memory_rejects_invalid_or_secret_content(
         store.append(category, content)
 
     assert not store.path.exists()
+
+
+def test_project_memory_accepts_units_and_plain_english_terms(
+    tmp_path: Path,
+) -> None:
+    store = ProjectMemoryStore(tmp_path)
+    first = store.append(
+        "constraint",
+        "FDM with 0.4 mm nozzle, 1.2 mm minimum wall, 0.3 mm clearance, 45 deg overhang limit.",
+    )
+    second = store.append(
+        "decision",
+        "Use PETG for the main body and avoid sharp fillets in CNC pockets.",
+    )
+
+    markdown = store.markdown_path.read_text(encoding="utf-8")
+    assert first["status"] == "appended"
+    assert second["status"] == "appended"
+    assert "0.4 mm nozzle" in markdown
+    assert "main body" in markdown
+    assert "CNC pockets" in markdown
 
 
 @pytest.mark.parametrize(

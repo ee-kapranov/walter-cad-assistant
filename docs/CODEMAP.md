@@ -185,19 +185,19 @@ build_parser:13, main:44
 ### walter_mcp/project_handoff.py (20.1 KB, 563 lines)
 ProjectHandoffError:59, render_project_handoff:192, ProjectHandoffStore:276(for_document:313, docs_dir:327, path:331, markdown_path:335, ensure_scaffold:448, read:470, save:487)
 
-### walter_mcp/project_memory.py (27.0 KB, 694 lines)
-ProjectMemoryError:62, default_project_root:70, normalize_part_ref:91, render_project_memory:118, ProjectMemoryStore:201(from_environment:228, for_document:232, read:241, query:279, append:371, ensure_scaffold:455)
+### walter_mcp/project_memory.py (27.0 KB, 693 lines)
+ProjectMemoryError:60, default_project_root:68, normalize_part_ref:89, render_project_memory:116, ProjectMemoryStore:199(from_environment:226, for_document:230, read:239, query:277, append:369, ensure_scaffold:453)
 
 ### walter_mcp/schemas.py (10.1 KB, 354 lines)
 BridgeHelloResponse:14, RequestStatusResponse:29, ParameterInput:39, LineGeometry:46, CircleGeometry:53, ArcGeometry:60(validate_angle_span:69), PointGeometry:76, AssemblyReferenceInput:82, ObjectPropertyReference:88, MeasureEndpointInput:100, MeasurePairInput:105, ClipPlaneInput:110, SliceZBandInput:115, ResultFilterCondition:121, FemForceLoad:127, FemPressureLoad:138, CoincidentConstraint:165, HorizontalConstraint:173, VerticalConstraint:178, DistanceXConstraint:183, DistanceYConstraint:190, LengthConstraint:197, RadiusConstraint:203, DiameterConstraint:209, AngleConstraint:215, TangentConstraint:221(validate_endpoint_positions:229), FixConstraint:235, QueryDocumentItem:256
 
-### walter_mcp/server.py (21.5 KB, 628 lines)
-RoleMcpStartupRefused:42(as_dict:51), RoleWriteForbidden:63(as_dict:74), WalterMCPServer:247(call_tool:248), configure_toolsets:601, main:621
+### walter_mcp/server.py (21.2 KB, 622 lines)
+RoleMcpStartupRefused:42(as_dict:51), RoleWriteForbidden:63(as_dict:74), WalterMCPServer:247(call_tool:248), configure_toolsets:595, main:615
 
 ### walter_mcp/tools/__init__.py (0.4 KB, 23 lines)
 _no public symbols_
 
-### walter_mcp/tools/_helpers.py (8.1 KB, 245 lines)
+### walter_mcp/tools/_helpers.py (7.9 KB, 240 lines)
 _no public symbols_
 
 ### walter_mcp/tools/analysis.py (12.6 KB, 342 lines)
@@ -212,8 +212,8 @@ bridge_hello:24, create_document:31, save_document_as:49, open_document:69, acti
 ### walter_mcp/tools/export.py (11.6 KB, 326 lines)
 export_robotics_model:27, export_manufacturing:55, export_semantic_snapshot:124, create_techdraw_page:142, export_techdraw_pdf:178, slice_for_3d_printing:203, capture_viewport:280
 
-### walter_mcp/tools/memory_audit.py (19.2 KB, 587 lines)
-get_mcp_audit_summary:34, query_mcp_audit:50, get_mcp_result:111, query_mcp_result:133, get_project_memory:170, query_project_memory:190, append_project_memory:226, get_project_handoff:318, save_project_handoff:330, get_verification_results:379, query_verification_results:399, record_verification_result:452, search_engineering_knowledge:495, record_engineering_lesson:548
+### walter_mcp/tools/memory_audit.py (16.9 KB, 522 lines)
+get_mcp_audit_summary:29, query_mcp_audit:45, get_mcp_result:106, query_mcp_result:128, get_project_memory:165, query_project_memory:185, append_project_memory:221, get_project_handoff:253, save_project_handoff:265, get_verification_results:314, query_verification_results:334, record_verification_result:387, search_engineering_knowledge:430, record_engineering_lesson:483
 
 ### walter_mcp/tools/modeling.py (18.6 KB, 594 lines)
 create_box:22, resize_box:50, create_body:74, attach_reference_image:94, create_varset:129, set_parameter:151, set_object_property:175, create_sketch:202, add_sketch_geometry_and_constraints:230, add_datum_plane:252, add_pad:284, add_pocket:312, add_revolution:340, add_loft:370, SecondaryPatternSpec:403, add_pattern:421, add_dressup:477, add_countersunk_hole_pattern:509, cleanup_model_tree:570
@@ -224,8 +224,8 @@ create_assembly:18, add_assembly_component:40, add_assembly_joint:70, add_sheetm
 ### walter_mcp/tools/query.py (7.9 KB, 264 lines)
 inspect_document:21, query_document:52, query_sub_elements:186
 
-### walter_mcp/toolsets.py (8.0 KB, 310 lines)
-RoleProfile:223, get_role_profile:251, parse_toolsets:278, resolve_toolsets:298, toolset_membership:309
+### walter_mcp/toolsets.py (8.3 KB, 330 lines)
+RoleProfile:243, get_role_profile:271, parse_toolsets:298, resolve_toolsets:318, toolset_membership:329
 
 ### walter_mcp/update.py (6.4 KB, 200 lines)
 sync_skills:60, refresh_mcp_tool:84, refresh_addon:95, refresh_mcp_registrations:102, refresh_lmstudio_registration:110, check_installation:121, update_installed:131, main:164
