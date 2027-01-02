@@ -10,8 +10,8 @@
   "counts": {
     "mcp_tools": 76,
     "reusable_tools": 14,
-    "adrs": 84,
-    "unit_tests": 452,
+    "adrs": 85,
+    "unit_tests": 604,
     "headless_tests": 95,
     "gui_scripts": 13,
     "e2e_scripts": 4
@@ -577,7 +577,7 @@
     {
       "name": "append_project_memory",
       "category": "Inspection & Lifecycle",
-      "description": "Stage or confirm one active-document, non-DAG decision-log entry.",
+      "description": "Append one engineer-confirmed, non-DAG decision entry for the active saved document.",
       "required_params": [
         "category",
         "content"
@@ -2673,13 +2673,26 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0085",
+      "href": "adr/0085-streamlined-decision-log-recording.md",
+      "title": "Streamlined Decision Log Recording and Role Toolset Exposure",
+      "status": "Accepted",
+      "date": "2027-01-02",
+      "affected_modules": [
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 452,
-    "unit_test_functions": 452,
+    "unit_tests": 604,
+    "unit_test_functions": 453,
     "unit_test_files": 43,
     "headless_tests": 95,
     "headless_test_files": 19,

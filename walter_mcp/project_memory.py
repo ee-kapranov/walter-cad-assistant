@@ -40,9 +40,7 @@ _SECRET_PATTERN = re.compile(
     r"|(?:AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})"
 )
 _DAG_GEOMETRY_PATTERN = re.compile(
-    r"(?ix)"
-    r"\b\d+(?:[.,]\d+)?\s*(?:mm|cm|m|in(?:ch(?:es)?)?|deg(?:ree)?s?|°)\b"
-    r"|\b(?:Body\d*|Sketch\d*|Pad\d*|Pocket\d*|Fillet\d*)\b"
+    r"\b(?:Body|Sketch|Pad|Pocket|Fillet|Chamfer|DatumPlane|SubShapeBinder)\d+\b"
 )
 _CONTROL_CHAR_PATTERN = re.compile(r"[\x00-\x1f\x7f]")
 _V1_ENTRY_FIELDS = {
@@ -391,8 +389,8 @@ class ProjectMemoryStore:
             )
         if _DAG_GEOMETRY_PATTERN.search(normalized_content):
             raise ProjectMemoryError(
-                "project memory stores non-DAG intent only; keep dimensions and "
-                "feature-tree objects in the live FreeCAD document"
+                "project memory stores non-DAG intent only; keep numbered "
+                "FreeCAD feature-tree object IDs in part_ref or the live document"
             )
         if _SECRET_PATTERN.search(normalized_content):
             raise ProjectMemoryError(
@@ -615,7 +613,8 @@ class ProjectMemoryStore:
             raise ProjectMemoryError("entry content appears to contain a secret")
         if _DAG_GEOMETRY_PATTERN.search(normalized_entry["content"]):
             raise ProjectMemoryError(
-                "project memory must not contain DAG geometry dimensions or feature-tree names"
+                "project memory must not contain numbered FreeCAD feature-tree "
+                "object IDs; use part_ref instead"
             )
         _parse_timestamp(normalized_entry["created_at"])
         normalize_document_ref(self.root, document_ref=normalized_entry["document_ref"])

@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import time
 from typing import Annotated, Any, Literal
-from uuid import uuid4
 
 from mcp.types import ToolAnnotations
 from pydantic import Field
@@ -18,12 +16,9 @@ from walter_mcp.schemas import (
 )
 from walter_mcp.server import server
 from walter_mcp.tools._helpers import (
-    _PROJECT_MEMORY_CONFIRMATION_TTL_SECONDS,
     _active_project_document_path,
     _active_project_memory_target,
     _project_handoff_store,
-    _project_memory_confirmations,
-    _project_memory_confirmations_lock,
     _project_memory_store,
     _verification_log_store,
 )
@@ -231,79 +226,13 @@ def append_project_memory(
     supersedes: Annotated[str | None, Field(min_length=1)] = None,
     confirmation_token: Annotated[str | None, Field(min_length=1)] = None,
 ) -> dict[str, Any]:
-    """Stage or confirm one active-document, non-DAG decision-log entry."""
+    """Append one engineer-confirmed, non-DAG decision entry for the active saved document."""
+    del confirmation_token  # Retained as an optional parameter for backward compatibility.
     store, document_path, active_document_ref = _active_project_memory_target()
     resolved_ref = document_ref or active_document_ref
     resolved_part = normalize_part_ref(part_ref)
     resolved_supersedes = ProjectMemoryStore._validate_supersedes(supersedes)
-    pending = {
-        "category": category,
-        "content": content,
-        "document_path": document_path,
-        "document_ref": resolved_ref,
-        "part_ref": resolved_part,
-        "supersedes": resolved_supersedes,
-        "memory_path": str(store.path),
-        "created_at": time.monotonic(),
-    }
-    if confirmation_token is None:
-        token = str(uuid4())
-        with _project_memory_confirmations_lock:
-            expired = [
-                key
-                for key, value in _project_memory_confirmations.items()
-                if time.monotonic() - value["created_at"]
-                > _PROJECT_MEMORY_CONFIRMATION_TTL_SECONDS
-            ]
-            for key in expired:
-                del _project_memory_confirmations[key]
-            _project_memory_confirmations[token] = pending
-        return {
-            "status": "confirmation_required",
-            "requires_engineer_confirmation": True,
-            "active_document_path": document_path,
-            "document_ref": resolved_ref,
-            "part_ref": resolved_part,
-            "supersedes": resolved_supersedes,
-            "project_dir": str(store.root),
-            "project_memory_path": str(store.path),
-            "confirmation_token": token,
-            "message": (
-                f"Ask the engineer to confirm decision log path {store.path}. "
-                "Do not append until the engineer explicitly approves this exact path."
-            ),
-        }
-    with _project_memory_confirmations_lock:
-        expected = _project_memory_confirmations.pop(confirmation_token, None)
-    if expected is None:
-        raise ProjectMemoryError(
-            "Project memory confirmation is missing or expired; stage a new "
-            "confirmation request"
-        )
-    if (
-        time.monotonic() - expected["created_at"]
-        > _PROJECT_MEMORY_CONFIRMATION_TTL_SECONDS
-    ):
-        raise ProjectMemoryError(
-            "Project memory confirmation is expired; stage a new confirmation request"
-        )
-    if any(
-        expected[key] != pending[key]
-        for key in (
-            "category",
-            "content",
-            "document_path",
-            "document_ref",
-            "part_ref",
-            "supersedes",
-            "memory_path",
-        )
-    ):
-        raise ProjectMemoryError(
-            "The active document or staged project-memory entry changed; request "
-            "a new path confirmation"
-        )
-    return store.append(
+    appended = store.append(
         category,
         content,
         document_path=document_path,
@@ -311,6 +240,12 @@ def append_project_memory(
         part_ref=resolved_part,
         supersedes=resolved_supersedes,
     )
+    return {
+        **appended,
+        "active_document_path": document_path,
+        "project_dir": str(store.root),
+        "project_memory_path": str(store.path),
+    }
 
 
 

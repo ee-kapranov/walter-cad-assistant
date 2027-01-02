@@ -322,14 +322,13 @@ server = WalterMCPServer(
         "~/.gemini/antigravity*/brain/, transcript*.jsonl, ~/.claude/, ~/.codex/, or "
         "~/.cursor/) to recall prior sessions; all portable cross-session and "
         "cross-agent project context belongs in <project_root>/walter_docs/. "
-        "After an engineer confirms a durable project, file, or part decision, stage it with "
-        "append_project_memory (with optional part_ref and supersedes), show the returned "
-        "active-document project_memory_path, "
-        "and ask the engineer to confirm that exact path. Call append_project_memory "
-        "again with the returned confirmation_token only after explicit approval; "
+        "After an engineer confirms a durable project, file, or part decision, "
+        "record it directly with "
+        "append_project_memory (with optional part_ref and supersedes) against the active saved "
+        ".FCStd document; "
         "never use a project directory from the MCP working directory. Never store "
-        "secrets, credentials, transient chat, or geometry that belongs in the live "
-        "FreeCAD document. "
+        "secrets, credentials, transient chat, or numbered FreeCAD feature-tree object IDs "
+        "that belong in part_ref or the live FreeCAD document. "
         "Never bypass W.A.L.T.E.R. with client-side file, shell, Python, or FreeCAD "
         "reads: those external actions are not observable in the MCP audit log. "
         "The AI must not generate code for data inspection; if no read-only MCP tool "
@@ -355,8 +354,6 @@ client = WalterClient(
         else "write"
     )
 )
-_PROJECT_MEMORY_CONFIRMATION_TTL_SECONDS = 10 * 60
-_project_memory_confirmations: dict[str, dict[str, Any]] = {}
 
 
 from walter_mcp.schemas import (  # noqa: E402,F401
@@ -396,13 +393,10 @@ from walter_mcp.tools import (  # noqa: E402,F401
     analysis as _tools_analysis,
 )
 from walter_mcp.tools._helpers import (  # noqa: E402,F401
-    _PROJECT_MEMORY_CONFIRMATION_TTL_SECONDS,
     _active_project_document_path,
     _active_project_memory_target,
     _auto_record_fem_result,
     _auto_record_verification,
-    _project_memory_confirmations,
-    _project_memory_confirmations_lock,
     _project_memory_store,
     _verification_log_store,
 )

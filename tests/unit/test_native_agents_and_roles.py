@@ -282,6 +282,23 @@ def test_agent_manifests_schema_isolation_and_budget() -> None:
                 assert server["name"] == "walter-ro"
                 assert server["args"] == ["mcp", "--role", "qa_readonly"]
 
+    # Verify role toolsets expose project memory read/write appropriately.
+    assert "get_project_memory" in READ_ONLY
+    assert "query_project_memory" in READ_ONLY
+    assert "get_project_memory" in TOOLSETS["qa_readonly"]
+    assert "query_project_memory" in TOOLSETS["qa_readonly"]
+    assert "append_project_memory" not in TOOLSETS["qa_readonly"]
+    for write_role in (
+        "builder",
+        "builder_solid",
+        "builder_sheetmetal",
+        "builder_truss",
+        "reverse_engineer",
+        "analyst_fem",
+        "drafter",
+    ):
+        assert "append_project_memory" in TOOLSETS[write_role], write_role
+
     # Well below Antigravity's 20,000-token customization budget (~4 chars/token).
     assert total_chars < 24_000
 

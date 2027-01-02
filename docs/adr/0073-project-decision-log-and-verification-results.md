@@ -58,3 +58,11 @@ Previously, ADR-0059 and ADR-0061 left a split between `.walter/project_memory.j
 - `uv run ruff check walter_bridge walter_mcp knowledge tests`
 - `uv run python scripts/check_adr_append_only.py`
 - `./scripts/verify_local.sh`
+
+## Append-Only Log
+
+- 2027-01-02: Updated by ADR-0085: `get_project_memory` and
+  `query_project_memory` added to `READ_ONLY`, `append_project_memory` added to
+  all write roles in `ROLE_TOOLSETS` (never `qa_readonly`), per-entry two-phase
+  confirmation superseded by direct active-document writes, and
+  `_DAG_GEOMETRY_PATTERN` narrowed to numbered FreeCAD internal DAG object IDs.
