@@ -33,6 +33,8 @@ def start_background_fem(dispatcher: Any, call: Any) -> Any:
         dispatcher.agent_status.set(
             "paused_edit_mode",
             "Waiting for FreeCAD edit mode to close",
+            agent_name=call.agent_name,
+            agent_role=call.agent_role,
         )
         raise WalterRpcError(
             "BUSY_IN_EDIT_MODE",
@@ -48,7 +50,12 @@ def start_background_fem(dispatcher: Any, call: Any) -> Any:
         params.pop("request_id", None)
         params.pop("deadline_ms", None)
         params["capture_heatmap"] = False
-        dispatcher.agent_status.set("solving", "Preparing isolated FEM solve")
+        dispatcher.agent_status.set(
+            "solving",
+            "Preparing isolated FEM solve",
+            agent_name=call.agent_name,
+            agent_role=call.agent_role,
+        )
         job = dispatcher.worker.start_python_job(
             executable=_disp_mod().resolve_freecadcmd(dispatcher.app),
             module="walter_bridge.fem",
@@ -73,6 +80,8 @@ def start_background_fem(dispatcher: Any, call: Any) -> Any:
         "Running isolated Gmsh/CalculiX analysis",
         ttl_seconds=timeout + 30.0,
         active_job_id=job.job_id,
+        agent_name=call.agent_name,
+        agent_role=call.agent_role,
     )
     return job
 

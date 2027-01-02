@@ -196,6 +196,8 @@ class McpAuditLog:
         result_path: Path | None = None,
         max_result_bytes: int = DEFAULT_MAX_RESULT_BYTES,
         max_result_record_bytes: int = DEFAULT_MAX_RESULT_RECORD_BYTES,
+        agent_role: str | None = None,
+        agent_name: str | None = None,
     ) -> None:
         if max_bytes <= 0:
             raise ValueError("max_bytes must be greater than zero")
@@ -213,8 +215,21 @@ class McpAuditLog:
             raise ValueError("max_result_record_bytes must be greater than zero")
         self.max_result_bytes = max_result_bytes
         self.max_result_record_bytes = max_result_record_bytes
+        self.agent_role: str | None = agent_role
+        self.agent_name: str | None = agent_name
         self._lock = threading.Lock()
         self._write_failure_reported = False
+
+    def set_agent_identity(
+        self,
+        *,
+        agent_role: str | None = None,
+        agent_name: str | None = None,
+    ) -> None:
+        """Set default agent identity stamped on subsequent audit events."""
+        with self._lock:
+            self.agent_role = agent_role
+            self.agent_name = agent_name
 
     @classmethod
     def from_environment(cls) -> McpAuditLog:
@@ -258,6 +273,10 @@ class McpAuditLog:
         trace_id = _CURRENT_TRACE_ID.get()
         if trace_id is not None:
             record["trace_id"] = trace_id
+        if self.agent_role is not None and "agent_role" not in fields:
+            record["agent_role"] = self.agent_role
+        if self.agent_name is not None and "agent_name" not in fields:
+            record["agent_name"] = self.agent_name
         if duration_ms is not None:
             record["duration_ms"] = round(duration_ms, 3)
         record.update(_safe_value(fields))
@@ -282,6 +301,7 @@ class McpAuditLog:
             },
             "event_count": 0,
             "event_counts": {},
+            "agent_counts": {},
             "error_count": 0,
             "malformed_record_count": 0,
             "recent": [],
@@ -292,10 +312,15 @@ class McpAuditLog:
         event_counts: Counter[str] = Counter(
             str(record.get("event_type", "unknown")) for record in records
         )
+        agent_counts: Counter[str] = Counter(
+            str(record.get("agent_name") or record.get("agent_role") or "unknown")
+            for record in records
+        )
         result.update(
             {
                 "event_count": len(records),
                 "event_counts": dict(sorted(event_counts.items())),
+                "agent_counts": dict(sorted(agent_counts.items())),
                 "error_count": sum(record.get("status") == "error" for record in records),
                 "malformed_record_count": malformed_record_count,
                 "recent": records[-limit:],
@@ -441,6 +466,8 @@ class McpAuditLog:
         tool_names: list[str] | None = None,
         methods: list[str] | None = None,
         statuses: list[str] | None = None,
+        agent_names: list[str] | None = None,
+        agent_roles: list[str] | None = None,
         trace_id: str | None = None,
         contains: str | None = None,
         since: str | None = None,
@@ -465,6 +492,8 @@ class McpAuditLog:
             (tool_names, "tool_names"),
             (methods, "methods"),
             (statuses, "statuses"),
+            (agent_names, "agent_names"),
+            (agent_roles, "agent_roles"),
         ):
             if value is not None and (
                 not isinstance(value, list)
@@ -493,6 +522,8 @@ class McpAuditLog:
                 "tool_names": tool_names,
                 "methods": methods,
                 "statuses": statuses,
+                "agent_names": agent_names,
+                "agent_roles": agent_roles,
                 "trace_id": trace_id,
                 "contains": contains,
                 "since": since,
@@ -513,6 +544,8 @@ class McpAuditLog:
         tool_name_set = set(tool_names or [])
         method_set = set(methods or [])
         status_set = set(statuses or [])
+        agent_name_set = set(agent_names or [])
+        agent_role_set = set(agent_roles or [])
         contains_text = contains.casefold() if contains is not None else None
         matched: list[dict[str, Any]] = []
         for record in records:
@@ -523,6 +556,10 @@ class McpAuditLog:
             if method_set and record.get("method") not in method_set:
                 continue
             if status_set and record.get("status") not in status_set:
+                continue
+            if agent_name_set and record.get("agent_name") not in agent_name_set:
+                continue
+            if agent_role_set and record.get("agent_role") not in agent_role_set:
                 continue
             if trace_id is not None and record.get("trace_id") != trace_id:
                 continue
@@ -577,6 +614,10 @@ class McpAuditLog:
             "trace_id": record.get("trace_id"),
             "result_id": result_id,
         }
+        if record.get("agent_name") is not None:
+            item["agent_name"] = record.get("agent_name")
+        if record.get("agent_role") is not None:
+            item["agent_role"] = record.get("agent_role")
         if record.get("error") is not None:
             item["error"] = record.get("error")
         elif record.get("error_code") is not None:

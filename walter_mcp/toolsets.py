@@ -2,10 +2,32 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal
+
+_AGENT_IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def normalize_agent_identifier(
+    value: str | None,
+    *,
+    field_name: str = "agent_name",
+) -> str | None:
+    """Validate and normalize an optional agent or role identifier."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a string")
+    stripped = value.strip()
+    if not _AGENT_IDENTIFIER_RE.match(stripped):
+        raise ValueError(
+            f"{field_name} must be a non-empty identifier "
+            "(1-64 chars, letters/digits/._-)"
+        )
+    return stripped
 
 CORE = {
     "bridge_hello",

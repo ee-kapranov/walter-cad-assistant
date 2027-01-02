@@ -524,6 +524,49 @@ def test_format_active_ai_activity_reports_running_and_ready_states() -> None:
     )
 
 
+def test_format_ai_activity_and_active_show_agent_badge_and_role_tooltip() -> None:
+    text, tooltip = format_ai_activity(
+        {
+            "method": "add_pad",
+            "status": "committed",
+            "duration_ms": 22.0,
+            "state_revision": 4,
+            "agent_name": "walter-builder",
+            "agent_role": "builder",
+        }
+    )
+    assert text == "Applied [walter-builder]: Add pad · 22 ms · Ctrl+Z available"
+    assert "agent=walter-builder" in tooltip
+    assert "role=builder" in tooltip
+
+    aborted_text, aborted_tooltip = format_ai_activity(
+        {
+            "method": "add_pad",
+            "status": "aborted",
+            "duration_ms": 5.0,
+            "error_code": "REVISION_MISMATCH",
+            "agent_role": "builder",
+        }
+    )
+    assert aborted_text == "Not applied [builder]: Add pad · The document changed first"
+    assert "agent=builder" in aborted_tooltip
+    assert "role=" not in aborted_tooltip
+
+    active_text, active_tooltip = format_active_ai_activity(
+        [
+            {
+                "method": "audit_geometry",
+                "status": "running",
+                "agent_name": "walter-qa",
+                "agent_role": "qa_readonly",
+            }
+        ]
+    )
+    assert active_text == "AI agent: Working [walter-qa] — Audit geometry"
+    assert "agent=walter-qa" in active_tooltip
+    assert "role=qa_readonly" in active_tooltip
+
+
 def test_format_selected_ai_agent_uses_cli_basename() -> None:
     text, tooltip = format_selected_ai_agent("/usr/bin/copilot --agent freecad")
 

@@ -21,9 +21,12 @@ class BridgeHelloResponse(_StrictModel):
     active_documents: list[str]
     partial_documents: list[str] = Field(default_factory=list)
     active_document: str | None
+    active_document_file_path: str | None = None
     state_revision: int = Field(ge=0)
     agent_status: dict[str, Any] | None = None
     session_mode: Literal["read_only", "write"] = "write"
+    agent_role: str | None = None
+    agent_name: str | None = None
 
 
 class RequestStatusResponse(_StrictModel):

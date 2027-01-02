@@ -33,10 +33,25 @@ from walter_mcp.project_handoff import (  # noqa: F401
 from walter_mcp.project_memory import (
     ProjectMemoryError,
 )
-from walter_mcp.toolsets import ROLE_TOOLSETS, get_role_profile, resolve_toolsets
+from walter_mcp.toolsets import (
+    ROLE_TOOLSETS,
+    get_role_profile,
+    normalize_agent_identifier,
+    resolve_toolsets,
+)
 
 _MCP_ROLE_ID = os.environ.get("WALTER_MCP_ROLE") or os.environ.get("WALTER_SWARM_ROLE")
 _MCP_ROLE = get_role_profile(_MCP_ROLE_ID) if _MCP_ROLE_ID else None
+_RAW_AGENT_NAME = os.environ.get("WALTER_AGENT_NAME")
+_MCP_AGENT_NAME = (
+    normalize_agent_identifier(_RAW_AGENT_NAME)
+    if _RAW_AGENT_NAME
+    else (_MCP_ROLE_ID or "direct")
+)
+audit_log.set_agent_identity(
+    agent_role=_MCP_ROLE_ID,
+    agent_name=_MCP_AGENT_NAME,
+)
 
 
 class RoleMcpStartupRefused(ValueError):
@@ -358,7 +373,9 @@ client = WalterClient(
         "read_only"
         if _MCP_ROLE is not None and _MCP_ROLE.access_mode == "read_only"
         else "write"
-    )
+    ),
+    agent_role=_MCP_ROLE_ID,
+    agent_name=_MCP_AGENT_NAME,
 )
 
 

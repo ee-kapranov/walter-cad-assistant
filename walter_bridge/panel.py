@@ -106,6 +106,9 @@ if getattr(App, "GuiUp", False):
             self.agent_hud_dot.setObjectName("WalterAgentStatusDot")
             self.agent_hud_state = QtWidgets.QLabel("Idle")
             self.agent_hud_state.setObjectName("WalterAgentStatusState")
+            self.agent_hud_agent = QtWidgets.QLabel("")
+            self.agent_hud_agent.setObjectName("WalterAgentStatusAgent")
+            self.agent_hud_agent.setVisible(False)
             self.agent_hud_stage = QtWidgets.QLabel("")
             self.agent_hud_stage.setObjectName("WalterAgentStatusStage")
             self.agent_hud_elapsed = QtWidgets.QLabel("")
@@ -113,6 +116,7 @@ if getattr(App, "GuiUp", False):
             self.cancel_job_button.setVisible(False)
             hud_layout.addWidget(self.agent_hud_dot)
             hud_layout.addWidget(self.agent_hud_state)
+            hud_layout.addWidget(self.agent_hud_agent)
             hud_layout.addWidget(self.agent_hud_stage, 1)
             hud_layout.addWidget(self.agent_hud_elapsed)
             hud_layout.addWidget(self.cancel_job_button)
@@ -381,6 +385,30 @@ if getattr(App, "GuiUp", False):
             color = colors.get(state, colors["idle"])
             self.agent_hud_dot.setStyleSheet(f"color: {color};")
             self.agent_hud_state.setText(state.replace("_", " ").title())
+            agent = (status or {}).get("agent_name") or (status or {}).get("agent_role")
+            role = (status or {}).get("agent_role")
+            last_agent = (status or {}).get("last_agent_name") or (status or {}).get(
+                "last_agent_role"
+            )
+            last_role = (status or {}).get("last_agent_role")
+            if state != "idle" and isinstance(agent, str) and agent:
+                tooltip = f"Active agent: {agent}"
+                if isinstance(role, str) and role and role != agent:
+                    tooltip += f" (role: {role})"
+                self.agent_hud_agent.setText(f"[{agent}]")
+                self.agent_hud_agent.setToolTip(tooltip)
+                self.agent_hud_agent.setVisible(True)
+            elif isinstance(last_agent, str) and last_agent:
+                tooltip = f"Last active agent: {last_agent}"
+                if isinstance(last_role, str) and last_role and last_role != last_agent:
+                    tooltip += f" (role: {last_role})"
+                self.agent_hud_agent.setText(f"Last: {last_agent}")
+                self.agent_hud_agent.setToolTip(tooltip)
+                self.agent_hud_agent.setVisible(True)
+            else:
+                self.agent_hud_agent.setText("")
+                self.agent_hud_agent.setToolTip("")
+                self.agent_hud_agent.setVisible(False)
             self.agent_hud_stage.setText(stage or "Ready for the next tool call")
             self.agent_hud_elapsed.setText(
                 f"{int(elapsed)}s" if state != "idle" else ""

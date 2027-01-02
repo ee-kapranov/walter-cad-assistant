@@ -65,8 +65,8 @@ highlight_dfm:1792, compact_dfm_violations:1916, audit_dfm:1947
 ### walter_bridge/dfm_profiles/__init__.py (1.4 KB, 45 lines)
 vendor_profile:14
 
-### walter_bridge/dispatcher.py (25.6 KB, 686 lines)
-QueuedCall:99, PendingCreateDialog:108, BridgeDispatcher:115(start:145, stop:157, submit:175, drain:220, execute:309, get_background_job_status:413, cancel_background_job:427, recent_transactions:479, active_requests:483, bridge_instance_id:502, get_request_status:505)
+### walter_bridge/dispatcher.py (27.7 KB, 759 lines)
+QueuedCall:99, PendingCreateDialog:110, BridgeDispatcher:117(start:147, stop:159, submit:177, drain:226, execute:323, get_background_job_status:481, cancel_background_job:495, recent_transactions:547, active_requests:551, bridge_instance_id:575, get_request_status:578)
 
 ### walter_bridge/documents.py (14.0 KB, 398 lines)
 save_document_as:109, create_document:143, is_partial_document:236, open_document:290, activate_document:357
@@ -89,8 +89,8 @@ is_mutating_method:121, enforce_session_mode:126
 ### walter_bridge/handlers/external.py (2.6 KB, 79 lines)
 execute_external:21
 
-### walter_bridge/handlers/fem_jobs.py (13.8 KB, 396 lines)
-start_background_fem:30, poll_background_calls:80, complete_background_fem:157, merge_fem_artifact:244, replace_fem_links:361, contains_fem_replacement:381
+### walter_bridge/handlers/fem_jobs.py (14.0 KB, 405 lines)
+start_background_fem:30, poll_background_calls:89, complete_background_fem:166, merge_fem_artifact:253, replace_fem_links:370, contains_fem_replacement:390
 
 ### walter_bridge/handlers/lifecycle.py (7.0 KB, 211 lines)
 execute_lifecycle:24, begin_create_document_dialog:78, complete_create_document_dialog:112, cancel_create_document_dialog:141, poll_create_document_dialogs:162, finish_create_dialog:188, gui_document:198
@@ -122,7 +122,7 @@ create_body:266, create_varset:282, set_parameter:348, set_object_property:1079,
 ### walter_bridge/observer.py (7.9 KB, 222 lines)
 RevisionObserver:13(attach:26, detach:34, revision:40, note_document_reloaded:43, check:52, record_snapshot:70, get_snapshot:90, dirty_objects_since:101, managed_write:117, slotCreatedObject:165, slotDeletedObject:168, slotChangedObject:171, slotRecomputedObject:174), ConsoleObserver:178(sendLog:187, sendMessage:190, sendWarning:193, sendError:196), capture_console:201
 
-### walter_bridge/panel.py (26.3 KB, 618 lines)
+### walter_bridge/panel.py (27.9 KB, 646 lines)
 build_handoff_note:47
 
 ### walter_bridge/project.py (3.1 KB, 86 lines)
@@ -137,11 +137,11 @@ attach_reference_image:124
 ### walter_bridge/robotics.py (7.7 KB, 204 lines)
 export_robotics_model:84
 
-### walter_bridge/runtime.py (29.1 KB, 850 lines)
-load_config:83, bridge_token_path:96, ensure_bridge_token:109, rotate_bridge_token:148, read_bridge_token:215, workspace_path:262, tools_root:275, mcp_command:288, oscar_workspace_path:307, oscar_mcp_command:320, format_ai_activity:365, recent_ai_activity:404, format_active_ai_activity:424, format_selected_ai_agent:447, read_preferences:462, detect_ai_cli:491, detect_terminal:495, available_ai_clis:505, write_preferences:517, sanitize_launch_environment:529, shell_command:564, launch_spec:609, mcp_registration_commands:669, register_mcp:771
+### walter_bridge/runtime.py (30.1 KB, 880 lines)
+load_config:83, bridge_token_path:96, ensure_bridge_token:109, rotate_bridge_token:148, read_bridge_token:215, workspace_path:262, tools_root:275, mcp_command:288, oscar_workspace_path:307, oscar_mcp_command:320, format_ai_activity:386, recent_ai_activity:431, format_active_ai_activity:451, format_selected_ai_agent:477, read_preferences:492, detect_ai_cli:521, detect_terminal:525, available_ai_clis:535, write_preferences:547, sanitize_launch_environment:559, shell_command:594, launch_spec:639, mcp_registration_commands:699, register_mcp:801
 
-### walter_bridge/server.py (11.2 KB, 322 lines)
-WalterRequestHandler:36(handle:41), WalterTCPServer:170, WalterBridgeServer:187(running:212, bound_port:216, start:221, stop:245, status:253), environment_port:273, start_bridge:289, stop_bridge:313, active_bridge:321
+### walter_bridge/server.py (13.7 KB, 381 lines)
+WalterRequestHandler:57(handle:62), WalterTCPServer:229, WalterBridgeServer:246(running:271, bound_port:275, start:280, stop:304, status:312), environment_port:332, start_bridge:348, stop_bridge:372, active_bridge:380
 
 ### walter_bridge/slicer.py (39.5 KB, 1072 lines)
 slice_for_3d_printing:786
@@ -152,8 +152,8 @@ compact_sketch_payload:318, semantic_object:382, semantic_snapshot:441, export_s
 ### walter_bridge/startup.py (1.3 KB, 39 lines)
 start_bridge_from_ui:8, auto_start_bridge:34
 
-### walter_bridge/status.py (3.2 KB, 103 lines)
-AgentStatus:38(set:50, idle:82, snapshot:85)
+### walter_bridge/status.py (4.8 KB, 141 lines)
+AgentStatus:52(set:68, idle:114, snapshot:117)
 
 ### walter_bridge/viewport.py (34.5 KB, 967 lines)
 capture_viewport:568
@@ -170,14 +170,14 @@ _no public symbols_
 ### walter_mcp/__main__.py (0.1 KB, 3 lines)
 _no public symbols_
 
-### walter_mcp/audit.py (35.3 KB, 987 lines)
-get_last_result_id:33, set_last_result_id:38, reset_last_result_id:43, default_audit_path:57, result_summary:152, McpAuditLog:185(from_environment:220, record:239, summary:269, store_result:306, get_result:361, read_all_records:407, read_all_results:416, query:437, query_result:679), AuditMiddleware:930
+### walter_mcp/audit.py (37.1 KB, 1028 lines)
+get_last_result_id:33, set_last_result_id:38, reset_last_result_id:43, default_audit_path:57, result_summary:152, McpAuditLog:185(set_agent_identity:223, from_environment:235, record:254, summary:288, store_result:331, get_result:386, read_all_records:432, read_all_results:441, query:462, query_result:720), AuditMiddleware:971
 
-### walter_mcp/cli.py (16.5 KB, 528 lines)
-antigravity_agents_dir:64, packaged_agent_files:69, configure_antigravity:107, configure_client:142, resolve_walter_mcp_command:166, build_lmstudio_deeplink:181, lmstudio_server_config:194, configure_lmstudio:215, parse_args:280, main:418
+### walter_mcp/cli.py (17.4 KB, 556 lines)
+antigravity_agents_dir:68, packaged_agent_files:73, configure_antigravity:111, configure_client:146, resolve_walter_mcp_command:170, build_lmstudio_deeplink:185, lmstudio_server_config:198, configure_lmstudio:219, parse_args:284, main:427
 
-### walter_mcp/client.py (15.8 KB, 429 lines)
-WalterClientError:95, WalterClient:110(close:148, call:214)
+### walter_mcp/client.py (16.9 KB, 458 lines)
+WalterClientError:96, WalterClient:111(close:161, call:236)
 
 ### walter_mcp/doctor.py (16.9 KB, 500 lines)
 find_freecad:29, check_freecad:52, check_addon_install:91, check_bridge:112, check_pairing_token:126, lmstudio_config_path:147, check_lmstudio:165, check_external_tools:266, check_reusable_tools_registry:305, check_knowledge_index:385, check_local_toolset_budget:431, check_legacy_project_memory:450, run_doctor:470, format_doctor:493
@@ -194,11 +194,11 @@ ProjectHandoffError:60, render_project_handoff:201, ProjectHandoffStore:303(for_
 ### walter_mcp/project_memory.py (30.4 KB, 781 lines)
 ProjectMemoryError:61, default_project_root:69, normalize_part_ref:90, render_project_memory:117, ProjectMemoryStore:200(from_environment:227, for_document:231, read:240, query:278, append:419, append_many:474, ensure_scaffold:541)
 
-### walter_mcp/schemas.py (10.6 KB, 370 lines)
-BridgeHelloResponse:14, RequestStatusResponse:29, ParameterInput:39, LineGeometry:46, CircleGeometry:53, ArcGeometry:60(validate_angle_span:69), PointGeometry:76, AssemblyReferenceInput:82, ObjectPropertyReference:88, MeasureEndpointInput:108, MeasurePairInput:113, ClipPlaneInput:118, SliceZBandInput:123, ResultFilterCondition:129, ProjectMemoryEntryInput:135, FemForceLoad:143, FemPressureLoad:154, CoincidentConstraint:181, HorizontalConstraint:189, VerticalConstraint:194, DistanceXConstraint:199, DistanceYConstraint:206, LengthConstraint:213, RadiusConstraint:219, DiameterConstraint:225, AngleConstraint:231, TangentConstraint:237(validate_endpoint_positions:245), FixConstraint:251, QueryDocumentItem:272
+### walter_mcp/schemas.py (10.7 KB, 373 lines)
+BridgeHelloResponse:14, RequestStatusResponse:32, ParameterInput:42, LineGeometry:49, CircleGeometry:56, ArcGeometry:63(validate_angle_span:72), PointGeometry:79, AssemblyReferenceInput:85, ObjectPropertyReference:91, MeasureEndpointInput:111, MeasurePairInput:116, ClipPlaneInput:121, SliceZBandInput:126, ResultFilterCondition:132, ProjectMemoryEntryInput:138, FemForceLoad:146, FemPressureLoad:157, CoincidentConstraint:184, HorizontalConstraint:192, VerticalConstraint:197, DistanceXConstraint:202, DistanceYConstraint:209, LengthConstraint:216, RadiusConstraint:222, DiameterConstraint:228, AngleConstraint:234, TangentConstraint:240(validate_endpoint_positions:248), FixConstraint:254, QueryDocumentItem:275
 
-### walter_mcp/server.py (21.7 KB, 630 lines)
-RoleMcpStartupRefused:42(as_dict:51), RoleWriteForbidden:63(as_dict:74), WalterMCPServer:247(call_tool:248), configure_toolsets:603, main:623
+### walter_mcp/server.py (22.1 KB, 647 lines)
+RoleMcpStartupRefused:57(as_dict:66), RoleWriteForbidden:78(as_dict:89), WalterMCPServer:262(call_tool:263), configure_toolsets:620, main:640
 
 ### walter_mcp/tools/__init__.py (0.4 KB, 23 lines)
 _no public symbols_
@@ -218,8 +218,8 @@ bridge_hello:25, create_document:32, save_document_as:50, open_document:70, acti
 ### walter_mcp/tools/export.py (12.0 KB, 332 lines)
 export_robotics_model:27, export_manufacturing:55, export_semantic_snapshot:124, create_techdraw_page:142, export_techdraw_pdf:178, slice_for_3d_printing:203, capture_viewport:280
 
-### walter_mcp/tools/memory_audit.py (19.3 KB, 583 lines)
-get_mcp_audit_summary:31, query_mcp_audit:47, get_mcp_result:108, query_mcp_result:130, get_project_memory:167, query_project_memory:187, append_project_memory:223, get_project_handoff:289, save_project_handoff:301, get_verification_results:366, query_verification_results:386, record_verification_result:439, search_engineering_knowledge:491, record_engineering_lesson:544
+### walter_mcp/tools/memory_audit.py (19.7 KB, 595 lines)
+get_mcp_audit_summary:31, query_mcp_audit:47, get_mcp_result:120, query_mcp_result:142, get_project_memory:179, query_project_memory:199, append_project_memory:235, get_project_handoff:301, save_project_handoff:313, get_verification_results:378, query_verification_results:398, record_verification_result:451, search_engineering_knowledge:503, record_engineering_lesson:556
 
 ### walter_mcp/tools/modeling.py (18.6 KB, 594 lines)
 create_box:22, resize_box:50, create_body:74, attach_reference_image:94, create_varset:129, set_parameter:151, set_object_property:175, create_sketch:202, add_sketch_geometry_and_constraints:230, add_datum_plane:252, add_pad:284, add_pocket:312, add_revolution:340, add_loft:370, SecondaryPatternSpec:403, add_pattern:421, add_dressup:477, add_countersunk_hole_pattern:509, cleanup_model_tree:570
@@ -230,8 +230,8 @@ create_assembly:18, add_assembly_component:40, add_assembly_joint:70, add_sheetm
 ### walter_mcp/tools/query.py (7.9 KB, 264 lines)
 inspect_document:21, query_document:52, query_sub_elements:186
 
-### walter_mcp/toolsets.py (8.4 KB, 332 lines)
-RoleProfile:245, get_role_profile:273, parse_toolsets:300, resolve_toolsets:320, toolset_membership:331
+### walter_mcp/toolsets.py (9.0 KB, 354 lines)
+normalize_agent_identifier:14, RoleProfile:267, get_role_profile:295, parse_toolsets:322, resolve_toolsets:342, toolset_membership:353
 
 ### walter_mcp/trajectory.py (29.7 KB, 793 lines)
 is_trajectory_export_enabled:46, default_trajectory_path:55, export_verified_trajectories:553, export_if_enabled:654, build_parser:661, main:747

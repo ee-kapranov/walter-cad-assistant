@@ -42,7 +42,50 @@ def test_status_transitions_and_ttl_expiry() -> None:
         "started_at": 113.5,
         "elapsed_seconds": 0.0,
         "active_job_id": None,
+        "agent_name": None,
+        "agent_role": None,
+        "last_agent_name": None,
+        "last_agent_role": None,
     }
+
+
+def test_status_preserves_last_agent_across_idle_and_ttl_expiry() -> None:
+    clock = ManualClock()
+    status = AgentStatus(clock=clock)
+
+    active = status.set(
+        "modeling",
+        "add_pad",
+        ttl_seconds=10,
+        agent_name="walter-builder",
+        agent_role="builder",
+    )
+    assert active["agent_name"] == "walter-builder"
+    assert active["agent_role"] == "builder"
+    assert active["last_agent_name"] == "walter-builder"
+    assert active["last_agent_role"] == "builder"
+
+    idle = status.idle()
+    assert idle["state"] == "idle"
+    assert idle["agent_name"] is None
+    assert idle["agent_role"] is None
+    assert idle["last_agent_name"] == "walter-builder"
+    assert idle["last_agent_role"] == "builder"
+
+    status.set(
+        "auditing",
+        "audit_geometry",
+        ttl_seconds=5,
+        agent_name="walter-qa",
+        agent_role="qa_readonly",
+    )
+    clock.value += 6.0
+    expired = status.snapshot()
+    assert expired["state"] == "idle"
+    assert expired["agent_name"] is None
+    assert expired["agent_role"] is None
+    assert expired["last_agent_name"] == "walter-qa"
+    assert expired["last_agent_role"] == "qa_readonly"
 
 
 def test_status_bounds_stage_label_and_tracks_job() -> None:

@@ -285,6 +285,7 @@ def test_agent_manifests_schema_isolation_and_budget() -> None:
             server = servers[0]
             assert server["command"] == "__WALTER_COMMAND__"
             assert server["env"]["WALTER_BRIDGE_PORT"] == "__WALTER_BRIDGE_PORT__"
+            assert server["env"]["WALTER_AGENT_NAME"] == path.stem
             if path.stem in {"walter-qa", "walter-technologist"}:
                 assert server["name"] == "walter-ro"
                 assert server["args"] == ["mcp", "--role", "qa_readonly"]
@@ -353,6 +354,7 @@ def test_configure_antigravity_installs_atomically_and_preserves_other_agents(
         if installed_path.stem != "walter":
             assert "/opt/walter" in content
             assert "49123" in content
+            assert f'WALTER_AGENT_NAME: "{installed_path.stem}"' in content
 
     # Verify CLI smoke invocation with an isolated HOME.
     completed = subprocess.run(
@@ -376,3 +378,59 @@ def test_configure_antigravity_installs_atomically_and_preserves_other_agents(
     assert completed.returncode == 0, completed.stderr
     cli_payload = json.loads(completed.stdout)
     assert set(cli_payload["agent_names"]) == EXPECTED_AGENTS
+
+
+def test_cli_validates_agent_name_and_server_sets_identity(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("WALTER_AGENT_NAME", raising=False)
+    assert mcp_main(["--agent-name", "bad name with spaces"]) == 1
+    invalid_err = json.loads(capsys.readouterr().err)
+    assert invalid_err["error_code"] == "INVALID_AGENT_NAME"
+
+    qa_script = """
+import walter_mcp.server as srv
+assert srv.client.agent_role == "qa_readonly"
+assert srv.client.agent_name == "walter-qa"
+assert srv.audit_log.agent_role == "qa_readonly"
+assert srv.audit_log.agent_name == "walter-qa"
+print("QA_OK")
+"""
+    qa_env = {
+        **os.environ,
+        "WALTER_MCP_ROLE": "qa_readonly",
+        "WALTER_AGENT_NAME": "walter-qa",
+    }
+    qa_env.pop("WALTER_SWARM_ROLE", None)
+    qa_run = subprocess.run(
+        [sys.executable, "-c", qa_script],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=qa_env,
+    )
+    assert qa_run.returncode == 0, qa_run.stderr + qa_run.stdout
+    assert qa_run.stdout.strip().endswith("QA_OK")
+
+    direct_script = """
+import walter_mcp.server as srv
+assert srv.client.agent_role is None
+assert srv.client.agent_name == "direct"
+assert srv.audit_log.agent_role is None
+assert srv.audit_log.agent_name == "direct"
+print("DIRECT_OK")
+"""
+    direct_env = {**os.environ}
+    direct_env.pop("WALTER_MCP_ROLE", None)
+    direct_env.pop("WALTER_SWARM_ROLE", None)
+    direct_env.pop("WALTER_AGENT_NAME", None)
+    direct_run = subprocess.run(
+        [sys.executable, "-c", direct_script],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=direct_env,
+    )
+    assert direct_run.returncode == 0, direct_run.stderr + direct_run.stdout
+    assert direct_run.stdout.strip().endswith("DIRECT_OK")

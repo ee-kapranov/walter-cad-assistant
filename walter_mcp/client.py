@@ -19,6 +19,7 @@ from walter_bridge.protocol import (
 )
 from walter_bridge.runtime import read_bridge_token
 from walter_mcp.audit import audit_log, result_summary
+from walter_mcp.toolsets import normalize_agent_identifier
 
 _RETRY_SAFE_METHODS = {
     "walter.hello",
@@ -118,6 +119,8 @@ class WalterClient:
         timeout: float | None = None,
         auth_token: str | None = None,
         session_mode: str = "write",
+        agent_role: str | None = None,
+        agent_name: str | None = None,
     ) -> None:
         if host != "127.0.0.1":
             raise ValueError("WalterClient connects only to 127.0.0.1")
@@ -133,11 +136,21 @@ class WalterClient:
             raise ValueError("timeout must be greater than zero and at most 60 seconds")
         if session_mode not in {"read_only", "write"}:
             raise ValueError("session_mode must be 'read_only' or 'write'")
+        normalized_role = normalize_agent_identifier(
+            agent_role,
+            field_name="agent_role",
+        )
+        normalized_name = normalize_agent_identifier(
+            agent_name,
+            field_name="agent_name",
+        )
         self.host = host
         self.port = raw_port
         self.timeout = resolved_timeout
         self.auth_token = auth_token
         self.session_mode = session_mode
+        self.agent_role = normalized_role
+        self.agent_name = normalized_name
         self._auth_token_explicit = auth_token is not None
         self._socket: socket.socket | None = None
         self._ids = itertools.count(1)
@@ -158,6 +171,15 @@ class WalterClient:
                 self._socket = None
                 self._buffer = b""
 
+    def _hello_params(self, extra: dict[str, Any] | None = None) -> dict[str, Any]:
+        params: dict[str, Any] = dict(extra or {})
+        params.setdefault("session_mode", self.session_mode)
+        if self.agent_role is not None:
+            params.setdefault("agent_role", self.agent_role)
+        if self.agent_name is not None:
+            params.setdefault("agent_name", self.agent_name)
+        return params
+
     def _connect_unlocked(self) -> None:
         if self.auth_token is None:
             self.auth_token = self._discover_auth_token()
@@ -174,7 +196,7 @@ class WalterClient:
         try:
             hello = self._exchange_unlocked(
                 "walter.hello",
-                {"session_mode": self.session_mode},
+                self._hello_params(),
             )
         except WalterClientError as exc:
             if (
@@ -184,7 +206,7 @@ class WalterClient:
                 self.auth_token = self._discover_auth_token()
                 hello = self._exchange_unlocked(
                     "walter.hello",
-                    {"session_mode": self.session_mode},
+                    self._hello_params(),
                 )
             else:
                 raise
@@ -221,8 +243,8 @@ class WalterClient:
         if timeout is not None and (timeout <= 0 or timeout > 240):
             raise ValueError("timeout must be greater than zero and at most 240 seconds")
         request_params = dict(params or {})
-        if method == "walter.hello" and "session_mode" not in request_params:
-            request_params["session_mode"] = self.session_mode
+        if method == "walter.hello":
+            request_params = self._hello_params(request_params)
         if method in _MUTATING_METHODS and self.session_mode == "read_only":
             raise WalterClientError(
                 f"{method} is forbidden for a read-only W.A.L.T.E.R. role",
@@ -315,6 +337,11 @@ class WalterClient:
             raise ConnectionError("Walter client has no socket")
         request_id = next(self._ids)
         started = time.perf_counter()
+        agent_fields: dict[str, Any] = {}
+        if self.agent_role is not None:
+            agent_fields["agent_role"] = self.agent_role
+        if self.agent_name is not None:
+            agent_fields["agent_name"] = self.agent_name
         try:
             try:
                 self._socket.sendall(
@@ -374,6 +401,7 @@ class WalterClient:
                 error_type=type(exc).__name__,
                 error_code=getattr(exc, "error_code", None),
                 error=str(exc),
+                **agent_fields,
             )
             raise
         audit_log.record(
@@ -394,6 +422,7 @@ class WalterClient:
                 result=result,
             ),
             result=result_summary(result),
+            **agent_fields,
         )
         return result
 
