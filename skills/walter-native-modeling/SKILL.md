@@ -35,12 +35,13 @@ description: Create or change parametric FreeCAD bodies, VarSets, fully constrai
     `Pocket`—never attach to `FaceN` or a floating `DatumPlane`. Use a second
     sketch and Pocket only for blind/stepped geometry, off-plane cuts, large
     `VarSet`-driven variable-count patterns, or confirmed TNP preservation.
-11. **Tree hygiene.** Before modifying an existing part, inspect
+11. **Modify in place before recreating.** When changing an existing parametric model, prefer in-place edits—updating `App::VarSet` parameters, editing existing sketches or feature properties, inserting a feature at the right `Tip`, or adjusting transformation `Originals` (such as `Mirrored` or patterns)—and repairing any resulting recompute, TNP, or dress-up issues afterward. Do not roll back, delete, and rebuild existing features, sketches, or mirrors/patterns from scratch unless recreating is demonstrably more reasonable than editing in place and fixing downstream issues (for example, when the feature type itself must change or the existing feature cannot represent the new geometry). Whenever recreation is chosen, state why in-place modification is less reasonable and preserve downstream bindings (`VarSet` expressions, `SubShapeBinder`, `Assembly`, `TechDraw`) where possible.
+12. **Tree hygiene.** Before modifying an existing part, inspect
     `tree_hygiene_warnings`. Reuse the intended existing `PartDesign::Body`;
     never create a duplicate Body for an edit. If duplicate or empty Body and
     `App::VarSet` clutter is reported, recommend the existing
     `cleanup_model_tree` RPC before adding geometry.
-12. **Golden recipes.** For recurring FDM features (heat-set or press-fit
+13. **Golden recipes.** For recurring FDM features (heat-set or press-fit
     inserts, captive nut pockets, sacrificial bridges, printed helix threads,
     material fit clearances) and skeleton assembly workflows, consult
     `search_engineering_knowledge(..., kind="golden_recipe")` before selecting

@@ -47,7 +47,11 @@ description: Align ambiguous or multi-step FreeCAD work before mutation by groun
    warning; if the engineer explicitly overrides the recommendation, preserve
    the warning in the handoff and proceed with the requested native design.
 3. **Compact plan and sign-off.** Present at most 12 lines naming the Body,
-   `VarSet` intent, ordered feature sequence, and verification check. Stop for
+   `VarSet` intent, ordered feature sequence, and verification check. For edits
+   to an existing model, default to in-place parametric modification (and
+   repairing any downstream issues afterward); propose rolling back or
+   recreating existing features only when it is demonstrably more reasonable
+   than editing in place, and state the reason briefly in the plan. Stop for
    an explicit `Go` before calling any mutating MCP tool.
 4. **Durable decisions and handoff.** After the engineer confirms a
    project-wide decision, preference, or workflow constraint, append it with
