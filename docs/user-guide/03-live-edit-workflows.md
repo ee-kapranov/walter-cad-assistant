@@ -75,6 +75,30 @@ Export Face6 of Plate to DXF in the exact face normal at 1:1 scale.
 Verify 2D hole diameters and fail if verification exceeds 0.01 mm.
 ```
 
+## FDM-сценарій: термо-вставки → перерізи STL/3MF → OrcaSlicer
+
+1. Перевірте рекомендації через `search_engineering_knowledge` із фільтром
+   `kind="golden_recipe"`.
+2. Додайте кріплення нативно через `walter_tools/`:
+   - `fdm_insert_boss` — бобышки під термо-вставки (M2–M6, профілі `ruthex` / `cnc_kitchen` / `voron` / `press_fit`);
+   - `captive_nut_pocket` — кишені під гайки DIN 934 / DIN 562 з `sacrificial_bridge_mm`;
+   - `parametric_helix_thread` — друкована різьба (для кроку ≥ 1.25 мм при соплі 0.4 мм).
+3. Експортуйте STL/3MF і перевірте перерізи через `stl_slice_inspector` (мінімальна товщина стінок, замкненість контурів).
+4. Запустіть `orca_slice_check` для реальної перевірки шарів і G-code у OrcaSlicer.
+
+## Скелетна збірка (`00_master → 01_parts → 03_assemblies`)
+
+1. Тримайте базові розміри й `Datum`/LCS у `00_master`, окремі деталі в `01_parts`, а збірку в `03_assemblies`.
+2. Для безпечної заміни компонента використовуйте `add_assembly_component(..., replace_link_name="<Link>", strict_joints=True)`.
+3. Після змін запустіть `assembly_skeleton_audit` і `assembly_clearance_matrix` для перевірки прив'язок і класів зазорів.
+
+## Обмеження евристик
+
+- **`stl_slice_inspector`:** міряє 2D-товщину в площині перерізу (похилі стінки під кутом θ до осі Z здаються товстішими у $1/\cos\theta$ разів); не замінює `BOPCheck`, `audit_dfm` та реальний G-code слайсер (OrcaSlicer).
+- **`audit_dfm` (FDM):** перевірка тонких стінок працює на опозитних планарних гранях і не покриває довільні B-Spline/органічні поверхні (для них обов'язкова комбінація `stl_slice_inspector` + OrcaSlicer).
+- **Друковані різьби (`parametric_helix_thread`):** надійні для FDM при кроці ≥ 1.25 мм (сопло 0.4 мм); для M2–M5 у функціональних деталях рекомендовано термо-вставки (`fdm_insert_boss`) або гайкові кишені (`captive_nut_pocket`).
+- **Заміна компонентів збірки (`replace_link_name`):** гарантовано зберігає `Joint` лише за збереження топології/імен опорних граней (або при прив'язці до `Datum`/LCS зі скелета); при радикальній зміні форми деталі `strict_joints=True` чесно відкотить транзакцію і покаже список зламаних шарнірів.
+
 ## Спільне редагування людини та AI
 
 1. AI завершує операцію і показує `state_revision`.

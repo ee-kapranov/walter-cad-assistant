@@ -16,6 +16,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="W.A.L.T.E.R. command-line tools.",
         epilog=(
             "Examples:\n"
+            "  walter doctor\n"
             "  walter mcp doctor\n"
             "  walter mcp configure antigravity\n"
             "  walter update --check"
@@ -38,6 +39,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Refresh the local W.A.L.T.E.R. installation",
     )
     update.add_argument("arguments", nargs=argparse.REMAINDER)
+
+    doctor = commands.add_parser(
+        "doctor",
+        add_help=False,
+        help="Run deterministic local diagnostics for W.A.L.T.E.R.",
+    )
+    doctor.add_argument("arguments", nargs=argparse.REMAINDER)
 
     trajectory = commands.add_parser(
         "trajectory",
@@ -64,7 +72,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         except PackageNotFoundError:
             print("unknown")
         return 0
-    if first not in {"mcp", "msp", "update", "trajectory"}:
+    if first not in {"mcp", "msp", "update", "doctor", "trajectory"}:
         build_parser().parse_args(raw_arguments)
         return 2
 
@@ -73,6 +81,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from walter_mcp.cli import main as mcp_main
 
         return mcp_main(forwarded)
+    if first == "doctor":
+        from walter_mcp.cli import main as mcp_main
+
+        return mcp_main(["doctor", *forwarded])
     if first == "trajectory":
         from walter_mcp.trajectory import main as trajectory_main
 
