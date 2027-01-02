@@ -9,10 +9,10 @@
   },
   "counts": {
     "mcp_tools": 77,
-    "reusable_tools": 15,
+    "reusable_tools": 16,
     "adrs": 87,
-    "unit_tests": 659,
-    "headless_tests": 99,
+    "unit_tests": 660,
+    "headless_tests": 103,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
@@ -1590,6 +1590,28 @@
       "verified_freecad_version": "1.1.1",
       "native_objects_created": [],
       "required_params": []
+    },
+    {
+      "id": "brep_local_clearance",
+      "category": "analysis",
+      "description": "Read-only local OpenCASCADE B-Rep clearance, Z-band section slicing, and protrusion check between two objects without mutating the document.",
+      "tags": [
+        "clearance",
+        "brep",
+        "protrusion",
+        "tangent",
+        "z-slice",
+        "qa",
+        "analysis",
+        "read-only"
+      ],
+      "test_status": "passing",
+      "verified_freecad_version": "1.1.1",
+      "native_objects_created": [],
+      "required_params": [
+        "source_object_name",
+        "target_object_name"
+      ]
     }
   ],
   "adrs": [
@@ -2756,11 +2778,11 @@
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 659,
-    "unit_test_functions": 488,
+    "unit_tests": 660,
+    "unit_test_functions": 489,
     "unit_test_files": 46,
-    "headless_tests": 99,
-    "headless_test_files": 20,
+    "headless_tests": 103,
+    "headless_test_files": 21,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",
       "tests/gui/run_phase5_launch_smoke.py",

@@ -353,3 +353,65 @@ def test_visual_triggers_math_contract_present_across_qa_and_server() -> None:
         assert "requires_brep_verification" in text, f"missing requires_brep_verification in {path}"
         assert "Visual-Triggers-Math" in text, f"missing Visual-Triggers-Math in {path}"
         assert "BoundBox" in text, f"missing BoundBox rule in {path}"
+
+    for qa_path in (
+        ROOT / "skills" / "walter-qa-review" / "SKILL.md",
+        ROOT / "skills" / "agents" / "walter-qa.md",
+    ):
+        qa_text = qa_path.read_text(encoding="utf-8")
+        assert "Never Visual-as-Verdict" in qa_text
+        assert "pixels" in qa_text
+        assert "curved/thin walls" in qa_text
+        assert "run_reusable_tool" in qa_text
+
+
+def test_brep_local_clearance_reusable_tool_registry_and_ast() -> None:
+    import hashlib
+    import json
+
+    from walter_tools.sdk import (
+        validate_params,
+        validate_registry_entry,
+        validate_tool_source,
+    )
+
+    registry = json.loads(
+        (ROOT / "walter_tools" / "registry.json").read_text(encoding="utf-8")
+    )
+    entries = [e for e in registry["tools"] if e["id"] == "brep_local_clearance"]
+    assert len(entries) == 1
+    entry = entries[0]
+    validate_registry_entry(entry)
+    assert entry["category"] == "analysis"
+    assert entry["native_objects_created"] == []
+    assert entry["test_status"] == "passing"
+
+    source_path = (
+        ROOT / "walter_tools" / "tools" / "analysis" / "brep_local_clearance.py"
+    )
+    source = source_path.read_text(encoding="utf-8")
+    assert entry["source_sha256"] == hashlib.sha256(source.encode("utf-8")).hexdigest()
+    validate_tool_source(source, filename=str(source_path))
+
+    # Schema accepts both null and [z_min, z_max] for z_range
+    validate_params(
+        {
+            "source_object_name": "Support",
+            "target_object_name": "Shell",
+            "z_range": None,
+        },
+        entry["parameters"],
+        tool_id="brep_local_clearance",
+    )
+    validate_params(
+        {
+            "source_object_name": "Support",
+            "target_object_name": "Shell",
+            "z_range": [35.0, 52.0],
+            "slice_count": 5,
+            "protrusion_check": True,
+            "clearance_threshold_mm": 0.15,
+        },
+        entry["parameters"],
+        tool_id="brep_local_clearance",
+    )

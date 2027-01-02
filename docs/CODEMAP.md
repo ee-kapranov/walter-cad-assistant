@@ -260,6 +260,9 @@ run:8
 ### walter_tools/tools/analysis/assembly_skeleton_audit.py (0.3 KB, 11 lines)
 run:8
 
+### walter_tools/tools/analysis/brep_local_clearance.py (8.3 KB, 235 lines)
+run:95
+
 ### walter_tools/tools/analysis/mesh_section_inspector.py (7.0 KB, 219 lines)
 run:141
 
