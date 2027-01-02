@@ -380,7 +380,7 @@ class BridgeDispatcher:
     def _inferred_status(method: str) -> str | None:
         if method in {"inspect_document", "query_document", "query_sub_elements", "get_selection"}:
             return "inspecting"
-        if method in {"audit_geometry", "audit_dfm"}:
+        if method in {"audit_geometry", "brep_local_clearance", "audit_dfm"}:
             return "auditing"
         if method == "run_fem_analysis":
             return "solving"

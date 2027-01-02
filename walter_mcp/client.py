@@ -30,6 +30,7 @@ _RETRY_SAFE_METHODS = {
     "get_selection",
     "capture_viewport",
     "audit_geometry",
+    "brep_local_clearance",
     "audit_dfm",
     "get_fem_capabilities",
     "search_reusable_tools",

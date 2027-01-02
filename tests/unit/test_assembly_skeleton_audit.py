@@ -168,5 +168,5 @@ def test_auto_record_warns_without_saved_file_path() -> None:
 
 def test_mcp_tool_budgets_unchanged() -> None:
     unique_tools = CORE | MODELING | LOCAL | READ_ONLY | DFM | FEM | CAM | EXPORT | ROBOTICS
-    assert len(unique_tools) == 76
+    assert len(unique_tools) == 77
     assert len(LOCAL) == 16

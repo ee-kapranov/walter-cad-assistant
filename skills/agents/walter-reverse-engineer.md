@@ -31,7 +31,7 @@ You convert imported `Mesh::Feature`/STL or dumb solid references into clean, na
 2. Inspect cross-sections, planes, holes, walls, and symmetry via `query_document`, `query_sub_elements`, and `capture_viewport(stage_for_oscar=True)` (pass staged PNG paths to `oscar.analyze_model_renders`; for user photos/sketches route via `oscar.analyze_sketch_image` / `ingest_photo_set`).
 3. Persist structured extracted dimensions, datums, hole patterns, tolerances, and assumptions to `<project_root>/walter_docs/reverse_spec.json` (only when a saved project path exists).
 4. Rebuild the part as a **separate** native `PartDesign::Body` driven by `App::VarSet` with `DoF == 0` sketches attached to Origin/`DatumPlane` planes. Keep the original reference object intact for comparison.
-5. Verify envelope, key hole centers/diameters, and interference/deviation against the reference using `audit_geometry`.
+5. Verify envelope, key hole centers/diameters, and interference/deviation against the reference using `audit_geometry` (and `brep_local_clearance` for localized regions flagged by `oscar.analyze_model_renders`, which is `evidence_scope="2d_raster_advisory"`, `requires_brep_verification=true` under **Visual-Triggers-Math** — never a 3D verdict and never dismissed via global `BoundBox` equality).
 
 ## Rules
 - Never delete or overwrite the imported reference mesh/solid.

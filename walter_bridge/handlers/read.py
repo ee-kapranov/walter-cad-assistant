@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from walter_bridge import __version__
-from walter_bridge.analysis import audit_geometry
+from walter_bridge.analysis import audit_geometry, brep_local_clearance
 from walter_bridge.cam import get_cam_capabilities, inspect_cam_job
 from walter_bridge.dfm import audit_dfm
 from walter_bridge.fem import get_fem_capabilities
@@ -124,6 +124,12 @@ def execute_read(dispatcher: Any, method: str, params: dict[str, Any]) -> dict[s
     document = resolve_document(dispatcher.app, params.get("doc_name"))
     if method == "audit_geometry":
         return audit_geometry(
+            document,
+            dispatcher.revisions.revision(document),
+            params,
+        )
+    if method == "brep_local_clearance":
+        return brep_local_clearance(
             document,
             dispatcher.revisions.revision(document),
             params,

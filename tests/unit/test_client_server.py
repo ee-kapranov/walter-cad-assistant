@@ -613,6 +613,7 @@ def test_mcp_tools_publish_expected_strict_schemas() -> None:
         "slice_for_3d_printing",
         "run_fem_analysis",
         "get_selection",
+        "brep_local_clearance",
         "capture_viewport",
         "create_box",
         "resize_box",
