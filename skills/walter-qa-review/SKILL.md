@@ -20,7 +20,7 @@ description: Review native geometry with BOP and collision audits, multi-view or
    `stl_slice_inspector` first and trigger targeted `capture_viewport` presets
    only on concrete visual triggers (interference, overhang/internal ambiguity,
    mating verification, or explicit request).
-4. Compare visual and dimensional findings to the stated requirements; never infer dimensional correctness from a screenshot alone.
+4. **Visual-Triggers-Math:** Treat `oscar.analyze_model_renders` (`evidence_scope="2d_raster_advisory"`, `requires_brep_verification=true`) strictly as advisory 2D raster evidence — it MUST always trigger an OpenCASCADE B-Rep check (`brep_local_clearance` on the suspected 3D ROI / optional `section_plane`, and/or `audit_geometry` with `measure_pairs`), MUST never serve as a 3D geometric verdict, and MUST never be dismissed via global `BoundBox` equality. Compare visual and dimensional findings to the stated requirements; never infer dimensional correctness from a screenshot alone.
 5. Preserve the engineer's camera and selection unless an explicit DFM highlighting operation is requested.
 6. Use `export_semantic_snapshot` for deterministic, human-readable DAG diffs. For saved documents, omit `output_path`; for unsaved documents, require an explicit path ending in `.fcstd.snapshot.json`. Never treat snapshot success as proof of geometric validity.
 7. Use `create_techdraw_page` only after geometric review. Pass the latest `expected_revision`; verify the returned page contains native Front/Top/Right projections and linked overall dimensions, and use one-step Undo to check rollback when running a live acceptance harness.

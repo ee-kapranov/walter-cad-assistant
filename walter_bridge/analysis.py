@@ -7,6 +7,11 @@ from itertools import combinations
 from typing import Any
 
 from walter_bridge.assembly_audit import (
+    DEFAULT_CLEARANCE_FIT_MAX_MM,
+    DEFAULT_CONTACT_MAX_MM,
+    DEFAULT_TIGHT_FIT_MAX_MM,
+)
+from walter_bridge.assembly_audit import (
     audit_assembly_skeleton as audit_assembly_skeleton,
 )
 from walter_bridge.assembly_audit import (
@@ -32,6 +37,8 @@ from walter_bridge.protocol import WalterRpcError
 DEFAULT_INTERFERENCE_THRESHOLD = 0.05
 MAX_BOP_CHECK_FACES = 1500
 MAX_MEASURE_PAIRS = 32
+MAX_LOCAL_CLEARANCE_OBJECTS = 16
+DEFAULT_SECTION_TOLERANCE_MM = 1e-4
 
 
 def _object_names(value: Any) -> list[str]:
@@ -455,4 +462,470 @@ def audit_geometry(
     }
     if distance_measurements is not None:
         result["distance_measurements"] = distance_measurements
+    return result
+
+
+def _finite_vector(value: Any, name: str, length: int) -> list[float]:
+    if not isinstance(value, (list, tuple)) or len(value) != length:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"{name} must be a sequence of {length} numbers",
+        )
+    result: list[float] = []
+    for index, item in enumerate(value):
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"{name}[{index}] must be a number",
+            )
+        num = float(item)
+        if not math.isfinite(num):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"{name}[{index}] must be finite",
+            )
+        result.append(num)
+    return result
+
+
+def _normalize_region_box(params: dict[str, Any]) -> dict[str, float]:
+    has_box = params.get("region_box") is not None
+    has_center = params.get("center") is not None
+    has_half = params.get("half_extents") is not None
+    has_radius = params.get("radius") is not None
+    has_center_group = has_center or has_half or has_radius
+
+    if has_box and has_center_group:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "Specify either region_box or center with half_extents/radius, not both",
+        )
+    if not has_box and not has_center_group:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "A local ROI is required: provide region_box or center with half_extents/radius",
+        )
+
+    if has_box:
+        coords = _finite_vector(params.get("region_box"), "region_box", 6)
+        x_min, y_min, z_min, x_max, y_max, z_max = coords
+        if not (x_min < x_max and y_min < y_max and z_min < z_max):
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "region_box bounds must satisfy x_min < x_max, y_min < y_max, and z_min < z_max",
+                data={"region_box": coords},
+            )
+    else:
+        if not has_center:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "center is required when using half_extents or radius",
+            )
+        if has_half and has_radius:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "Specify either half_extents or radius with center, not both",
+            )
+        if not has_half and not has_radius:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                "Provide half_extents or radius together with center",
+            )
+        cx, cy, cz = _finite_vector(params.get("center"), "center", 3)
+        if has_half:
+            hx, hy, hz = _finite_vector(params.get("half_extents"), "half_extents", 3)
+            if hx <= 0.0 or hy <= 0.0 or hz <= 0.0:
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    "half_extents values must be positive",
+                )
+        else:
+            raw_radius = params.get("radius")
+            if isinstance(raw_radius, bool) or not isinstance(raw_radius, (int, float)):
+                raise WalterRpcError("INVALID_REQUEST", "radius must be a number")
+            radius = float(raw_radius)
+            if not math.isfinite(radius) or radius <= 0.0:
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    "radius must be finite and positive",
+                )
+            hx = hy = hz = radius
+        x_min, x_max = cx - hx, cx + hx
+        y_min, y_max = cy - hy, cy + hy
+        z_min, z_max = cz - hz, cz + hz
+
+    return {
+        "x_min": x_min,
+        "y_min": y_min,
+        "z_min": z_min,
+        "x_max": x_max,
+        "y_max": y_max,
+        "z_max": z_max,
+        "x_length": x_max - x_min,
+        "y_length": y_max - y_min,
+        "z_length": z_max - z_min,
+    }
+
+
+def _normalize_section_plane(value: Any) -> dict[str, list[float]] | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "section_plane must be an object with 'point' and 'normal'",
+        )
+    point = _finite_vector(value.get("point"), "section_plane.point", 3)
+    normal = _finite_vector(value.get("normal"), "section_plane.normal", 3)
+    norm_len = math.sqrt(normal[0] ** 2 + normal[1] ** 2 + normal[2] ** 2)
+    if not math.isfinite(norm_len) or norm_len < 1e-9:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "section_plane.normal must be a non-zero vector",
+        )
+    unit_normal = [axis / norm_len for axis in normal]
+    return {"point": point, "normal": unit_normal}
+
+
+def _make_roi_box_shape(region_box: dict[str, float]) -> Any:
+    import FreeCAD
+    import Part
+
+    return Part.makeBox(
+        region_box["x_length"],
+        region_box["y_length"],
+        region_box["z_length"],
+        FreeCAD.Vector(region_box["x_min"], region_box["y_min"], region_box["z_min"]),
+    )
+
+
+def _make_section_plane_shape(
+    section_plane: dict[str, list[float]],
+    region_box: dict[str, float],
+) -> Any:
+    import FreeCAD
+    import Part
+
+    diag = math.sqrt(
+        region_box["x_length"] ** 2
+        + region_box["y_length"] ** 2
+        + region_box["z_length"] ** 2
+    )
+    span = max(diag * 2.0, 10.0)
+    origin = FreeCAD.Vector(*section_plane["point"])
+    normal = FreeCAD.Vector(*section_plane["normal"])
+    plane = Part.Plane(origin, normal)
+    return plane.toShape(-span, span, -span, span)
+
+
+def _shape_has_geometry(shape: Any) -> bool:
+    if shape is None:
+        return False
+    is_null = getattr(shape, "isNull", None)
+    if callable(is_null) and bool(is_null()):
+        return False
+    volume = float(getattr(shape, "Volume", 0.0) or 0.0)
+    if volume > 0.0:
+        return True
+    faces = getattr(shape, "Faces", None)
+    if faces is not None and len(faces) > 0:
+        return True
+    edges = getattr(shape, "Edges", None)
+    return edges is not None and len(edges) > 0
+
+
+def _optional_non_negative_float(value: Any, name: str) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise WalterRpcError("INVALID_REQUEST", f"{name} must be a number")
+    result = float(value)
+    if not math.isfinite(result) or result < 0.0:
+        raise WalterRpcError("INVALID_REQUEST", f"{name} must be finite and non-negative")
+    return result
+
+
+def brep_local_clearance(
+    document: Any,
+    state_revision: int,
+    params: dict[str, Any],
+) -> dict[str, Any]:
+    """Verify local OpenCASCADE B-Rep clearance and interference inside a 3D ROI."""
+    names = _object_names(params.get("object_names"))
+    if len(names) < 2 or len(names) > MAX_LOCAL_CLEARANCE_OBJECTS:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            f"object_names must contain between 2 and {MAX_LOCAL_CLEARANCE_OBJECTS} objects",
+            data={"object_names": names},
+        )
+    threshold = _threshold(
+        params.get("interference_threshold", DEFAULT_INTERFERENCE_THRESHOLD)
+    )
+    contact_max_mm = params.get("contact_max_mm", DEFAULT_CONTACT_MAX_MM)
+    tight_fit_max_mm = params.get("tight_fit_max_mm", DEFAULT_TIGHT_FIT_MAX_MM)
+    clearance_fit_max_mm = params.get("clearance_fit_max_mm", DEFAULT_CLEARANCE_FIT_MAX_MM)
+    # Validate fit thresholds early before running boolean clipping.
+    classify_clearance(
+        0.0,
+        interference=False,
+        contact_max_mm=contact_max_mm,
+        tight_fit_max_mm=tight_fit_max_mm,
+        clearance_fit_max_mm=clearance_fit_max_mm,
+    )
+    min_required_clearance_mm = _optional_non_negative_float(
+        params.get("min_required_clearance_mm"),
+        "min_required_clearance_mm",
+    )
+    region_box = _normalize_region_box(params)
+    section_plane = _normalize_section_plane(params.get("section_plane"))
+
+    objects = []
+    for name in names:
+        obj = document.getObject(name)
+        if obj is None:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Object {name!r} was not found",
+                data={"object_name": name},
+            )
+        objects.append(obj)
+
+    groups: dict[str, list[tuple[Any, Any, Any | None]]] = {}
+    warnings: list[dict[str, Any]] = []
+    for obj in objects:
+        body_target = _same_body_target(document, obj)
+        if body_target is None:
+            groups[f"object:{obj.Name}"] = [(obj, obj, None)]
+            continue
+        body, target = body_target
+        groups.setdefault(f"body:{body.Name}", []).append((obj, target, body))
+
+    canonical_objects: list[Any] = []
+    for members in groups.values():
+        body = members[0][2]
+        target = members[0][1]
+        if body is not None:
+            requested_names = sorted(member[0].Name for member in members)
+            history_names = [
+                name
+                for name in requested_names
+                if name != getattr(target, "Name", None) and name != body.Name
+            ]
+            if len(members) > 1 or history_names:
+                warnings.append(
+                    {
+                        "code": "SAME_BODY_HISTORY_SKIPPED",
+                        "body_name": body.Name,
+                        "tip_name": getattr(target, "Name", body.Name),
+                        "requested_object_names": requested_names,
+                        "skipped_object_names": history_names,
+                        "message": (
+                            "PartDesign feature history in one Body is represented "
+                            "by its Tip for local clearance checks"
+                        ),
+                    }
+                )
+        canonical_objects.append(target)
+
+    if len(canonical_objects) < 2:
+        raise WalterRpcError(
+            "INVALID_REQUEST",
+            "At least 2 distinct objects or Bodies are required for brep_local_clearance",
+            data={"object_names": names},
+        )
+
+    roi_box = _make_roi_box_shape(region_box)
+    plane_shape = (
+        _make_section_plane_shape(section_plane, region_box)
+        if section_plane is not None
+        else None
+    )
+
+    object_results: list[dict[str, Any]] = []
+    local_items: list[tuple[Any, Any, bool]] = []
+    for obj in canonical_objects:
+        world_shape = world_shape_copy(obj)
+        try:
+            local_shape = world_shape.common(roi_box)
+        except Exception as exc:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"ROI clipping failed for object {obj.Name!r}: {exc}",
+                data={"object_name": obj.Name, "region_box": region_box},
+            ) from exc
+        in_region = _shape_has_geometry(local_shape)
+        local_volume = (
+            round(float(getattr(local_shape, "Volume", 0.0) or 0.0), 6)
+            if in_region
+            else 0.0
+        )
+        local_bbox = _bounding_box(local_shape) if in_region else None
+        object_results.append(
+            {
+                **object_summary(obj, include_visibility=False),
+                "in_region": in_region,
+                "local_volume_mm3": local_volume,
+                "local_bounding_box": local_bbox,
+            }
+        )
+        local_items.append((obj, local_shape, in_region))
+
+    pairs: list[dict[str, Any]] = []
+    for (first, first_local, first_in), (second, second_local, second_in) in combinations(
+        local_items,
+        2,
+    ):
+        if not (first_in and second_in):
+            pair_entry: dict[str, Any] = {
+                "first": first.Name,
+                "second": second.Name,
+                "status": "outside_region",
+                "first_in_region": first_in,
+                "second_in_region": second_in,
+                "local_distance_mm": None,
+                "local_common_volume_mm3": 0.0,
+                "interference": False,
+                "fit_class": "outside_region",
+                "meets_min_clearance": (
+                    True if min_required_clearance_mm is not None else None
+                ),
+            }
+            pairs.append(pair_entry)
+            continue
+
+        try:
+            common_volume = float(first_local.common(second_local).Volume)
+        except Exception as exc:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                (
+                    f"Local B-Rep interference check failed for "
+                    f"{first.Name!r} and {second.Name!r}: {exc}"
+                ),
+                data={"first": first.Name, "second": second.Name},
+            ) from exc
+        if not math.isfinite(common_volume) or common_volume < 0.0:
+            raise WalterRpcError(
+                "INVALID_REQUEST",
+                f"Local interference volume for {first.Name!r} and {second.Name!r} is invalid",
+                data={
+                    "first": first.Name,
+                    "second": second.Name,
+                    "common_volume": common_volume,
+                },
+            )
+        is_interference = common_volume > threshold
+        dist_info = measure_shape_distance(
+            first.Name,
+            first_local,
+            second.Name,
+            second_local,
+        )
+        local_distance_mm = float(dist_info["distance_mm"])
+        fit_class = classify_clearance(
+            local_distance_mm,
+            interference=is_interference,
+            contact_max_mm=contact_max_mm,
+            tight_fit_max_mm=tight_fit_max_mm,
+            clearance_fit_max_mm=clearance_fit_max_mm,
+        )
+        if is_interference:
+            status = "interference"
+        elif fit_class == "contact":
+            status = "contact"
+        else:
+            status = "clear"
+
+        meets_min_clearance = (
+            (not is_interference) and (local_distance_mm >= min_required_clearance_mm)
+            if min_required_clearance_mm is not None
+            else None
+        )
+        pair_entry = {
+            "first": first.Name,
+            "second": second.Name,
+            "status": status,
+            "first_in_region": True,
+            "second_in_region": True,
+            "local_distance_mm": local_distance_mm,
+            "point_first_world": dist_info["point_first_world"],
+            "point_second_world": dist_info["point_second_world"],
+            "local_common_volume_mm3": round(common_volume, 6),
+            "interference": is_interference,
+            "fit_class": fit_class,
+            "meets_min_clearance": meets_min_clearance,
+        }
+
+        if plane_shape is not None:
+            try:
+                sec_first = first_local.section(plane_shape)
+                sec_second = second_local.section(plane_shape)
+            except Exception as exc:
+                raise WalterRpcError(
+                    "INVALID_REQUEST",
+                    f"Section-plane check failed for {first.Name!r} and {second.Name!r}: {exc}",
+                    data={"first": first.Name, "second": second.Name},
+                ) from exc
+            first_edges = getattr(sec_first, "Edges", None)
+            second_edges = getattr(sec_second, "Edges", None)
+            if (
+                first_edges is not None
+                and second_edges is not None
+                and len(first_edges) > 0
+                and len(second_edges) > 0
+            ):
+                sec_dist = measure_shape_distance(
+                    first.Name,
+                    sec_first,
+                    second.Name,
+                    sec_second,
+                )
+                sec_distance_mm = float(sec_dist["distance_mm"])
+                pair_entry["section_in_plane"] = True
+                pair_entry["section_distance_mm"] = sec_distance_mm
+                pair_entry["section_point_first_world"] = sec_dist["point_first_world"]
+                pair_entry["section_point_second_world"] = sec_dist["point_second_world"]
+                pair_entry["section_overlap"] = (
+                    sec_distance_mm <= DEFAULT_SECTION_TOLERANCE_MM
+                )
+            else:
+                pair_entry["section_in_plane"] = False
+
+        pairs.append(pair_entry)
+
+    measured_distances = [
+        float(item["local_distance_mm"])
+        for item in pairs
+        if item["local_distance_mm"] is not None
+    ]
+    interference = any(bool(item["interference"]) for item in pairs)
+    passed = (not interference) and all(
+        item.get("meets_min_clearance", True) is not False for item in pairs
+    )
+
+    result: dict[str, Any] = {
+        "doc_name": document.Name,
+        "file_path": sanitize_model_string(getattr(document, "FileName", "") or "") or None,
+        "state_revision": state_revision,
+        "verification_scope": "brep_local_3d",
+        "region_box": region_box,
+        "interference_threshold": threshold,
+        "objects": object_results,
+        "pairs": pairs,
+        "interference": interference,
+        "min_clearance_mm": min(measured_distances) if measured_distances else None,
+        "passed": passed,
+        "warnings": sorted(
+            warnings,
+            key=lambda warning: (
+                warning["code"],
+                warning.get("body_name", ""),
+                warning.get("object_name", ""),
+            ),
+        ),
+    }
+    if section_plane is not None:
+        result["section_plane"] = section_plane
+    if min_required_clearance_mm is not None:
+        result["min_required_clearance_mm"] = min_required_clearance_mm
     return result

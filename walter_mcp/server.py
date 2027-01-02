@@ -342,7 +342,13 @@ server = WalterMCPServer(
         "stage_for_oscar=True (or output_dir) and return_images=False to pass PNG paths "
         "to oscar-mcp without inline Image tokens, and use attach_reference_image for "
         "calibrated planes. Prefer exact B-Rep tools (query_document, audit_geometry, "
-        "audit_dfm) before taking screenshots. "
+        "brep_local_clearance, audit_dfm) before taking screenshots. "
+        "Visual-Triggers-Math contract: oscar.analyze_model_renders returns "
+        "evidence_scope=\"2d_raster_advisory\" with requires_brep_verification=true; "
+        "it is advisory only, MUST always trigger an OpenCASCADE B-Rep check "
+        "(brep_local_clearance on the suspected 3D region/section plane and/or "
+        "audit_geometry), MUST never serve as a 3D geometric verdict, and MUST never "
+        "be dismissed via global BoundBox equality. "
         "If the bridge is unavailable or the document is in edit mode, stop and tell "
         "the engineer to start the W.A.L.T.E.R. bridge or finish the FreeCAD task panel."
     ),
@@ -405,6 +411,7 @@ from walter_mcp.tools.analysis import (  # noqa: E402,F401
     _round_dfm_numbers,
     audit_dfm,
     audit_geometry,
+    brep_local_clearance,
 )
 from walter_mcp.tools.cam_fem import (  # noqa: E402,F401
     add_cam_operation,
@@ -520,6 +527,7 @@ _READ_ONLY_TOOL_NAMES = {
     "query_document",
     "query_sub_elements",
     "audit_geometry",
+    "brep_local_clearance",
     "audit_dfm",
     "get_selection",
     "search_reusable_tools",

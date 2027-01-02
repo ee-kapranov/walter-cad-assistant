@@ -94,6 +94,14 @@ class ObjectPropertyReference(_StrictModel):
 FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
 Vector3Input = tuple[FiniteFloat, FiniteFloat, FiniteFloat]
 Vector2Input = tuple[FiniteFloat, FiniteFloat]
+RegionBoxInput = tuple[
+    FiniteFloat,
+    FiniteFloat,
+    FiniteFloat,
+    FiniteFloat,
+    FiniteFloat,
+    FiniteFloat,
+]
 CoordinateSpace = Literal["object_shape", "body_local", "world"]
 
 

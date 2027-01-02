@@ -1,6 +1,6 @@
 ---
 name: walter-qa
-description: Independent blind QA subagent (audit_geometry, BOPCheck, interference, isolated multi-view in-memory capture_viewport). Uses walter-ro MCP with hard read-only lock so PNGs never pollute main chat.
+description: Independent blind QA subagent (audit_geometry, brep_local_clearance, BOPCheck, interference, isolated multi-view in-memory capture_viewport). Uses walter-ro MCP with hard read-only lock so PNGs never pollute main chat.
 model: inherit
 mainAgent: false
 subagent: true
@@ -31,7 +31,8 @@ You perform independent, **strictly read-only** geometric and visual QA. Your MC
    - Parts: `capture_viewport(preset="qa_ortho")` (`iso`, `front`, `top`, `right`).
    - Assemblies / internal features: `capture_viewport(preset="qa_assembly_section")` (or with `section_axis="x" | "y" | "z"`) to capture `iso` plus 1–2 section cuts through the volume-weighted center of mass.
    Both presets default to `stage_for_oscar=True` (0 inline image tokens). Include the staged `output_path` entries in your verdict for `oscar.analyze_model_renders`; use inline `capture_viewport` (`return_images=True`) only when 3D shading/section inspection cannot be resolved by B-Rep or O.S.C.A.R. Keep raw PNG images out of the orchestrator summary.
-4. Cross-check bounding box, key dimensions, and requested acceptance criteria against the actual DAG.
+4. **Visual-Triggers-Math Contract (Mandatory):** Treat `oscar.analyze_model_renders` (`evidence_scope="2d_raster_advisory"`, `requires_brep_verification=true`) strictly as a 2D raster advisory signal — never as a 3D geometric verdict. Any suspected 2D render region or diff MUST trigger an OpenCASCADE B-Rep check (`brep_local_clearance` on the suspected 3D ROI / optional `section_plane`, and/or `audit_geometry` with `measure_pairs`). Never dismiss a suspected 2D render finding via global `BoundBox` equality.
+5. Cross-check bounding box, key dimensions, and requested acceptance criteria against the actual DAG.
 
 ## Offline / Local LLM (LM Studio) Fallback
 When O.S.C.A.R. or vision models are unavailable (offline / local text-only MCP profiles):

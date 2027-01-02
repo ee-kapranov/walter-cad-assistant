@@ -8,16 +8,16 @@
     "freecad_version": "1.1.1"
   },
   "counts": {
-    "mcp_tools": 76,
+    "mcp_tools": 77,
     "reusable_tools": 15,
-    "adrs": 86,
-    "unit_tests": 654,
-    "headless_tests": 98,
+    "adrs": 87,
+    "unit_tests": 659,
+    "headless_tests": 99,
     "gui_scripts": 13,
     "e2e_scripts": 4
   },
   "mcp_categories": {
-    "Audit & DFM": 2,
+    "Audit & DFM": 3,
     "Inspection & Lifecycle": 31,
     "CAM": 6,
     "FEM": 1,
@@ -37,6 +37,27 @@
       "optional_params": [
         "interference_threshold",
         "measure_pairs",
+        "doc_name"
+      ]
+    },
+    {
+      "name": "brep_local_clearance",
+      "category": "Audit & DFM",
+      "description": "Verify local OpenCASCADE B-Rep clearance/interference inside a world-space 3D ROI.",
+      "required_params": [
+        "object_names"
+      ],
+      "optional_params": [
+        "region_box",
+        "center",
+        "half_extents",
+        "radius",
+        "section_plane",
+        "interference_threshold",
+        "min_required_clearance_mm",
+        "contact_max_mm",
+        "tight_fit_max_mm",
+        "clearance_fit_max_mm",
         "doc_name"
       ]
     },
@@ -2716,15 +2737,29 @@
         "tests",
         "docs"
       ]
+    },
+    {
+      "id": "ADR-0087",
+      "href": "adr/0087-brep-local-clearance-and-visual-triggers-math.md",
+      "title": "Local B-Rep Clearance Verification and Visual-Triggers-Math QA Contract",
+      "status": "Accepted",
+      "date": "2027-01-02",
+      "affected_modules": [
+        "walter_bridge",
+        "walter_mcp",
+        "skills",
+        "tests",
+        "docs"
+      ]
     }
   ],
   "verification": {
     "freecad_version": "1.1.1",
     "bridge_port": 43871,
-    "unit_tests": 654,
-    "unit_test_functions": 483,
-    "unit_test_files": 45,
-    "headless_tests": 98,
+    "unit_tests": 659,
+    "unit_test_functions": 488,
+    "unit_test_files": 46,
+    "headless_tests": 99,
     "headless_test_files": 20,
     "gui_scripts": [
       "tests/gui/run_phase1_live_smoke.py",
